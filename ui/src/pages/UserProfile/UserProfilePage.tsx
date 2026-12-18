@@ -5,9 +5,12 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
 import { getAdminUser, listUserDocuments } from '@/api/endpoints'
+import { MemoryPanel } from '@/components/memory/MemoryPanel'
 import { Sk, Swap } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useAuth } from '@/hooks/useAuth'
+import { hasPermission } from '@/hooks/useHasPermission'
 import { usePageTitle } from '@/hooks/usePageTitle'
 
 import { fetchContributions, fetchIdentities, fetchStats } from './api'
@@ -42,7 +45,14 @@ export function UserProfilePage() {
   const orgSlug = selectedOrganization?.slug || ''
 
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const activeTab = tab === 'documents' ? 'documents' : 'activity'
+  const { user: me } = useAuth()
+  const own = !!me && me.email === email
+  const canReadMemory = own || hasPermission(me, 'memory:read', orgSlug)
+  const canEditMemory = own || hasPermission(me, 'memory:write', orgSlug)
+  const activeTab =
+    tab === 'documents' || (tab === 'memory' && canReadMemory)
+      ? tab
+      : 'activity'
 
   const userQuery = useQuery({
     enabled: !!email,
@@ -80,7 +90,7 @@ export function UserProfilePage() {
   const handleTabChange = useCallback(
     (next: string) => {
       const base = `/users/${encodeURIComponent(email)}`
-      navigate(next === 'documents' ? `${base}/documents` : base, {
+      navigate(next === 'activity' ? base : `${base}/${next}`, {
         replace: true,
       })
     },
@@ -113,6 +123,9 @@ export function UserProfilePage() {
                     ? `Documents (${documentCount})`
                     : 'Documents'}
                 </TabsTrigger>
+                {canReadMemory && (
+                  <TabsTrigger value="memory">Memory</TabsTrigger>
+                )}
               </TabsList>
 
               <TabsContent className="space-y-4" value="activity">
@@ -159,6 +172,17 @@ export function UserProfilePage() {
                   />
                 )}
               </TabsContent>
+
+              {canReadMemory && orgSlug && (
+                <TabsContent value="memory">
+                  <MemoryPanel
+                    canEdit={canEditMemory}
+                    folder={`people/${email}/`}
+                    key={email}
+                    orgSlug={orgSlug}
+                  />
+                </TabsContent>
+              )}
             </Tabs>
           </>
         )}

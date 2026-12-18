@@ -14,6 +14,7 @@ import { AgentStatusBadge } from '@/components/agents/AgentStatusBadge'
 import { matches as textMatches } from '@/components/agents/taskSearch'
 import { TicketBoard } from '@/components/agents/TicketBoard'
 import { TeamShares } from '@/components/initiatives/TeamShares'
+import { MemoryPanel } from '@/components/memory/MemoryPanel'
 import { teamPath, Trend } from '@/components/teams/parts'
 import {
   type TeamStats,
@@ -37,7 +38,14 @@ import { queryKeys } from '@/lib/queryKeys'
 import { starredFirst } from '@/lib/stars'
 import type { Agent } from '@/types'
 
-const TABS = ['overview', 'board', 'agents', 'members', 'projects'] as const
+const TABS = [
+  'overview',
+  'board',
+  'agents',
+  'members',
+  'projects',
+  'memory',
+] as const
 type Tab = (typeof TABS)[number]
 
 /**
@@ -52,6 +60,7 @@ export function TeamPage() {
   }>()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const canManage = useHasPermission('team:update', orgSlug)
+  const canWriteMemory = useHasPermission('memory:write', orgSlug)
   const { agents, error, isLoading, prCounts, stats, teams } = useTeamStats(
     orgSlug,
     slug,
@@ -98,6 +107,12 @@ export function TeamPage() {
       label: `Projects ${projects.length}`,
       path: teamPath(slug, 'projects'),
     },
+    {
+      gate: { anyPermission: ['memory:read'] },
+      id: 'memory',
+      label: 'Memory',
+      path: teamPath(slug, 'memory'),
+    },
   ]
   const current = tab as Tab
   return (
@@ -128,6 +143,14 @@ export function TeamPage() {
         <>
           <Stats stats={s} />
           <PageTabs active={current} tabs={tabs} />
+          {current === 'memory' && (
+            <MemoryPanel
+              canEdit={canWriteMemory}
+              folder={`teams/${slug}/`}
+              key={`${orgSlug}/${slug}`}
+              orgSlug={orgSlug}
+            />
+          )}
           {current === 'board' && (
             <TicketBoard
               filter={{ team: [slug] }}

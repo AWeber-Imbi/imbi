@@ -53,6 +53,7 @@ import {
 import { useAdoptInFlightPromote } from '@/components/deploy/useAdoptInFlightPromote'
 import { DeploymentsTab } from '@/components/deployments/DeploymentsTab'
 import { ProjectDocumentsTab } from '@/components/documents/ProjectDocumentsTab'
+import { MemoryPanel } from '@/components/memory/MemoryPanel'
 import { OperationsLog } from '@/components/OperationsLog'
 import { CardBar, CardBarLink } from '@/components/project/CardBar'
 import { ConfigurationTab } from '@/components/project/ConfigurationTab'
@@ -146,6 +147,7 @@ const VALID_TABS = [
   'logs',
   'incidents',
   'documents',
+  'memory',
   'operations-log',
   'pull-requests',
   'score-history',
@@ -169,6 +171,7 @@ const TAB_GROUPS: { label?: string; tabs: TabType[] }[] = [
     tabs: ['configuration', 'logs', 'incidents', 'operations-log', 'tickets'],
   },
   { tabs: ['documents'] },
+  { tabs: ['memory'] },
   { label: 'Health', tabs: ['score-history', 'doctor'] },
 ]
 
@@ -393,6 +396,8 @@ export function ProjectDetail({
   // Only some roles can read them; the card works without them.
   const canReadPolicies = useHasPermission('scoring_policy:read', orgSlug)
   const canReadTickets = useHasPermission('ticket:read', orgSlug)
+  const canReadMemory = useHasPermission('memory:read', orgSlug)
+  const canWriteMemory = useHasPermission('memory:write', orgSlug)
   const { data: scoringPolicies } = useQuery({
     enabled: canReadPolicies && activeTab === 'overview',
     queryFn: ({ signal }) => listScoringPolicies(signal),
@@ -874,6 +879,7 @@ export function ProjectDetail({
     deployments: !hasShipTab,
     incidents: !hasIncidentsPlugin,
     logs: !hasLogsPlugin,
+    memory: !canReadMemory,
     'pull-requests': !hasLifecyclePlugin,
     tickets: !canReadTickets,
   }
@@ -1140,6 +1146,7 @@ export function ProjectDetail({
     },
     { id: 'incidents', label: 'Incidents' },
     { id: 'logs', label: 'Logs' },
+    { id: 'memory', label: 'Memory' },
     { id: 'operations-log', label: 'Operations log' },
     {
       id: 'pull-requests',
@@ -1657,6 +1664,16 @@ export function ProjectDetail({
             }
           />
         </TabsContent>
+        {canReadMemory && (
+          <TabsContent value="memory">
+            <MemoryPanel
+              canEdit={canWriteMemory}
+              folder={`projects/${project.slug}/`}
+              key={project.id}
+              orgSlug={orgSlug}
+            />
+          </TabsContent>
+        )}
         {canReadTickets && (
           <TabsContent value="tickets">
             <ProjectTicketsTab

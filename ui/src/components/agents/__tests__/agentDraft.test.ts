@@ -78,6 +78,7 @@ describe('agentDraft', () => {
       githubAppBinding: '',
       kept: { approval_tools: [], denied_tools: [] },
       maxConcurrentTasks: '3',
+      memory: { enabled: false, read: '', write: '' },
       monthlyCostCap: '$400.00',
       plugins: [],
       requiredLabels: '',
@@ -92,6 +93,7 @@ describe('agentDraft', () => {
       denied_tools: [],
       egress_destinations: [],
       github_app_binding: null,
+      memory: { enabled: false, read: [], write: [] },
       plugins: [],
       secrets: [],
     }
@@ -152,6 +154,26 @@ describe('agentDraft', () => {
     ])
     draft.settings.requiredLabels = 'GPU'
     expect(draftErrors(draft).requiredLabels).toBeTruthy()
+  })
+
+  it('keeps the memory settings', () => {
+    const base = agent()
+    const memory = { enabled: true, read: ['org/'], write: ['projects/a/'] }
+    const draft = draftFromAgent(
+      { ...base, settings: { ...base.settings, memory } },
+      null,
+    )
+    expect(draft.settings.memory).toEqual({
+      enabled: true,
+      read: 'org/',
+      write: 'projects/a/',
+    })
+    expect(
+      settingsFromDraft({
+        ...draft.settings,
+        memory: { ...draft.settings.memory, read: ' org/ \n\nteams/ ' },
+      }).memory,
+    ).toEqual({ ...memory, read: ['org/', 'teams/'] })
   })
 
   it('keeps a task budget below one cent', () => {
