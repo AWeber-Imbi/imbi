@@ -407,7 +407,8 @@ their teams, the organization, and the agent itself. It also gets the
 The agent can always write to its own folder, `agents/<agent>/`. It can
 write to the `preferences.md` of a person only when that person was the
 last to comment on, reopen, or hand off the ticket, or to answer a request.
-When nobody did this, it is the person who made the ticket.
+When nobody did this, it is the person who made the ticket. After the log
+of the ticket is archived, the agent cannot write to any `preferences.md`.
 
 A person or a schedule must have started the ticket. On every other ticket,
 such as one from a webhook, a Slack message, or a workflow that another
