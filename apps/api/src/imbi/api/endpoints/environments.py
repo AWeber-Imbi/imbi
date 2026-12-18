@@ -38,7 +38,7 @@ def _environment_relationships(
 
 def _person_sets_approval(auth: permissions.AuthContext) -> None:
     """Only a person can change who approves each deploy (J24)."""
-    if auth.user is None:
+    if auth.user is None or auth.user.is_service_account:
         raise fastapi.HTTPException(
             status_code=403,
             detail='Only a person can change the approval team',
@@ -268,6 +268,7 @@ async def _persist_environment(
     db: graph.Pool,
     *,
     expected_team: str | None = None,
+    expected_since: str | None = None,
 ) -> dict[str, typing.Any]:
     """Validate, stamp timestamps, and persist an environment to the graph.
 
@@ -323,6 +324,7 @@ async def _persist_environment(
         f' {{{{slug: {{org_slug}}}}}})'
         # A change of the team since the read is not overwritten.
         f" WHERE coalesce(e.approval_team, '') = {{expected_team}}"
+        f" AND coalesce(e.approval_team_since, '') = {{expected_since}}"
         f' {set_stmt}'
         f' WITH e, o'
         f' OPTIONAL MATCH (p:Project)-[:DEPLOYED_IN]->(e)'
@@ -334,6 +336,7 @@ async def _persist_environment(
         'slug': original_slug,
         'org_slug': org_slug,
         'expected_team': expected_team or '',
+        'expected_since': expected_since or '',
     }
     with conflict_on_unique_violation(
         f'Environment with slug'
@@ -474,6 +477,7 @@ async def patch_environment(
         request,
         db,
         expected_team=existing.get('approval_team'),
+        expected_since=existing.get('approval_team_since'),
     )
 
 

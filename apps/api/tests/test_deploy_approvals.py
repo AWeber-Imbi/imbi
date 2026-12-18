@@ -7,7 +7,8 @@ import fastapi
 from apps.api.tests.endpoints.test_initiative_stages import ProcessTestCase
 from imbi.api import deploy_approvals, release_periods
 from imbi.api.auth import permissions
-from imbi.common import models
+from imbi.api.endpoints import environments
+from imbi.common import graph, models
 
 SHA = 'e' * 40
 
@@ -231,6 +232,55 @@ class DeployApprovalTestCase(ProcessTestCase):
             self.graph, self.org, 'production'
         )
         self.assertEqual(team and team.slug, 'security')
+
+    async def test_a_service_account_user_cannot_set_the_team(self) -> None:
+        async def account() -> permissions.AuthContext:
+            return permissions.AuthContext(
+                user=models.User(
+                    email='bot@example.com',
+                    display_name='Bot',
+                    is_service_account=True,
+                ),
+                auth_method='jwt',
+                permissions={'environment:update'},
+            )
+
+        self.test_app.dependency_overrides[permissions.get_current_user] = (
+            account
+        )
+        response = await self.client.patch(
+            f'/organizations/{self.org}/environments/production',
+            json=[{'op': 'remove', 'path': '/approval_team'}],
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_a_stale_write_keeps_the_time_of_the_team(self) -> None:
+        later = '2030-01-01T00:00:00Z'
+        real = environments._persist_environment
+
+        async def racing(*args: object, **kwargs: object) -> object:
+            # A person sets the team again after the read.
+            await self.graph.execute(
+                "MATCH (e:Environment {{slug: 'production'}})"
+                ' SET e.approval_team_since = {later} RETURN e.slug AS slug',
+                {'later': later},
+                ['slug'],
+            )
+            return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+        with mock.patch.object(environments, '_persist_environment', racing):
+            response = await self.client.patch(
+                f'/organizations/{self.org}/environments/production',
+                json=[{'op': 'add', 'path': '/description', 'value': 'Live'}],
+            )
+        self.assertEqual(response.status_code, 404, response.text)
+        records = await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            ' RETURN e.approval_team_since AS since',
+            {},
+            ['since'],
+        )
+        self.assertEqual(graph.parse_agtype(records[0]['since']), later)
 
     async def test_an_agent_cannot_delete_the_environment(self) -> None:
         self.as_account('environment:delete')
