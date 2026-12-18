@@ -124,11 +124,11 @@ async def _view(db: graph.Graph, access: Access, command: Command) -> Result:
     folders = await _readable(db, access, command.path)
     path = files.check_folder(command.path)
     if not path.endswith('.md'):
-        rows = await memory.listing(db, access.org_id, folders)
+        rows = await memory.listing(db, access.org_id, folders, by_id=True)
         return Result(text=memory.index('', rows))
     # The checked path, with the id: a rename after the check cannot
     # change the file.
-    row = await memory.read(db, access.org_id, folders[0])
+    row = await memory.read(db, access.org_id, folders[0], by_id=True)
     if row is None:
         raise files.Invalid(f'There is no file {path}')
     trust: list[str] = row['line_trust']
@@ -165,6 +165,7 @@ async def _search(db: graph.Graph, access: Access, command: Command) -> Result:
         await _readable(db, access, command.path),
         command.query,
         _SEARCH_LIMIT,
+        by_id=True,
     )
     return Result(
         text='\n\n'.join(
