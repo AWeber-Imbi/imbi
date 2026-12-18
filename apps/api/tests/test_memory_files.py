@@ -137,6 +137,19 @@ class TrustTests(unittest.TestCase):
             ['agent', 'agent', 'agent', 'external'],
         )
 
+    def test_an_agent_does_not_raise_text_that_it_moves_and_changes(
+        self,
+    ) -> None:
+        self.assertEqual(
+            files.trust_lines(
+                ['h', 'out', 'a', 'b'],
+                ['agent', 'external', 'agent', 'agent'],
+                ['h', 'a', 'b', 'OUT'],
+                'agent',
+            ),
+            ['agent', 'agent', 'agent', 'external'],
+        )
+
 
 class UndoTests(unittest.TestCase):
     @staticmethod

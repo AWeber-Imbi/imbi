@@ -224,14 +224,20 @@ def trust_lines(
         for line, was in zip(old, old_trust, strict=True)
         if trust == 'agent' and was == 'external'
     } - {''}
+    changes = difflib.SequenceMatcher(None, old, new).get_opcodes()
+    # An agent can move external text and change it in the same edit,
+    # so when it removes external text, each line that it adds is
+    # external.
+    over = trust == 'agent' and any(
+        'external' in old_trust[i1:i2]
+        for tag, i1, i2, _, _ in changes
+        if tag != 'equal'
+    )
     result: list[str] = []
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
-        None, old, new
-    ).get_opcodes():
+    for tag, i1, i2, j1, j2 in changes:
         if tag == 'equal':
             result += old_trust[i1:i2]
         else:
-            over = trust == 'agent' and 'external' in old_trust[i1:i2]
             result += [
                 'external' if over or line.strip() in outside else trust
                 for line in new[j1:j2]
