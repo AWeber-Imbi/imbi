@@ -9,7 +9,7 @@ from collections import abc
 import fastapi
 import pydantic
 
-from imbi.api import teams
+from imbi.api import deploy_approvals, teams
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import props_template, set_clause
@@ -337,6 +337,44 @@ async def _persist_team(
     return team_data
 
 
+async def _assert_approves_nothing(
+    db: graph.Pool, org_slug: str, slug: str, action: str
+) -> None:
+    """Refuse to rename or delete a team that approves deploys: a team
+    made later with the old slug would get the right to approve."""
+    environments = await deploy_approvals.environments_of(db, org_slug, slug)
+    if environments:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=(
+                f'Cannot {action} the team {slug!r}: it approves each '
+                f'deploy to {", ".join(environments)}. Set another '
+                'Approval Team on these environments first.'
+            ),
+        )
+
+
+async def _approves(
+    db: graph.Pool,
+    org_slug: str,
+    slug: str,
+    auth: permissions.AuthContext,
+) -> bool:
+    """Whether the team approves deploys. Only a person can change the
+    members of such a team, because its members can approve."""
+    if not await deploy_approvals.environments_of(db, org_slug, slug):
+        return False
+    if auth.user is None or auth.user.is_service_account:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail=(
+                f'Only a person can change the members of {slug!r}: it '
+                'approves deploys'
+            ),
+        )
+    return True
+
+
 @teams_router.patch('/{slug}')
 async def patch_team(
     org_slug: str,
@@ -362,7 +400,8 @@ async def patch_team(
     Raises:
         400: Invalid patch, read-only path, or validation error.
         404: Team not found.
-        409: Slug conflict.
+        409: Slug conflict, or a rename of a team that approves
+            deploys.
         422: Patch test operation failed.
 
     """
@@ -396,6 +435,8 @@ async def patch_team(
     patched.pop('organization', None)
     if 'slug' not in patched:
         patched['slug'] = slug
+    if patched['slug'] != slug:
+        await _assert_approves_nothing(db, org_slug, slug, 'rename')
 
     return await _persist_team(
         slug,
@@ -427,8 +468,10 @@ async def delete_team(
 
     Raises:
         404: Team not found
+        409: The team approves deploys.
 
     """
+    await _assert_approves_nothing(db, org_slug, slug, 'delete')
     query = """
     MATCH (t:Team {{slug: {slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
@@ -630,6 +673,7 @@ async def add_team_member(
 
     Raises:
         400: Missing email
+        403: A service account changes a team that approves deploys.
         404: User or team not found
 
     """
@@ -639,6 +683,7 @@ async def add_team_member(
             status_code=400,
             detail='email is required',
         )
+    await _approves(db, org_slug, slug, auth)
 
     query = """
     MATCH (u:User {{email: {email}}}),
@@ -683,9 +728,11 @@ async def remove_team_member(
         email: Email of the user to remove.
 
     Raises:
+        403: A service account changes a team that approves deploys.
         404: Membership not found
 
     """
+    approves = await _approves(db, org_slug, slug, auth)
     query = """
     MATCH (u:User {{email: {email}}})-[m:MEMBER_OF]->
           (t:Team {{slug: {slug}}})
@@ -704,3 +751,5 @@ async def remove_team_member(
             status_code=404,
             detail=(f'Membership for {email!r} in team {slug!r} not found'),
         )
+    if approves:
+        await deploy_approvals.void_approvals(db, org_slug, slug)

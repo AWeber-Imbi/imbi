@@ -32,6 +32,19 @@ MATCH (t:Team {{slug: {team}}})
 RETURN t.slug AS slug
 """
 
+_NAMED_BY: typing.LiteralString = """
+MATCH (e:Environment {{approval_team: {team}}})
+      -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+RETURN e.slug AS slug
+"""
+
+_RESTART: typing.LiteralString = """
+MATCH (e:Environment {{approval_team: {team}}})
+      -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+SET e.approval_team_since = {since}
+RETURN e.slug AS slug
+"""
+
 _MEMBER: typing.LiteralString = """
 MATCH (:User {{email: {email}}})-[:MEMBER_OF]->(t:Team {{slug: {team}}})
       -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
@@ -77,6 +90,28 @@ async def team_exists(db: graph.Graph, org_slug: str, team: str) -> bool:
         await db.execute(
             _TEAM_EXISTS, {'team': team, 'org_slug': org_slug}, ['slug']
         )
+    )
+
+
+async def environments_of(
+    db: graph.Graph, org_slug: str, team: str
+) -> list[str]:
+    """The environments for which ``team`` approves each deploy."""
+    found = await db.execute(
+        _NAMED_BY, {'team': team, 'org_slug': org_slug}, ['slug']
+    )
+    return sorted(str(graph.parse_agtype(row['slug'])) for row in found)
+
+
+async def void_approvals(db: graph.Graph, org_slug: str, team: str) -> None:
+    """Set the team time of each environment of ``team`` to now, so the
+    approvals given before now stop counting. The gate then does not
+    count the approval of a person who left the team."""
+    since = (await database_now(db)).isoformat()
+    await db.execute(
+        _RESTART,
+        {'team': team, 'org_slug': org_slug, 'since': since},
+        ['slug'],
     )
 
 

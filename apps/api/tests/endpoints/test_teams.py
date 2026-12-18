@@ -7,7 +7,7 @@ import psycopg.errors
 from fastapi import testclient
 
 from apps.api.tests import support
-from imbi.api import models
+from imbi.api import deploy_approvals, models
 from imbi.common import graph
 
 
@@ -54,6 +54,14 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
         )
 
         self.client = testclient.TestClient(self.test_app)
+        # No environment names a team as its Approval Team here.
+        patcher = mock.patch.object(
+            deploy_approvals,
+            'environments_of',
+            mock.AsyncMock(return_value=[]),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         self.test_org = models.Organization(
             name='Engineering',
@@ -585,6 +593,14 @@ class TeamMembershipTestCase(support.SharedAppTestCase):
         )
 
         self.client = testclient.TestClient(self.test_app)
+        # No environment names a team as its Approval Team here.
+        patcher = mock.patch.object(
+            deploy_approvals,
+            'environments_of',
+            mock.AsyncMock(return_value=[]),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_list_members_empty(self) -> None:
         """Test listing members of a team with no members."""

@@ -331,3 +331,47 @@ class DeployApprovalTestCase(ProcessTestCase):
         )
         self.assertEqual(response.status_code, 403, response.text)
         self.assertIn('person', response.text)
+
+    async def test_a_team_that_approves_stays(self) -> None:
+        self.permissions |= {'team:update', 'team:delete'}
+        url = f'/organizations/{self.org}/teams/ops'
+        response = await self.client.patch(
+            url, json=[{'op': 'replace', 'path': '/slug', 'value': 'ops2'}]
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('production', response.text)
+        response = await self.client.delete(url)
+        self.assertEqual(response.status_code, 409, response.text)
+        response = await self.client.delete(
+            f'/organizations/{self.org}/teams/security'
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+
+    async def test_only_a_person_changes_the_approvers(self) -> None:
+        self.as_account('team:update')
+        teams = f'/organizations/{self.org}/teams'
+        response = await self.client.post(
+            f'{teams}/ops/members', json={'email': self.email}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('person', response.text)
+        response = await self.client.delete(
+            f'{teams}/ops/members/{self.email}'
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('person', response.text)
+        response = await self.client.post(
+            f'{teams}/security/members', json={'email': self.email}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+
+    async def test_a_member_who_leaves_voids_the_approval(self) -> None:
+        self.permissions |= {'team:update'}
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.check(), SHA)
+        response = await self.client.delete(
+            f'/organizations/{self.org}/teams/ops/members/{self.email}'
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
