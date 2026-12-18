@@ -251,9 +251,11 @@ async def edit(
         )
         return content, meta, trust
 
+    path = files.check_path(path)
     if version is None:
-        await subjects.require_member(db, org_id, files.check_path(path))
-    return await _write(db, org_id, path, result, author)
+        await subjects.require_member(db, org_id, path)
+    resolved = await subjects.resolve(db, org_id, path)
+    return await _write(db, org_id, resolved, result, author)
 
 
 async def revert(
@@ -272,7 +274,9 @@ async def revert(
         files.Conflict: Later edits changed the same lines.
 
     """
-    stored, _ = await subjects.resolve(db, org_id, files.check_path(path))
+    # The write uses the same subject: its slug can change meanwhile.
+    resolved = await subjects.resolve(db, org_id, files.check_path(path))
+    stored = resolved[0]
     found = {
         row['version']: row
         for row in await fetch(
@@ -298,7 +302,7 @@ async def revert(
         content, meta = files.parse('\n'.join(text for text, _ in lines))
         return content, meta, [trust for _, trust in lines]
 
-    return await _write(db, org_id, path, result, author)
+    return await _write(db, org_id, resolved, result, author)
 
 
 def _lines(row: Row | None) -> list[files.Line]:
@@ -312,13 +316,13 @@ def _lines(row: Row | None) -> list[files.Line]:
 async def _write(
     db: graph.Graph,
     org_id: str,
-    path: str,
+    resolved: tuple[str, str],
     change: abc.Callable[[Row | None, Row | None], _Result | None],
     author: Author,
 ) -> Row | None:
-    stored_path, path = await subjects.resolve(
-        db, org_id, files.check_path(path)
-    )
+    """``resolved`` is the stored path and the path that people use,
+    from :func:`subjects.resolve`."""
+    stored_path, path = resolved
     files.check_author(path, author.trust, author.source['kind'])
 
     async def work(_: graph.CypherExecute, conn: Conn) -> Row | None:

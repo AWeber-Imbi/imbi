@@ -11,7 +11,7 @@ import httpx
 from apps.api.tests.endpoints import test_agent_tasks
 from imbi.api import memory, model_calls, orphan_purge, preferences
 from imbi.api.maintenance import operations
-from imbi.api.memory import files, sweeper
+from imbi.api.memory import files, subjects, sweeper
 from imbi.common import relational
 from imbi.common.graph import embeddings
 
@@ -193,6 +193,21 @@ class CrudTests(MemoryTestCase):
         # The line has the trust that it had.
         self.assertEqual(response.json()['trust'], 'member')
         self.assertEqual((await self.revert(self.file, 9)).status_code, 404)
+
+    async def test_revert_writes_the_subject_that_it_read(self) -> None:
+        # A second lookup of the slug can find another subject.
+        await self.made(self.file)
+        with mock.patch.object(
+            subjects, 'resolve', wraps=subjects.resolve
+        ) as resolve:
+            await memory.revert(
+                self.graph,
+                self.org,
+                self.file,
+                1,
+                memory.Author(self.email, 'member', {'kind': 'person'}),
+            )
+        resolve.assert_called_once()
 
     async def test_revert_of_a_create_deletes(self) -> None:
         await self.made(self.file)
