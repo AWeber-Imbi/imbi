@@ -11,6 +11,7 @@ import { normalizeLabel } from '@/components/agents/ticketAttributes'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import {
@@ -20,7 +21,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { useDirtyState } from '@/hooks/useDirtyState'
 import { useHasPermission } from '@/hooks/useHasPermission'
-import { useTeams } from '@/hooks/useOrgResources'
+import { useEnvironments, useTeams } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
 import { slugify } from '@/lib/utils'
@@ -36,6 +37,7 @@ import {
 import { InitiativePicker } from './parts'
 import {
   blankStage,
+  FACTS,
   holderOf,
   holderValue,
   removeStage,
@@ -48,8 +50,13 @@ const scrollTo = (stage: HTMLElement | null) =>
 
 type Options = { label: string; value: string }[]
 
-const draftOf = ({ guidance, stages = [] }: Initiative) => ({
+const draftOf = ({
   guidance,
+  record_only = false,
+  stages = [],
+}: Initiative) => ({
+  guidance,
+  record_only,
   stages,
 })
 
@@ -70,13 +77,18 @@ export function InitiativeProcess({
   // different person changed it since.
   const [saved, setSaved] = useState(() => draftOf(initiative))
   const [draft, setDraft] = useState(saved)
-  const { guidance, stages } = draft
+  const { guidance, record_only, stages } = draft
   const setStages = (next: InitiativeStage[]) =>
     setDraft({ ...draft, stages: next })
   const id = useId()
   const { data: all = [] } = useInitiatives(orgSlug)
   const { data: agentList = [] } = useAgentList(orgSlug)
   const { data: teamList = [] } = useTeams(orgSlug)
+  const { data: environmentList = [] } = useEnvironments(orgSlug)
+  const environments = environmentList.map((e) => ({
+    label: e.name,
+    value: e.slug,
+  }))
   const agents = agentList.map((a) => ({ label: a.name, value: a.slug }))
   const workers = [
     ...agents.map((a) => ({
@@ -123,6 +135,7 @@ export function InitiativeProcess({
           [
             { op: 'test', path: '/guidance', value: saved.guidance },
             { op: 'test', path: '/stages', value: saved.stages },
+            { op: 'test', path: '/record_only', value: saved.record_only },
             ...operations,
           ],
           {
@@ -182,6 +195,7 @@ export function InitiativeProcess({
             agents={agents}
             at={at}
             disabled={disabled}
+            environments={environments}
             error={errors[at]}
             key={at}
             linked={linked}
@@ -208,6 +222,25 @@ export function InitiativeProcess({
             <Plus className="mr-1 size-4" />
             Add stage
           </Button>
+        )}
+        {(record_only || stages.some((s) => s.exit === 'fact')) && (
+          <label className="text-primary flex items-start gap-2 text-sm">
+            <Checkbox
+              checked={record_only}
+              className="mt-0.5"
+              disabled={disabled}
+              onCheckedChange={(v) =>
+                setDraft({ ...draft, record_only: v === true })
+              }
+            />
+            <span>
+              Only record
+              <span className="text-tertiary block text-[12.5px]">
+                Imbi does not use these stages. The activity of each ticket
+                shows where a fact would move it.
+              </span>
+            </span>
+          </label>
         )}
       </Card>
       {canWrite && (
@@ -287,6 +320,7 @@ function StageFields({
   agents,
   at,
   disabled,
+  environments,
   error,
   linked,
   onChange,
@@ -301,6 +335,7 @@ function StageFields({
   /** The place of the stage in `stages`. */
   at: number
   disabled: boolean
+  environments: Options
   error?: string
   linked?: string
   onChange: (stage: InitiativeStage) => void
@@ -352,6 +387,7 @@ function StageFields({
             onChange({
               ...blankStage(),
               exit: exit as InitiativeStage['exit'],
+              fact: exit === 'fact' ? 'merged' : null,
               instructions: stage.instructions,
               stage: stage.stage,
             })
@@ -360,6 +396,7 @@ function StageFields({
         >
           <SegmentedControlItem value="finished">Work</SegmentedControlItem>
           <SegmentedControlItem value="decision">Decision</SegmentedControlItem>
+          <SegmentedControlItem value="fact">Fact</SegmentedControlItem>
         </SegmentedControl>
         {!disabled && (
           <div className="ml-auto flex">
@@ -400,6 +437,35 @@ function StageFields({
           <option key={r} value={r} />
         ))}
       </datalist>
+      {stage.fact && (
+        <Row label="Wait until">
+          <Combobox
+            className="h-9 w-80"
+            disabled={disabled}
+            onChange={(v) =>
+              onChange({
+                ...stage,
+                environment: null,
+                fact: v as InitiativeStage['fact'],
+              })
+            }
+            options={Object.entries(FACTS).map(([value, label]) => ({
+              label,
+              value,
+            }))}
+            value={stage.fact}
+          />
+          {stage.fact === 'deployed' && (
+            <Combobox
+              className="h-9 w-48"
+              disabled={disabled}
+              onChange={(v) => onChange({ ...stage, environment: v || null })}
+              options={environments}
+              value={stage.environment ?? ''}
+            />
+          )}
+        </Row>
+      )}
       {decision ? (
         <>
           <Row label="Decided by agent">
@@ -465,6 +531,13 @@ function StageFields({
               value={stage.holder?.roles ?? []}
             />
           )}
+          {stage.fact &&
+            !holderValue(stage) &&
+            !stage.holder?.roles?.length && (
+              <p className="text-tertiary text-xs">
+                The owner has the ticket while it waits.
+              </p>
+            )}
         </Row>
       )}
       <Textarea

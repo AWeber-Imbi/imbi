@@ -21,7 +21,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { GripVertical } from 'lucide-react'
 
 import { listAllTickets, updateTicket } from '@/api/endpoints'
-import { labelOf, useInitiative } from '@/components/initiatives/initiativeData'
+import {
+  labelOf,
+  processOf,
+  useInitiative,
+} from '@/components/initiatives/initiativeData'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -150,7 +154,7 @@ export function TicketBoard({
   }
 
   // The stages of the process of the initiative, else of the blueprint.
-  const table = initiative?.stages ?? []
+  const table = processOf(initiative)
   const declared = table.length
     ? table.map((s) => s.stage)
     : [

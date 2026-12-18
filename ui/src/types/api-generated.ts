@@ -16444,6 +16444,8 @@ export interface components {
             /** Agent Activity */
             agent_activity?: ("working" | "subagent" | "approval" | "person" | "stalled") | null;
             workflow_run?: components["schemas"]["TicketWorkflowRun"] | null;
+            /** Skipped Gates */
+            skipped_gates?: string[] | null;
             /**
              * Can Reopen
              * @description ``False``: the ticket never reopens (a swarm run ticket).
@@ -16629,6 +16631,8 @@ export interface components {
             /** Agent Activity */
             agent_activity?: ("working" | "subagent" | "approval" | "person" | "stalled") | null;
             workflow_run?: components["schemas"]["TicketWorkflowRun"] | null;
+            /** Skipped Gates */
+            skipped_gates?: string[] | null;
             /** Blocked Since */
             blocked_since?: string | null;
             /** Run Started At */
@@ -21184,6 +21188,12 @@ export interface components {
              */
             stages?: components["schemas"]["InitiativeStage"][];
             /**
+             * Record Only
+             * @description Imbi does not use the stages. It only records in the activity of each ticket where a fact would move it.
+             * @default false
+             */
+            record_only: boolean;
+            /**
              * Id
              * Format: uuid
              */
@@ -21370,12 +21380,22 @@ export interface components {
             instructions: string;
             /**
              * Exit
-             * @description ``finished``: the ticket moves on when its holder reports that the work is done. ``decision``: it moves on when the approver says yes.
+             * @description ``finished``: the ticket moves on when its holder reports that the work is done. ``decision``: it moves on when the approver says yes. ``fact``: it moves on when Imbi sees ``fact``.
              * @default finished
              * @enum {string}
              */
-            exit: "finished" | "decision";
-            /** @description For ``finished``. The approver holds the ticket of a decision. */
+            exit: "finished" | "decision" | "fact";
+            /**
+             * Fact
+             * @description For ``fact``: what is true for every pull request of the ticket and its subtickets. A project that does not deploy is done when it releases, and one that does not release when the pull request merges.
+             */
+            fact?: ("pr_ready" | "merged" | "released" | "deployed") | null;
+            /**
+             * Environment
+             * @description For the fact ``deployed``: the slug of an environment of the org.
+             */
+            environment?: string | null;
+            /** @description For ``finished`` and ``fact``. The approver holds the ticket of a decision. With no holder, the owner has the ticket while it waits for a fact. */
             holder?: components["schemas"]["StageHolder"];
             /** @description For ``decision``. Neither an agent nor a role: the ticket moves on at once. */
             approver?: components["schemas"]["InitiativeApproval"];
@@ -21478,6 +21498,12 @@ export interface components {
              * @description The stages of the process, in order. Empty: the tickets follow no process.
              */
             stages?: components["schemas"]["InitiativeStage"][];
+            /**
+             * Record Only
+             * @description Imbi does not use the stages. It only records in the activity of each ticket where a fact would move it.
+             * @default false
+             */
+            record_only: boolean;
         };
         /**
          * InstalledPluginResponse
@@ -30824,6 +30850,8 @@ export interface components {
             initiative?: string | null;
             /** Process Stage */
             process_stage?: string | null;
+            /** Skipped Gates */
+            skipped_gates?: string[] | null;
             /** Projects */
             projects: components["schemas"]["TodoProject"][];
             /** Pull Requests */

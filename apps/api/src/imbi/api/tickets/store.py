@@ -416,11 +416,32 @@ _WAITING_COUNT: typing.LiteralString = (
     + ') AS count'
 )
 
+#: The pull request links of the ticket ``t`` and of its descendants,
+#: each exact URL once: the pull request lookup matches exact URLs.
+_PR_URLS: typing.LiteralString = (
+    ' ARRAY(WITH RECURSIVE down (organization_id, id) AS ('
+    ' SELECT t.organization_id, t.id'
+    ' UNION SELECT c.organization_id, c.id'
+    ' FROM tickets.tickets AS c JOIN down'
+    ' ON c.organization_id = down.organization_id'
+    ' AND c.parent_id = down.id)'
+    ' SELECT l.url FROM tickets.ticket_links AS l'
+    ' JOIN down ON l.organization_id = down.organization_id'
+    " AND l.ticket_id = down.id WHERE l.kind = 'pull_request'"
+    ' GROUP BY l.url ORDER BY min(l.added_at), l.url)'
+    ' AS pr_urls'
+)
+
+#: Whether the tickets of an initiative follow its stages.
+_IN_FORCE: typing.LiteralString = (
+    " (stages <> '[]'::jsonb AND NOT record_only)"
+)
+
 #: The ``initiative`` column of task ``t``; see :data:`READ_COLUMNS`.
 _INITIATIVE: typing.LiteralString = (
-    " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"
+    " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"  # noqa: S608
     " 'level', i.level, 'roles', i.roles, 'status', i.status,"
-    " 'process', i.stages <> '[]'::jsonb)"
+    " 'process'," + _IN_FORCE + ')'
     ' FROM tickets.initiatives AS i'
     ' WHERE i.id = t.initiative_id) AS initiative'
 )
@@ -432,7 +453,7 @@ _TODO: typing.LiteralString = (
     'SELECT t.id, t.short_id, t.title, t.status, t.priority,'  # noqa: S608
     ' t.owner, t.assignee_kind, t.assignee, t.agent_id, t.created_at,'
     ' t.backlog_rank, t.initiative_id, t.labels, t.return_step,'
-    ' t.progress_note,'
+    ' t.progress_note, t.skipped_gates,'
     ' t.type, t.custom_fields, t.origin_kind, t.origin,'
     ' r.id AS request_id,'
     ' r.title AS request_title,'
@@ -466,20 +487,7 @@ _TODO: typing.LiteralString = (
     ' AND dt.id = d.dependent_ticket_id'
     ' WHERE d.organization_id = t.organization_id'
     " AND d.prerequisite_ticket_id = t.id AND dt.status <> 'closed')"
-    ' AS dependents,'
-    # The pull request links of the ticket and of its descendants,
-    # each exact URL once: the pull request lookup matches exact URLs.
-    ' ARRAY(WITH RECURSIVE down (organization_id, id) AS ('
-    ' SELECT t.organization_id, t.id'
-    ' UNION SELECT c.organization_id, c.id'
-    ' FROM tickets.tickets AS c JOIN down'
-    ' ON c.organization_id = down.organization_id'
-    ' AND c.parent_id = down.id)'
-    ' SELECT l.url FROM tickets.ticket_links AS l'
-    ' JOIN down ON l.organization_id = down.organization_id'
-    " AND l.ticket_id = down.id WHERE l.kind = 'pull_request'"
-    ' GROUP BY l.url ORDER BY min(l.added_at), l.url)'
-    ' AS pr_urls,'
+    ' AS dependents,' + _PR_URLS + ','
     " ARRAY(SELECT json_build_object('id', tp.project_id,"
     " 'slug', tp.project_slug) FROM tickets.ticket_projects AS tp"
     ' WHERE tp.organization_id = t.organization_id'
@@ -1173,6 +1181,12 @@ class Link:
     url: str
     title: str | None = None
     kind: LinkKind = 'reference'
+
+
+def url_key(url: str) -> str:
+    """The form of the URL of a pull request that joins the links of
+    tickets and the synced pull requests."""
+    return url.lower().rstrip('/')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -5626,7 +5640,7 @@ class TicketStore:
             return False
         async with self._pool.connection() as conn:
             cursor = await conn.execute(
-                "SELECT stages <> '[]'::jsonb FROM tickets.initiatives"
+                'SELECT' + _IN_FORCE + ' FROM tickets.initiatives'  # noqa: S608
                 ' WHERE organization_id = %(org)s AND CASE'
                 ' WHEN %(parent)s::text IS NULL THEN key = %(key)s'
                 ' ELSE id = (SELECT initiative_id FROM tickets.tickets'
@@ -5763,18 +5777,176 @@ class TicketStore:
             if write.task['initiative_id'] != initiative_id:
                 return
             process = await _process(write)
+            if process is None or before['record_only']:
+                # The next round of the facts starts from the beginning.
+                await write.update({'facts': None})
             if process is None:
                 await _set_deciding(write, False)
                 return
+            if before['record_only']:
+                before = {**before, 'stages': []}  # It had no process.
+            table = process['stages']
             stage = stages.current(write.task)
-            at = stages.index(process['stages'], stage)
+            at = stages.index(table, stage)
+            left = sorted(stages.skipped(table, write.task))
+            if len(left) != len(write.task['skipped_gates'] or []):
+                names = [table[i]['stage'] for i in left]
+                await write.update({'skipped_gates': _jsonb(names)})
             if at < 0:
                 at = stages.nearest(before['stages'], process['stages'], stage)
-            elif not stages.passes(process['stages'][at]) and (
-                _gate_of(before, stage) == _gate_of(process, stage)
+            elif (
+                not before['record_only']
+                and not stages.passes(process['stages'][at])
+                and _gate_of(before, stage) == _gate_of(process, stage)
             ):
                 return
             await _enter(write, process, at, actor)
+
+    async def waits_for_facts(self) -> list[Row]:
+        """Return the open tickets of each process that has a stage that
+        waits for a fact, with their pull requests and their table.
+        ``told``: the failed deployments that their holders know of."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT t.organization_id, t.short_id, t.initiative_id,'  # noqa: S608
+                ' t.origin_kind, t.origin, t.custom_fields, t.facts,'
+                ' t.skipped_gates,'
+                ' i.stages, i.record_only,' + _PR_URLS + ','
+                " ARRAY(SELECT e.payload->>'deployment_id'"
+                ' FROM tickets.events AS e WHERE e.ticket_id = t.id'
+                " AND e.type = 'stage.deploy_failed') AS told"
+                ' FROM tickets.initiatives AS i'
+                ' JOIN tickets.tickets AS t ON t.initiative_id = i.id'
+                ' AND t.organization_id = i.organization_id'
+                " WHERE i.status = 'active' AND t.status <> 'closed'"
+                ' AND i.stages @? \'$[*] ? (@.exit == "fact")\''
+            )
+            return [
+                row
+                for row in await cursor.fetchall()
+                if follows_process(row['origin_kind'], row['origin'])
+            ]
+
+    @_retry_deadlock
+    async def observe_facts(
+        self,
+        organization_id: str,
+        short_id: str,
+        initiative_id: uuid.UUID,
+        urls: abc.Sequence[str],
+        facts: stages.Facts,
+        failed: Row | None,
+        actor: Actor,
+    ) -> None:
+        """Move the ticket to where its facts put it
+        (:func:`stages.follow`), and tell its holder about a rollback or a
+        failed deployment. A gate on the way stays open, and the ticket
+        gets its decision before it closes. An initiative that only
+        records gets the event of the move and not the move.
+
+        ``urls``: the pull requests that gave the facts. When the ticket
+        has others now, the next round finds the facts again. ``failed``:
+        the newest deployment of the work to the environment that the
+        ticket waits for, when it failed."""
+        async with self._write(organization_id, short_id) as write:
+            task = write.task
+            process = await _fetch_one(
+                write.conn,
+                'SELECT stages, roles, record_only FROM tickets.initiatives'
+                " WHERE id = %s AND status = 'active' FOR SHARE",
+                (initiative_id,),
+            )
+            if process is None or task['initiative_id'] != initiative_id:
+                return
+            links = await _fetch_one(
+                write.conn,
+                'SELECT' + _PR_URLS + ' FROM tickets.tickets AS t'
+                ' WHERE t.id = %s',
+                (task['id'],),
+            )
+            if set(links['pr_urls'] if links else ()) != set(urls):
+                return
+            table = process['stages']
+            at = stages.place(table, task)
+            to = stages.follow(table, at, task['facts'] or (), facts)
+            await write.update({'facts': _jsonb(stages.true_keys(facts))})
+            gates = [
+                i
+                for i in range(max(at, 0), to or 0)
+                if stages.is_gate(table[i])
+            ]
+            if to is not None:
+                fact = stages.fact_key(table[to - 1 if to > at else to])
+                observed = {
+                    'fact': fact,
+                    'from': stages.current(task),
+                    'to': table[to]['stage'] if to < len(table) else None,
+                    'gates': [table[i]['stage'] for i in gates],
+                    'record_only': process['record_only'],
+                    'rollback': to <= at,
+                    # The fact does not apply to the projects of the work.
+                    'fallback': facts.get(fact or '') is False,
+                }
+                # The ticket of an initiative that only records stays, so
+                # each round finds the same move.
+                if not (
+                    process['record_only']
+                    and await _last_observed(write.conn, task['id'])
+                    == observed
+                ):
+                    await write.event('stage.observed', observed, actor)
+            if process['record_only']:
+                return
+            if (
+                failed
+                and 0 <= at < len(table)
+                and failed['environment'] == table[at].get('environment')
+            ):
+                await _tell_failed(write, failed, actor)
+            if to is None:
+                return
+            if to <= at:
+                note = (
+                    f'A rollback: the work is not in {table[to]["stage"]} now.'
+                )
+                await _enter(write, process, to, actor, note)
+                return
+            skipped = {*stages.skipped(table, task), *gates}
+            await _enter(write, process, to, actor, skipped=skipped)
+
+
+async def _last_observed(conn: Conn, ticket_id: uuid.UUID) -> Row | None:
+    row = await _fetch_one(
+        conn,
+        'SELECT payload FROM tickets.events WHERE ticket_id = %s'
+        " AND type = 'stage.observed' ORDER BY seq DESC LIMIT 1",
+        (ticket_id,),
+    )
+    return row['payload'] if row else None
+
+
+async def _tell_failed(write: _Write, deployment: Row, actor: Actor) -> None:
+    """Tell the holder of the ticket one time that a deployment
+    failed."""
+    event = 'stage.deploy_failed'
+    cursor = await write.conn.execute(
+        'SELECT 1 FROM tickets.events WHERE ticket_id = %s AND type = %s'
+        " AND payload->>'deployment_id' = %s",
+        (write.task['id'], event, deployment['deployment_id']),
+    )
+    if await cursor.fetchone():
+        return
+    await write.event(event, deployment, actor)
+    task = write.task
+    if task['assignee_kind'] == 'person' and task['assignee']:
+        holder = _assignee_of(task)
+        note = f'The deployment to {deployment["environment"]} failed.'
+        await write.event(
+            'handed_off', {'from': holder, 'to': holder, 'note': note}, actor
+        )
 
 
 async def requeue_chain(
@@ -5995,8 +6167,12 @@ async def _sync_gate(write: _Write, actor: Actor) -> None:
         process = await _process(write)
         if process is None:
             return
-        at = stages.index(process['stages'], stages.current(task))
-        if at >= 0 and stages.passes(process['stages'][at]):
+        table = process['stages']
+        at = stages.index(table, stages.current(task))
+        if at >= 0 and (
+            stages.passes(table[at])
+            or stages.seen(table, at, task['facts'] or ())
+        ):
             await _enter(write, process, at, actor)
 
 
@@ -6464,11 +6640,12 @@ async def _process_of(
         return None
     row = await _fetch_one(
         conn,
-        'SELECT stages, roles FROM tickets.initiatives'
-        ' WHERE id = %s FOR SHARE',
+        'SELECT stages, roles,'  # noqa: S608
+        + _IN_FORCE
+        + ' AS in_force FROM tickets.initiatives WHERE id = %s FOR SHARE',
         (initiative_id,),
     )
-    return row if row and row['stages'] else None
+    return row if row and row['in_force'] else None
 
 
 async def _process(write: _Write) -> Row | None:
@@ -6640,25 +6817,46 @@ async def _enter(
     note: str | None = None,
     *,
     person: bool = False,
+    skipped: set[int] | None = None,
 ) -> None:
     """Put the ticket in the stage ``to`` and hand it to who holds it. A
-    decision with no approver passes at once. After the last stage, the
-    ticket closes as done. ``person``: see :func:`_approver`.
+    decision with no approver passes at once, and so does a fact that is
+    already true, unless the ticket goes ``back``. After the last stage,
+    the ticket closes as done, or goes to the first gate that a fact
+    skipped (``skipped``, by default those of the ticket). ``person``: see
+    :func:`_approver`.
 
     While an agent works the ticket, only the stage changes: the end of
     its session moves the ticket on."""
-    table = process['stages']
-    while to < len(table) and stages.passes(table[to]):
+    table, task = process['stages'], write.task
+    at = stages.index(table, stages.current(task))
+    back = to < stages.place(table, task)
+    while to < len(table) and (
+        stages.passes(table[to])
+        or (not back and stages.seen(table, to, task['facts'] or ()))
+    ):
         to += 1
+    # A ticket that goes back reaches the later gates again.
+    left = sorted(
+        i
+        for i in (stages.skipped(table, task) if skipped is None else skipped)
+        if i < to or i == to == at
+    )
+    if to == len(table) and left:
+        to = left[0]
+    names = [table[i]['stage'] for i in left]
+    if names != (task['skipped_gates'] or []):
+        await write.update({'skipped_gates': _jsonb(names)})
     await _set_stage(write, table[min(to, len(table) - 1)]['stage'], actor)
     if write.task['control'] == 'cancel':
         return  # The end of the session closes it.
+    working = await _session_open(write.conn, task['id'])
     if to == len(table):
         # A held ticket ends when it is released; see _sync_gate.
-        if write.task['status'] != 'held':
+        if write.task['status'] != 'held' and not working:
             await _end(write, 'done_acted', note, actor)
         return
-    if await _session_open(write.conn, write.task['id']):
+    if working:
         return
     gate = stages.is_gate(table[to])
     holder = (
@@ -6666,7 +6864,16 @@ async def _enter(
         if gate
         else await _holder_of(write, process, to, actor)
     )
-    await _give(write, dataclasses.replace(holder, note=note), actor, gate)
+    # The owner has nothing to do while the ticket waits for a fact.
+    waits = table[to]['exit'] == 'fact' and not any(
+        table[to]['holder'].values()
+    )
+    await _give(
+        write,
+        dataclasses.replace(holder, note=note, notify=not waits or bool(note)),
+        actor,
+        gate,
+    )
 
 
 async def _give(
@@ -6782,12 +6989,26 @@ async def _decide(
         actor,
     )
     await _set_deciding(write, False)
-    if decision == 'yes':
+    skipped = stages.skipped(process['stages'], write.task)
+    if decision == 'yes' and at in skipped:
+        # The work after it is already done, while its facts still hold.
+        table = process['stages']
+        known = write.task['facts'] or ()
+        end = next(
+            (
+                i
+                for i in range(at + 1, len(table))
+                if stages.fact_key(table[i])
+                and not stages.seen(table, i, known)
+            ),
+            len(table),
+        )
+        await _enter(write, process, end, actor, note, skipped=skipped - {at})
+    elif decision == 'yes':
         await _enter(write, process, at + 1, actor, note)
     elif stage['on_no']:
-        await _enter(
-            write, process, _place(process, stage['on_no']), actor, note
-        )
+        to = _place(process, stage['on_no'])
+        await _enter(write, process, to, actor, note)
     else:
         await _end(
             write,
@@ -6817,6 +7038,8 @@ async def _leave(
     Raises:
         stages.GateOpen: A person closes a ticket that waits for an
             approver.
+        stages.StageRefused: A person closes a ticket that waits for a
+            fact.
 
     """
     table, task = process['stages'], write.task
@@ -6857,7 +7080,21 @@ async def _leave(
             return False
         await _to_review(write, outcome, reason, actor)
         return True
-    if at == len(table) - 1:
+    if at >= 0 and (fact := stages.fact_key(table[at])):
+        if agent is not None:
+            # The next round of the facts moves it, when the fact is true.
+            await _close_sessions(write, 'handed_off', actor)
+            known = {*(task['facts'] or ())} - {fact}
+            await write.update({'facts': _jsonb(sorted(known))})
+            owner = owners.owner_person(task)
+            to = HandOff('person', owner, note=reason, notify=False)
+            await _give(write, to, actor, False)
+            return True
+        if fact not in (task['facts'] or ()):
+            raise stages.StageRefused(
+                f'stage {table[at]["stage"]!r} waits for {fact}'
+            )
+    if at == len(table) - 1 and not stages.skipped(table, task):
         return False
     await _close_sessions(write, 'handed_off', actor)
     await _enter(write, process, at + 1, actor, reason)
@@ -7198,6 +7435,7 @@ async def _move(
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(
             'UPDATE tickets.tickets AS t SET initiative_id = %s,'  # noqa: S608
+            ' facts = NULL, skipped_gates = NULL,'
             ' last_seq = last_seq'
             ' + CASE WHEN log_archived_at IS NULL THEN 1 ELSE 0 END,'
             ' updated_at = NOW() WHERE id = ANY(%s) RETURNING t.*, '
@@ -7277,23 +7515,32 @@ async def _check_leave(conn: Conn, task_ids: list[uuid.UUID]) -> None:
     of its process before it. A ticket that is done has none."""
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(
-            'SELECT initiative_id, origin_kind, origin, custom_fields'
-            ' FROM tickets.tickets WHERE id = ANY(%s)'
+            'SELECT initiative_id, origin_kind, origin, custom_fields,'
+            ' skipped_gates FROM tickets.tickets WHERE id = ANY(%s)'
             ' AND NOT coalesce(outcome = ANY(%s), false)',
             (task_ids, list(DONE_OUTCOMES)),
         )
         tasks = await cursor.fetchall()
         await cursor.execute(
-            'SELECT id, stages FROM tickets.initiatives'
+            'SELECT id, stages, record_only FROM tickets.initiatives'
             ' WHERE id = ANY(%s)'
             # A change of the process waits for the move.
             ' ORDER BY id FOR SHARE',
             (list({t['initiative_id'] for t in tasks}),),
         )
-        tables = {i['id']: i['stages'] for i in await cursor.fetchall()}
+        tables = {
+            i['id']: i['stages']
+            for i in await cursor.fetchall()
+            if not i['record_only']
+        }
         for task in tasks:
             table = tables.get(task['initiative_id'], [])
-            at = stages.index(table, stages.current(task))
+            at = min(
+                [
+                    stages.index(table, stages.current(task)),
+                    *stages.skipped(table, task),
+                ]
+            )
             if follows_process(task['origin_kind'], task['origin']) and (
                 gate := stages.gate_between(table, at, len(table))
             ):

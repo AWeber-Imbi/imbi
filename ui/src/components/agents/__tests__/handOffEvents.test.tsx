@@ -117,6 +117,51 @@ describe('hand-off events', () => {
     )
   })
 
+  it('says where a fact moved the ticket, and past which gates', () => {
+    const observed = {
+      fact: 'deployed:production',
+      from: 'build',
+      gates: ['review'],
+      record_only: true,
+      to: null,
+    }
+    expect(systemText(event(1, 'stage.observed', observed), nameOf)).toBe(
+      'Build → the end: the work is deployed to production. No decision yet for review. Only recorded',
+    )
+    expect(
+      systemText(
+        event(2, 'stage.observed', {
+          ...observed,
+          fallback: true,
+          gates: [],
+          record_only: false,
+        }),
+        nameOf,
+      ),
+    ).toBe('Build → the end: the stage does not apply to its projects')
+  })
+
+  it('says when a rollback moved the ticket back', () => {
+    const observed = {
+      fact: 'deployed:production',
+      from: 'verify',
+      gates: [],
+      rollback: true,
+      to: 'production',
+    }
+    expect(systemText(event(1, 'stage.observed', observed), nameOf)).toBe(
+      'Verify → Production: a rollback, the work is not deployed to production now',
+    )
+    expect(
+      systemText(
+        event(1, 'stage.observed', { ...observed, record_only: true }),
+        nameOf,
+      ),
+    ).toBe(
+      'Verify → Production: a rollback, the work is not deployed to production now. Only recorded',
+    )
+  })
+
   it('names the new owner', () => {
     expect(
       systemText(

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { UserIdentity } from '@/components/ui/user-identity'
-import type { Ticket } from '@/types'
+import type { TicketDetail } from '@/types'
 
 import {
   initiativePath,
@@ -11,6 +11,7 @@ import {
   useInitiative,
   useProcessStage,
 } from './initiativeData'
+import { factText } from './stageTable'
 
 /** Where a ticket is in its process, and who must decide. */
 export function StageLine({
@@ -18,7 +19,10 @@ export function StageLine({
   task,
 }: {
   orgSlug: string
-  task: Pick<Ticket, 'assignee' | 'custom_fields' | 'initiative' | 'status'>
+  task: Pick<
+    TicketDetail,
+    'assignee' | 'custom_fields' | 'initiative' | 'skipped_gates' | 'status'
+  >
 }) {
   const key = task.status === 'closed' ? null : task.initiative?.key
   const process = useProcessStage(orgSlug, key, task.custom_fields.stage)
@@ -36,6 +40,8 @@ export function StageLine({
   if (!process || !task.initiative) return null
   const { at, stage, stages } = process
   const role = stage.approver?.role
+  const fact = factText(stage)
+  const skipped = task.skipped_gates?.filter((s) => s !== stage.stage)
   return (
     <div className="text-secondary flex flex-wrap items-center gap-2 text-sm">
       <span className="text-tertiary">
@@ -47,6 +53,12 @@ export function StageLine({
       >
         {labelOf(stage.stage)}
       </Link>
+      {fact && <span>until {fact}</span>}
+      {!!skipped?.length && (
+        <StatusBadge status="warning">
+          Needs a decision before it closes: {skipped.map(labelOf).join(', ')}
+        </StatusBadge>
+      )}
       {task.status === 'needs_review' &&
         (task.assignee ? (
           <>

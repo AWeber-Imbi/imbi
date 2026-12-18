@@ -1009,6 +1009,7 @@ function TaskHeader({
             initiative={task.initiative?.key}
             orgSlug={orgSlug}
             shortId={task.short_id}
+            skipped={task.skipped_gates}
             stage={task.custom_fields.stage}
           />
         )}

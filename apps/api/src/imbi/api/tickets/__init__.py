@@ -77,6 +77,7 @@ from imbi.api.tickets.store import (
     follows_process,
     in_process,
     register_agent_resolver,
+    url_key,
 )
 from imbi.common import lifespan, relational
 
@@ -228,4 +229,5 @@ __all__ = [
     'register_agent_resolver',
     'store_lifespan',
     'sweeper',
+    'url_key',
 ]
