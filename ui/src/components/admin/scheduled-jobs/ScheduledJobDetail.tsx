@@ -35,14 +35,17 @@ import { formatDateTime } from '@/lib/formatDate'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 
 import { AttemptList } from '../MaintenanceActivityLog'
+import { DayChips } from './DayChips'
 import {
   CODE_BLOCK,
   jobDisplayState,
   jobKey,
   maintenanceRunId,
+  nextRunText,
   NO_PERMISSIONS,
   runDisplayState,
   taskPermissions,
+  triggerDays,
   triggerSummary,
 } from './scheduledJobs'
 import { StatePill } from './StatePill'
@@ -154,7 +157,7 @@ export function ScheduledJobDetail({
                 </span>
                 <span>
                   Next:{' '}
-                  {task.enabled ? formatDateTime(task.next_run_at) : 'paused'}
+                  {task.enabled ? nextRunText(task.next_run_at) : 'paused'}
                 </span>
                 {state && <StatePill state={state} />}
               </div>
@@ -276,6 +279,7 @@ function Box({ children, title }: { children: ReactNode; title: string }) {
 
 function Definition({ task }: { task: ScheduledTask }) {
   const exec = task.execution
+  const days = triggerDays(task.trigger)
   const rows = (items: [string, ReactNode][]) => (
     <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
       {items.map(([k, v]) => (
@@ -299,11 +303,16 @@ function Definition({ task }: { task: ScheduledTask }) {
                 ] as [string, ReactNode],
               ]
             : []),
+          ...(days
+            ? [
+                ['Days', <DayChips days={days} key="d" />] as [
+                  string,
+                  ReactNode,
+                ],
+              ]
+            : []),
           ['Timezone', task.timezone],
-          [
-            'Next run',
-            task.enabled ? formatDateTime(task.next_run_at) : 'Paused',
-          ],
+          ['Next run', task.enabled ? nextRunText(task.next_run_at) : 'Paused'],
           ['Last run', formatDateTime(task.last_run_at)],
         ])}
       </Box>

@@ -6,8 +6,10 @@ import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 import {
   buildTaskPatch,
   maintenanceRunId,
+  nextRunLabel,
   runDisplayState,
   taskPermissions,
+  triggerDays,
   triggerSummary,
 } from '../scheduled-jobs/scheduledJobs'
 
@@ -58,27 +60,100 @@ const user = (permissions: string[], email = 'me@example.com') =>
 
 describe('triggerSummary', () => {
   it.each([
-    [{ expression: '30 1 * * *', kind: 'cron' }, 'Daily at 01:30'],
-    [{ expression: '0 2 * * 1-5', kind: 'cron' }, 'Weekdays at 02:00'],
+    [{ expression: '30 1 * * *', kind: 'cron' }, 'Daily at 1:30 AM'],
+    [{ expression: '0 2 * * 1-5', kind: 'cron' }, 'Weekdays at 2 AM'],
     [{ expression: '15 * * * *', kind: 'cron' }, 'Hourly at :15'],
-    [{ expression: '0 0 1 * *', kind: 'cron' }, '0 0 1 * *'],
+    [{ expression: '0 * * * *', kind: 'cron' }, 'Hourly'],
+    [{ expression: '0 3 * * 1', kind: 'cron' }, 'Mondays at 3 AM'],
+    [{ expression: '0 12 * * sat,sun', kind: 'cron' }, 'Weekends at 12 PM'],
+    [{ expression: '0 9 * * 1,3,5', kind: 'cron' }, 'Mon, Wed and Fri at 9 AM'],
+    [{ expression: '0 9,17 * * *', kind: 'cron' }, 'Daily at 9 AM and 5 PM'],
+    [{ expression: '0 0 * * 7', kind: 'cron' }, 'Sundays at 12 AM'],
+    [
+      { expression: '0 9-17 * * 1-5', kind: 'cron' },
+      'Hourly, 9 AM–5 PM, weekdays',
+    ],
+    [
+      { expression: '30 9-15 * * 1-4', kind: 'cron' },
+      'Hourly, 9:30 AM–3:30 PM, Mon–Thu',
+    ],
+    [{ expression: '17 */6 * * *', kind: 'cron' }, 'Every 6 hours at :17'],
+    [{ expression: '0 */2 * * *', kind: 'cron' }, 'Every 2 hours'],
+    [{ expression: '*/15 * * * *', kind: 'cron' }, 'Every 15 minutes'],
+    [{ expression: '* * * * *', kind: 'cron' }, 'Every minute'],
+    [{ expression: '0 0 1 * *', kind: 'cron' }, 'Monthly on the 1st at 12 AM'],
+    [
+      { expression: '0 6 1,15 * *', kind: 'cron' },
+      'Monthly on the 1st and 15th at 6 AM',
+    ],
+    [{ expression: '0 6 * 1-3 *', kind: 'cron' }, 'Daily at 6 AM in Jan–Mar'],
+    [{ expression: '0 6 * * * 0', kind: 'cron' }, 'Daily at 6 AM'],
+    // Not worded: shown as written.
+    [{ expression: '0 6 1 * 1', kind: 'cron' }, '0 6 1 * 1'],
+    [{ expression: '0 6 L * *', kind: 'cron' }, '0 6 L * *'],
+    [{ expression: '0 6 * * 1#2', kind: 'cron' }, '0 6 * * 1#2'],
+    [{ expression: '0 */2 * * * 30', kind: 'cron' }, '0 */2 * * * 30'],
+    [{ expression: '*/5 9-17 * * *', kind: 'cron' }, '*/5 9-17 * * *'],
+    [{ hours: 6, kind: 'interval', minutes: 0 }, 'Every 6 hours'],
+    [{ hours: 1, kind: 'interval' }, 'Every hour'],
+    [{ hours: 1, kind: 'interval', minutes: 30 }, 'Every 1 hour 30 minutes'],
+    [{ at_time: '08:15', days: 1, kind: 'calendar' }, 'Daily at 8:15 AM'],
     [{ hours: 6, kind: 'interval', minutes: 0 }, 'Every 6 hours'],
     [{ hours: 1, kind: 'interval' }, 'Every hour'],
     [{ hours: 1, kind: 'interval', minutes: 30 }, 'Every 1 hour 30 minutes'],
     [
       { at_time: '09:00:00', kind: 'calendar', months: 1 },
-      'Every month at 09:00',
+      'Every month at 9 AM',
     ],
-    [
-      { at_time: '09:00', kind: 'calendar', weeks: 2 },
-      'Every 2 weeks at 09:00',
-    ],
+    [{ at_time: '09:00', kind: 'calendar', weeks: 2 }, 'Every 2 weeks at 9 AM'],
     [
       { kind: 'date', run_at: '2026-11-14T09:00:00Z' },
       'Once at 2026-11-14 09:00 UTC',
     ],
   ] as const)('%j -> %s', (trigger, expected) => {
     expect(triggerSummary(trigger)).toBe(expected)
+  })
+})
+
+describe('triggerDays', () => {
+  it.each([
+    [{ expression: '0 3 * * 1', kind: 'cron' }, [1]],
+    [{ expression: '0 9 * * 1-5', kind: 'cron' }, [1, 2, 3, 4, 5]],
+    [{ expression: '0 9 * * 5-7', kind: 'cron' }, [0, 5, 6]],
+    [{ expression: '0 9 * * *', kind: 'cron' }, [0, 1, 2, 3, 4, 5, 6]],
+    [{ expression: '0 9 1 * *', kind: 'cron' }, null],
+    [{ expression: '0 9 L * *', kind: 'cron' }, null],
+    [{ hours: 6, kind: 'interval' }, [0, 1, 2, 3, 4, 5, 6]],
+    [{ days: 2, kind: 'interval' }, null],
+    [{ at_time: '09:00', days: 1, kind: 'calendar' }, [0, 1, 2, 3, 4, 5, 6]],
+    [{ at_time: '09:00', kind: 'calendar', weeks: 1 }, null],
+    [{ kind: 'date', run_at: '2026-11-14T09:00:00Z' }, null],
+  ] as const)('%j -> %j', (trigger, expected) => {
+    expect(triggerDays(trigger)).toEqual(expected)
+  })
+})
+
+describe('nextRunLabel', () => {
+  // Thursday, Dec 17, 2026, 10:00 local.
+  const now = new Date(2026, 11, 17, 10, 0).getTime()
+  const at = (...args: [number, number, number, number, number]) =>
+    new Date(...args).toISOString()
+
+  it.each([
+    [at(2026, 11, 17, 10, 45), 'Today 10:45 AM', 'in 45m'],
+    [at(2026, 11, 17, 13, 17), 'Today 1:17 PM', 'in 3h'],
+    [at(2026, 11, 18, 9, 0), 'Tomorrow 9 AM', 'in 23h'],
+    [at(2026, 11, 21, 9, 30), 'Mon 9:30 AM', 'in 3d'],
+    [at(2026, 11, 28, 0, 0), 'Dec 28 12 AM', 'in 10d'],
+    [at(2027, 0, 4, 8, 0), 'Jan 4, 2027 8 AM', 'in 17d'],
+    [at(2026, 11, 17, 9, 0), 'Today 9 AM', 'due now'],
+  ])('%s -> %s, %s', (iso, when, until) => {
+    expect(nextRunLabel(iso, now)).toEqual({ until, when })
+  })
+
+  it('is null without a time', () => {
+    expect(nextRunLabel(null, now)).toBeNull()
+    expect(nextRunLabel('not a date', now)).toBeNull()
   })
 })
 
