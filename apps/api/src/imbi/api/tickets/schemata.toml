@@ -1330,7 +1330,7 @@ name = "pm_agents"
 
 [tables.columns]
 organization_id = "TEXT NOT NULL"
-agent_id = "TEXT"
+enabled = "BOOLEAN NOT NULL DEFAULT FALSE"
 paused = "BOOLEAN NOT NULL DEFAULT FALSE"
 updated_by = "TEXT NOT NULL"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"

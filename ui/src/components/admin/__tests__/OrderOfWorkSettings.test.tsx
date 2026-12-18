@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { getPmAgent, setPmAgent, updateOrganization } from '@/api/endpoints'
+import { setPmAgent, updateOrganization } from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
 import type { Organization } from '@/types'
 
@@ -10,8 +10,7 @@ const held = vi.hoisted(() => ({ weights: true }))
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
-  getPmAgent: vi.fn().mockResolvedValue({ agent: null, paused: false }),
-  listAgents: vi.fn().mockResolvedValue([]),
+  getPmAgent: vi.fn().mockResolvedValue({ enabled: false, paused: false }),
   setPmAgent: vi.fn(),
   updateOrganization: vi.fn(),
 }))
@@ -68,35 +67,27 @@ describe('OrderOfWorkSettings', () => {
   })
 
   it('pauses the PM agent', async () => {
-    vi.mocked(setPmAgent).mockResolvedValue({ agent: null, paused: true })
+    vi.mocked(setPmAgent).mockResolvedValue({ enabled: false, paused: true })
     render(<OrderOfWorkSettings />)
     fireEvent.click(await screen.findByLabelText('Paused'))
     fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
     await waitFor(() =>
       expect(setPmAgent).toHaveBeenCalledWith('acme', {
-        agent: null,
+        enabled: false,
         paused: true,
       }),
     )
   })
 
-  it('keeps a deleted PM agent when the pause changes', async () => {
-    vi.mocked(getPmAgent).mockResolvedValueOnce({
-      agent: 'agent-id',
-      paused: false,
-    })
-    vi.mocked(setPmAgent).mockResolvedValue({
-      agent: 'agent-id',
-      paused: true,
-    })
+  it('turns the PM agent on', async () => {
+    vi.mocked(setPmAgent).mockResolvedValue({ enabled: true, paused: false })
     render(<OrderOfWorkSettings />)
-    expect(await screen.findByText('agent-id (deleted)')).toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('Paused'))
+    fireEvent.click(await screen.findByLabelText('On'))
     fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
     await waitFor(() =>
       expect(setPmAgent).toHaveBeenCalledWith('acme', {
-        agent: 'agent-id',
-        paused: true,
+        enabled: true,
+        paused: false,
       }),
     )
   })

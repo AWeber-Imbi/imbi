@@ -11051,17 +11051,17 @@ export interface paths {
         };
         /**
          * Get Pm Agent
-         * @description Return the PM agent of the organization and its pause.
+         * @description Return whether the PM agent of the organization is on, and its
+         *     pause.
          */
         get: operations["get_pm_agent_api_organizations__org_slug__pm_agent_get"];
         /**
          * Set Pm Agent
-         * @description Set the PM agent of the organization and its pause.
+         * @description Turn the PM agent of the organization on or off, and set its pause.
          *
          *     Raises:
          *         403: The caller is not a person with ``initiative:weights``. The
          *             PM agent and its pause are limits on agents (ADR 0040).
-         *         422: The agent is not in the org.
          */
         put: operations["set_pm_agent_api_organizations__org_slug__pm_agent_put"];
         post?: never;
@@ -23743,10 +23743,11 @@ export interface components {
          */
         PMAgent: {
             /**
-             * Agent
-             * @description The slug of an agent of the org. Null: no PM agent. An agent that was deleted shows as its id.
+             * Enabled
+             * @description The imbi-pm service plans the initiatives of the org.
+             * @default false
              */
-            agent?: string | null;
+            enabled: boolean;
             /**
              * Paused
              * @description The PM agent does not wake. Tickets keep moving by the order of work and their processes.

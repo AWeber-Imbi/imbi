@@ -1138,10 +1138,9 @@ async def list_initiative_events(
 class PMAgent(pydantic.BaseModel):
     """The PM agent of the organization (ADR 0040)."""
 
-    agent: _Slug | None = pydantic.Field(
-        default=None,
-        description='The slug of an agent of the org. Null: no PM agent. '
-        'An agent that was deleted shows as its id.',
+    enabled: bool = pydantic.Field(
+        default=False,
+        description='The imbi-pm service plans the initiatives of the org.',
     )
     paused: bool = pydantic.Field(
         default=False,
@@ -1152,27 +1151,21 @@ class PMAgent(pydantic.BaseModel):
 
 @pm_agent_router.get('')
 async def get_pm_agent(org_id: OrgId, db: graph.Pool, _: ReadAuth) -> PMAgent:
-    """Return the PM agent of the organization and its pause."""
+    """Return whether the PM agent of the organization is on, and its
+    pause."""
     row = await initiatives.pm_agent(db, org_id)
-    if row is None:
-        return PMAgent()
-    agent: str | None = row['agent_id']
-    if agent is not None:
-        slugs = await agent_refs.slugs_by_id(db, org_id, {agent})
-        agent = slugs.get(agent, agent)
-    return PMAgent(agent=agent, paused=row['paused'])
+    return PMAgent() if row is None else PMAgent.model_validate(row)
 
 
 @pm_agent_router.put('')
 async def set_pm_agent(
     org_id: OrgId, data: PMAgent, db: graph.Pool, auth: ReadAuth
 ) -> PMAgent:
-    """Set the PM agent of the organization and its pause.
+    """Turn the PM agent of the organization on or off, and set its pause.
 
     Raises:
         403: The caller is not a person with ``initiative:weights``. The
             PM agent and its pause are limits on agents (ADR 0040).
-        422: The agent is not in the org.
 
     """
     if auth.user is None:
@@ -1180,18 +1173,7 @@ async def set_pm_agent(
             status_code=403, detail='Only a person can change the PM agent'
         )
     _require(auth, 'initiative:weights', 'the PM agent')
-    agent_id = None
-    if data.agent is not None:
-        ids = await agent_refs.ids_by_slug(db, org_id, {data.agent})
-        agent_id = ids.get(data.agent)
-        if agent_id is None:
-            # A deleted agent shows as its id: keep it for a change of
-            # the pause only.
-            current = await initiatives.pm_agent(db, org_id)
-            if current is None or current['agent_id'] != data.agent:
-                raise _unprocessable(f'Agent {data.agent!r} is not in the org')
-            agent_id = data.agent
     await initiatives.set_pm_agent(
-        db, org_id, agent_id, data.paused, auth.principal_name
+        db, org_id, data.enabled, data.paused, auth.principal_name
     )
     return data

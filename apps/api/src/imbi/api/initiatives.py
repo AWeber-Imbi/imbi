@@ -510,11 +510,11 @@ async def _event(
 
 
 async def pm_agent(db: graph.Graph, org_id: str) -> Row | None:
-    """Return the PM agent row of the organization: ``agent_id`` and
+    """Return the PM agent row of the organization: ``enabled`` and
     ``paused``. None: it was never set."""
     found = await _all(
         db,
-        'SELECT agent_id, paused FROM tickets.pm_agents'
+        'SELECT enabled, paused FROM tickets.pm_agents'
         ' WHERE organization_id = %s',
         (org_id,),
     )
@@ -524,18 +524,19 @@ async def pm_agent(db: graph.Graph, org_id: str) -> Row | None:
 async def set_pm_agent(
     db: graph.Graph,
     org_id: str,
-    agent_id: str | None,
+    enabled: bool,
     paused: bool,
     by: str,
 ) -> None:
-    """Set the PM agent of the organization, and its pause."""
+    """Turn the PM agent of the organization on or off, and set its
+    pause."""
     async with db.pool.connection() as conn:
         await conn.execute(
             'INSERT INTO tickets.pm_agents'
-            ' (organization_id, agent_id, paused, updated_by)'
+            ' (organization_id, enabled, paused, updated_by)'
             ' VALUES (%s, %s, %s, %s) ON CONFLICT (organization_id)'
-            ' DO UPDATE SET agent_id = excluded.agent_id,'
+            ' DO UPDATE SET enabled = excluded.enabled,'
             ' paused = excluded.paused, updated_by = excluded.updated_by,'
             ' updated_at = now()',
-            (org_id, agent_id, paused, by),
+            (org_id, enabled, paused, by),
         )

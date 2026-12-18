@@ -28,32 +28,14 @@ class PMAgentTestCase(test_ticket_initiatives.TicketInitiativeTestCase):
 class SettingTests(PMAgentTestCase):
     async def test_round_trip(self) -> None:
         response = await self.client.get(self.pm())
-        self.assertEqual(response.json(), {'agent': None, 'paused': False})
-        body = {'agent': 'triage', 'paused': True}
+        self.assertEqual(response.json(), {'enabled': False, 'paused': False})
+        body = {'enabled': True, 'paused': True}
         response = await self.client.put(self.pm(), json=body)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual((await self.client.get(self.pm())).json(), body)
-        await self.client.put(self.pm(), json={'agent': None})
+        await self.client.put(self.pm(), json={})
         response = await self.client.get(self.pm())
-        self.assertEqual(response.json(), {'agent': None, 'paused': False})
-
-    async def test_agent_of_the_org(self) -> None:
-        response = await self.client.put(self.pm(), json={'agent': 'nobody'})
-        self.assertEqual(response.status_code, 422, response.text)
-
-    async def test_a_deleted_agent_stays_for_the_pause(self) -> None:
-        await self.client.put(self.pm(), json={'agent': 'triage'})
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE tickets.pm_agents SET agent_id = 'gone'"
-                ' WHERE organization_id = %s',
-                (self.org,),
-            )
-        body = {'agent': 'gone', 'paused': True}
-        response = await self.client.put(self.pm(), json=body)
-        self.assertEqual(response.status_code, 200, response.text)
-        response = await self.client.put(self.pm(), json={'agent': 'other'})
-        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json(), {'enabled': False, 'paused': False})
 
     async def test_only_a_person_with_the_permission(self) -> None:
         self.permissions -= {'initiative:weights'}
