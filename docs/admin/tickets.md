@@ -743,14 +743,21 @@ makes a release. A gate before `deployed` also stops the release of a project
 that does not deploy there.
 The response is `409` with `stage_approval_required` and the tickets that
 wait. Imbi also stops when the branch or the tag moves to a different commit
-after the check. The rule is the same for people, agents, workflows, and
-service accounts.
+before its last check. Imbi then sends the name of the branch or the tag, not
+the commit: a move after the last check and before the deployment starts is not
+found. The rule is the same for people, agents, workflows, and service accounts.
 
 - An approval covers the newest commit of each pull request of the ticket at
   the time of the decision. After a new commit or a new pull request, move the
   ticket back to the gate to get a new approval.
-- A ticket that closed with no approval also stops its change. Reopen it to get
-  the decision.
+- A ticket that closed with no approval, and with an outcome that is not done,
+  also stops its change. Reopen it to get the decision. A ticket that closed
+  as done does not stop a change.
+- A pull request of a gated ticket that Imbi has not read yet stops the
+  deployment of a project with the same repository, because Imbi cannot tell if
+  it ships. Try again when the sync reads it. This applies only for one hour
+  after the link was added, so a link that never syncs does not stop
+  deployments.
 - A rollback has no gate, and a change that the environment already has does not
   stop the next deployment.
 - When Imbi does not know the commit that you deploy, it looks at all the

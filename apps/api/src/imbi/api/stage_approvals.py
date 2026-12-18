@@ -205,7 +205,8 @@ async def assert_approved(
         for link in {tickets.url_key(url) for url in task['pr_urls']}
         if link in rows
     ]
-    if not covered:
+    unsynced = await _unsynced(store, project_id, gated, rows, keys)
+    if not covered and not unsynced:
         return None
     sha = await release_periods.one_commit(project_id, refs, new_tag)
     decisions = await store.decisions({task['id'] for task, _ in covered})
@@ -218,7 +219,7 @@ async def assert_approved(
             )
         )
     ]
-    if not missing:
+    if not missing and not unsynced:
         return sha
     target = await _target(
         db, project_id, environment, sha or '', new_tag, rows.values()
@@ -228,7 +229,7 @@ async def assert_approved(
         and not built
         and all(row['head_sha'] != sha for row in rows.values())
     )
-    refused = [
+    refused = unsynced + [
         {
             'ticket': task['short_id'],
             'stage': stage,
@@ -265,6 +266,54 @@ async def assert_approved(
             'approvals': refused,
         },
     )
+
+
+#: How long a new pull request link that Imbi has not read stops a
+#: deployment.
+UNSYNCED_WAIT = datetime.timedelta(hours=1)
+
+
+async def _unsynced(
+    store: tickets.TicketStore,
+    project_id: str,
+    gated: list[Row],
+    rows: abc.Mapping[str, Row],
+    keys: abc.Container[str],
+) -> list[dict[str, str]]:
+    """The refusals for the pull requests of ``gated`` that Imbi does not
+    know yet in a repository of the project. Imbi cannot tell whether
+    such a change ships, so it refuses until the sync reads it. A pull
+    request of another repository is not a change of this project. Only a
+    link from the last hour counts: the sync reads a real pull request in
+    minutes, and a link that never syncs must not stop deployments."""
+    links = [
+        (task, link)
+        for task in gated
+        for link in sorted({tickets.url_key(url) for url in task['pr_urls']})
+        if link not in rows
+    ]
+    if not links:
+        return []
+    new = await store.new_pull_request_links(
+        {link for _, link in links}, UNSYNCED_WAIT
+    )
+    links = [(task, link) for task, link in links if link in new]
+    if not links:
+        return []
+    repositories = await initiative_facts.repositories(project_id)
+    return [
+        {
+            'ticket': task['short_id'],
+            'stage': task['stages'][stages.covering(task['stages'], keys)[-1]][
+                'stage'
+            ],
+            'pull_request': link,
+            'reason': 'Imbi has not read this pull request yet; try again '
+            'in a minute',
+        }
+        for task, link in links
+        if link.rsplit('/pull/', 1)[0] in repositories
+    ]
 
 
 async def _keys(

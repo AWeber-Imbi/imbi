@@ -188,6 +188,18 @@ async def pull_requests(
     )
 
 
+async def repositories(project_id: str) -> set[str]:
+    """The repositories of the pull requests that the project synced, as
+    the part of a ``link`` before ``/pull/``."""
+    rows = await clickhouse.query(
+        "SELECT DISTINCT replaceRegexpOne(trimRight(lower(url), '/'),"
+        " '/pull/[0-9]+$', '') AS repository FROM pull_requests"
+        ' WHERE project_id = {project_id:String}',
+        {'project_id': project_id},
+    )
+    return {row['repository'] for row in rows}
+
+
 async def _read(
     db: graph.Graph,
     org_slug: str,

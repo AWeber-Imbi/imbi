@@ -5872,6 +5872,21 @@ class TicketStore:
                 and follows_process(row['origin_kind'], row['origin'])
             ]
 
+    async def new_pull_request_links(
+        self, links: abc.Collection[str], age: datetime.timedelta
+    ) -> set[str]:
+        """The ``links``, as :func:`url_key` forms, that a ticket added as a
+        pull request less than ``age`` ago."""
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT DISTINCT rtrim(lower(url), '/')"
+                " FROM tickets.ticket_links WHERE kind = 'pull_request'"
+                " AND rtrim(lower(url), '/') = ANY(%s)"
+                ' AND added_at > now() - %s',
+                (list(links), age),
+            )
+            return {row[0] for row in await cursor.fetchall()}
+
     async def decisions(
         self, ticket_ids: abc.Iterable[uuid.UUID]
     ) -> dict[uuid.UUID, Row]:

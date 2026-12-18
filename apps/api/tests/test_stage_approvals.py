@@ -77,6 +77,7 @@ class ApprovalTestCase(ProcessTestCase):
         self.sha: str | None = TARGET
         self.branch = 'main'
         self.live = LIVE
+        self.repositories: set[str] = set()
 
         async def query(
             *_: object, **__: object
@@ -86,7 +87,10 @@ class ApprovalTestCase(ProcessTestCase):
         async def pull_requests(
             *_: object,
         ) -> list[dict[str, typing.Any]]:
-            return [dict(self.pr)]
+            return [dict(self.pr)] if self.pr else []
+
+        async def repositories(*_: object) -> set[str]:
+            return self.repositories
 
         async def times(
             _: list[str], shas: set[str]
@@ -114,6 +118,7 @@ class ApprovalTestCase(ProcessTestCase):
             (clickhouse, 'query', query),
             (initiative_facts, 'commit_times', times),
             (initiative_facts, 'pull_requests', pull_requests),
+            (initiative_facts, 'repositories', repositories),
             (release_periods, 'one_commit', one_commit),
             (deployment_nodes, 'current_and_latest_from_state', states),
         ):
@@ -157,6 +162,20 @@ class ApprovalTestCase(ProcessTestCase):
             self.url(self.lead), json={'custom_fields': {'stage': stage}}
         )
         self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_an_unread_pull_request_of_the_project_waits(self) -> None:
+        self.pr = {}
+        self.assertIsNone(await self.check())  # Another repository.
+        self.repositories = {PR.format(1).lower().rsplit('/pull/', 1)[0]}
+        await self.refuses('approve')
+        await self.approve()
+        await self.refuses('approve')  # Imbi cannot check what it ships.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.ticket_links'
+                " SET added_at = now() - '2h'::interval"
+            )
+        self.assertIsNone(await self.check())  # It never synced.
 
     async def test_each_gate_needs_its_approval(self) -> None:
         await self.refuses('review', 'approve')
