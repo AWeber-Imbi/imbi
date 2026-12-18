@@ -79,7 +79,9 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 
 1. After you deploy, run `imbi-api setup-permissions`. It adds
    `initiative:override`, which lets an administrator move a ticket past the
-   approver of a stage (ADR 0039). Only the Administrator role gets it.
+   approver of a stage (ADR 0039), and `initiative:plan`, which lets imbi-pm
+   claim the work of the PM agent (ADR 0040). Only the Administrator role
+   gets them.
 2. At the first start, Imbi adds the columns `stages` to
    `tickets.initiatives`, `approves` and `stage` to `tickets.sessions`, and
    `deciding` and `work_schema` to `tickets.tickets`. Set the stages

@@ -46,6 +46,7 @@ from imbi.api.tickets import (
     owners,
     prefixes,
     stages,
+    wakes,
 )
 from imbi.api.tickets import order as backlog_order
 from imbi.common import relational
@@ -842,7 +843,8 @@ _DOWN: typing.LiteralString = (
 _MOVING: typing.LiteralString = (
     _DOWN  # noqa: S608
     + ' SELECT t.id, (SELECT i.key FROM tickets.initiatives AS i'
-    ' WHERE i.id = t.initiative_id) FROM tickets.tickets AS t'
+    ' WHERE i.id = t.initiative_id), t.initiative_id'
+    ' FROM tickets.tickets AS t'
     ' WHERE t.id IN (SELECT id FROM down)'
     ' AND t.initiative_id IS DISTINCT FROM %s::uuid'
     ' ORDER BY t.id FOR UPDATE'
@@ -7595,7 +7597,9 @@ async def _move(
 
     """
     cursor = await conn.execute(_MOVING, (task_ids, initiative_id))
-    before: dict[uuid.UUID, str | None] = dict(await cursor.fetchall())
+    found = await cursor.fetchall()
+    before: dict[uuid.UUID, str | None] = {r[0]: r[1] for r in found}
+    left: set[uuid.UUID] = {r[2] for r in found if r[2] is not None}
     if not before:
         return []
     if not skip_gates:
@@ -7633,6 +7637,14 @@ async def _move(
             ),
         )
         events = {e['ticket_id']: [e] for e in await cursor.fetchall()}
+    # Wake the initiative that the tickets join and each one they leave.
+    for each in {i for i in (initiative_id, *left) if i is not None}:
+        await wakes.wake(
+            conn,
+            tasks[0]['organization_id'],
+            each,
+            f'initiative.changed {len(tasks)} tickets',
+        )
     moved = [
         _Write(
             conn, t, events.get(t['id'], []), by_person=actor.kind == 'human'
@@ -8211,12 +8223,16 @@ async def _append_event(
     """
     cursor = await conn.execute(
         'UPDATE tickets.tickets SET last_seq = last_seq + 1'
-        ' WHERE id = %s RETURNING last_seq',
+        ' WHERE id = %s RETURNING last_seq, organization_id,'
+        ' initiative_id, short_id',
         (task_id,),
     )
     row = await cursor.fetchone()
     if row is None:  # pragma: no cover - callers hold the task
         raise TaskNotFound(str(task_id))
+    seq, org, initiative_id, short_id = row
+    if initiative_id and wakes.wakes(event_type, payload, actor.kind):
+        await wakes.wake(conn, org, initiative_id, f'{event_type} {short_id}')
     event = await _fetch_one(
         conn,
         'INSERT INTO tickets.events (ticket_id, seq, event_id, type,'
@@ -8225,7 +8241,7 @@ async def _append_event(
         ' COALESCE(%s, NOW()), %s) RETURNING *',
         (
             task_id,
-            row[0],
+            seq,
             event_id or uuid.uuid4(),
             event_type,
             schema_version,

@@ -14,7 +14,7 @@ import psycopg
 from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
-from imbi.api.tickets import prefixes, stages
+from imbi.api.tickets import prefixes, stages, wakes
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, relational
 
@@ -506,6 +506,9 @@ async def _event(
             actor.name,
             pg_json.Jsonb(changes),
         ),
+    )
+    await wakes.wake(
+        conn, row['organization_id'], row['id'], f'initiative.{kind}'
     )
 
 

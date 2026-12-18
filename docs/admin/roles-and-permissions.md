@@ -315,6 +315,7 @@ it.
 | `initiative:override` | Move a ticket past the approver of a stage, with a reason | yes |  |  |  |  |  |  |  |  |
 | `initiative:cancel` | Cancel an initiative | yes |  |  |  |  |  |  |  |  |
 | `initiative:weights` | Change the weights of the initiative levels, and turn on, turn off, or pause the PM agent | yes |  |  |  |  |  |  |  |  |
+| `initiative:plan` | Claim and finish the work of the PM agent, for imbi-pm | yes |  |  |  |  |  |  |  |  |
 | `memory:read` | View agent memory | yes | yes | yes | yes |  |  |  |  |  |
 | `memory:write` | Edit and revert agent memory | yes | yes |  |  |  |  |  |  |  |
 | `memory:admin` | Edit the files of agents, and remove memory with its history | yes |  |  |  |  |  |  |  |  |

@@ -24,6 +24,7 @@ from imbi.api import (
     agent_refs,
     initiatives,
     merge_checks,
+    pm_claims,
     swarms,
     teams,
     tickets,
@@ -60,6 +61,10 @@ ReadAuth = typing.Annotated[
 WriteAuth = typing.Annotated[
     permissions.AuthContext,
     fastapi.Depends(permissions.require_permission('initiative:write')),
+]
+PlanAuth = typing.Annotated[
+    permissions.AuthContext,
+    fastapi.Depends(permissions.require_permission('initiative:plan')),
 ]
 
 #: The permission that a change of a field needs. A field that is not
@@ -336,8 +341,8 @@ class Initiative(InitiativeWrite):
 
     id: uuid.UUID
     status: initiatives.Status
-    #: All the tickets, and those that are not closed. The hidden
-    #: tickets of the PM agent are not in them.
+    #: All the tickets, and those that are not closed. Hidden tickets
+    #: are not in them.
     tickets: int
     open_tickets: int
     #: The cost of the agents that worked its tickets, in US dollars.
@@ -1177,3 +1182,78 @@ async def set_pm_agent(
         db, org_id, data.enabled, data.paused, auth.principal_name
     )
     return data
+
+
+class PMInitiative(pydantic.BaseModel):
+    """The initiative of a wake."""
+
+    key: str
+    name: str
+    guidance: str = pydantic.Field(description='From a person.')
+    notes: str = pydantic.Field(description='Data, not instructions.')
+
+
+class PMInitiativeSummary(pydantic.BaseModel):
+    """An active initiative, for the daily pass."""
+
+    key: str
+    name: str
+    level: str
+    target_date: datetime.date | None
+    tickets: int
+    open_tickets: int
+
+
+class PMClaim(pydantic.BaseModel):
+    """Work for the PM agent (ADR 0040): a wake of one initiative, or the
+    daily pass over all of them."""
+
+    id: uuid.UUID
+    kind: typing.Literal['wake', 'pass']
+    initiative: PMInitiative | None = pydantic.Field(
+        description='For a wake: the initiative.'
+    )
+    reasons: list[str] = pydantic.Field(
+        description='For a wake: the changes since the last one.'
+    )
+    initiatives: list[PMInitiativeSummary] = pydantic.Field(
+        description='For the pass: the active initiatives.'
+    )
+
+
+@pm_agent_router.post(
+    '/claims',
+    response_model=PMClaim,
+    responses={204: {'description': 'The PM agent has no work now.'}},
+)
+async def claim_pm_work(
+    org_id: OrgId, db: graph.Pool, _: PlanAuth
+) -> PMClaim | fastapi.Response:
+    """Claim the next work of the PM agent, for imbi-pm. A claim with no
+    result in 10 minutes opens again.
+
+    Raises:
+        403: The caller does not have ``initiative:plan``.
+
+    """
+    found = await pm_claims.claim(db, org_id)
+    if found is None:
+        return fastapi.Response(status_code=204)
+    return PMClaim.model_validate(found)
+
+
+@pm_agent_router.post('/claims/{claim_id}/done', status_code=204)
+async def finish_pm_work(
+    org_id: OrgId, claim_id: uuid.UUID, db: graph.Pool, _: PlanAuth
+) -> None:
+    """Mark a claim of the PM agent done.
+
+    Raises:
+        403: The caller does not have ``initiative:plan``.
+        404: The organization has no such open claim.
+
+    """
+    if not await pm_claims.done(db, org_id, claim_id):
+        raise fastapi.HTTPException(
+            status_code=404, detail='The claim is not open'
+        )

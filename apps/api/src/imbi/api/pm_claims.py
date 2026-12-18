@@ -1,0 +1,127 @@
+"""The claims of the PM agent (ADR 0040).
+
+imbi-pm claims the work of the PM agent of an organization: a due wake of
+one initiative, or the daily pass over all of them. It returns a result
+for the claim, and Imbi marks it done. A claim with no result in
+:data:`CLAIM_TIMEOUT` opens again.
+"""
+
+import datetime
+import typing
+import uuid
+
+from psycopg import rows
+
+from imbi.api import initiatives
+from imbi.api.tickets import wakes
+from imbi.common import graph
+
+Row = dict[str, typing.Any]
+
+#: How often the PM agent passes over all the initiatives.
+PASS_INTERVAL = datetime.timedelta(hours=24)
+
+#: A claim with no result after this time opens again.
+CLAIM_TIMEOUT = datetime.timedelta(minutes=10)
+
+# The PM agent is on and not paused. A claim takes the reasons; a claim
+# that timed out keeps the reasons that it took.
+_CLAIM_WAKE: typing.LiteralString = (
+    'UPDATE tickets.initiative_wakes AS w'
+    ' SET claim = gen_random_uuid(), claimed_at = now(),'
+    " claimed = claimed || reasons, reasons = '[]'"
+    ' FROM tickets.initiatives AS i'
+    ' WHERE i.id = w.initiative_id AND w.initiative_id = ('
+    'SELECT x.initiative_id FROM tickets.initiative_wakes AS x'
+    ' JOIN tickets.pm_agents AS p ON p.organization_id = x.organization_id'
+    # A wake from before its initiative ended waits; the row goes when
+    # the initiative is deleted.
+    ' JOIN tickets.initiatives AS e ON e.id = x.initiative_id'
+    " AND e.status = 'active'"
+    ' WHERE x.organization_id = %(org)s AND p.enabled AND NOT p.paused'
+    ' AND x.due_at <= now()'
+    ' AND (x.claimed_at IS NULL OR x.claimed_at <= now() - %(timeout)s)'
+    ' ORDER BY x.due_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED)'
+    ' RETURNING w.claim, w.claimed, i.key, i.name, i.guidance, i.notes'
+)
+
+_CLAIM_PASS: typing.LiteralString = (
+    'UPDATE tickets.pm_agents'
+    ' SET pass_claim = gen_random_uuid(), pass_claimed_at = now()'
+    ' WHERE organization_id = %(org)s AND enabled AND NOT paused'
+    ' AND (passed_at IS NULL OR passed_at <= now() - %(interval)s)'
+    ' AND (pass_claimed_at IS NULL OR pass_claimed_at <= now() - %(timeout)s)'
+    ' RETURNING pass_claim'
+)
+
+# The reasons that came after the claim stay, due again later.
+_WAKE_DONE: typing.LiteralString = (
+    'UPDATE tickets.initiative_wakes'
+    " SET claim = NULL, claimed_at = NULL, claimed = '[]',"
+    ' due_at = now() + %(delay)s'
+    ' WHERE organization_id = %(org)s AND claim = %(claim)s'
+    ' RETURNING initiative_id'
+)
+
+_PASS_DONE: typing.LiteralString = (
+    'UPDATE tickets.pm_agents'
+    ' SET passed_at = now(), pass_claim = NULL, pass_claimed_at = NULL'
+    ' WHERE organization_id = %(org)s AND pass_claim = %(claim)s'
+)
+
+
+async def claim(db: graph.Graph, org_id: str) -> Row | None:
+    """Claim the next work of the PM agent of the organization: the
+    oldest due wake, else the daily pass. None: no work, or the PM agent
+    is off or paused."""
+    params = {
+        'org': org_id,
+        'timeout': CLAIM_TIMEOUT,
+        'interval': PASS_INTERVAL,
+    }
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(_CLAIM_WAKE, params)
+        if (row := await cursor.fetchone()) is not None:
+            return {
+                'id': row['claim'],
+                'kind': 'wake',
+                'initiative': {
+                    k: row[k] for k in ('key', 'name', 'guidance', 'notes')
+                },
+                'reasons': row['claimed'],
+                'initiatives': [],
+            }
+        await cursor.execute(_CLAIM_PASS, params)
+        if (row := await cursor.fetchone()) is None:
+            return None
+    return {
+        'id': row['pass_claim'],
+        'kind': 'pass',
+        'initiative': None,
+        'reasons': [],
+        'initiatives': [
+            i
+            for i in await initiatives.list_all(db, org_id)
+            if i['status'] == 'active'
+        ],
+    }
+
+
+async def done(db: graph.Graph, org_id: str, claim_id: uuid.UUID) -> bool:
+    """Mark a claim done. False: the organization has no such open
+    claim."""
+    params = {'org': org_id, 'claim': claim_id, 'delay': wakes.DELAY}
+    async with db.pool.connection() as conn:
+        cursor = await conn.execute(_WAKE_DONE, params)
+        if (row := await cursor.fetchone()) is not None:
+            await conn.execute(
+                'DELETE FROM tickets.initiative_wakes'
+                " WHERE initiative_id = %s AND reasons = '[]'",
+                (row[0],),
+            )
+            return True
+        cursor = await conn.execute(_PASS_DONE, params)
+        return cursor.rowcount == 1
