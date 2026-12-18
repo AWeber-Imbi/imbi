@@ -131,8 +131,9 @@ The approval applies to all work, also a deploy with no ticket.
 - A team that approves deploys cannot be renamed or deleted (409).
   Set another Approval Team on its environments first.
 - Only a person can add or remove a member of a team that approves
-  deploys. When a member leaves the team, the approvals of the team
-  given before then stop counting, so the commits need a new approval.
+  deploys. The approval of a member counts only while that person is
+  still a member: after a person leaves the team or is deleted, the
+  commits that the person approved need a new approval.
 - A promote whose build adds one commit (the version bump) on top of
   the approved commit ships. A build with more commits is refused.
 - The Deployments tab opens the approval from

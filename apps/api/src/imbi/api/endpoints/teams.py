@@ -354,17 +354,17 @@ async def _assert_approves_nothing(
         )
 
 
-async def _approves(
+async def _assert_person_if_approves(
     db: graph.Pool,
     org_slug: str,
     slug: str,
     auth: permissions.AuthContext,
-) -> bool:
-    """Whether the team approves deploys. Only a person can change the
-    members of such a team, because its members can approve."""
-    if not await deploy_approvals.environments_of(db, org_slug, slug):
-        return False
-    if auth.user is None or auth.user.is_service_account:
+) -> None:
+    """Only a person can change the members of a team that approves
+    deploys, because its members can approve."""
+    if (
+        auth.user is None or auth.user.is_service_account
+    ) and await deploy_approvals.environments_of(db, org_slug, slug):
         raise fastapi.HTTPException(
             status_code=403,
             detail=(
@@ -372,7 +372,6 @@ async def _approves(
                 'approves deploys'
             ),
         )
-    return True
 
 
 @teams_router.patch('/{slug}')
@@ -683,7 +682,7 @@ async def add_team_member(
             status_code=400,
             detail='email is required',
         )
-    await _approves(db, org_slug, slug, auth)
+    await _assert_person_if_approves(db, org_slug, slug, auth)
 
     query = """
     MATCH (u:User {{email: {email}}}),
@@ -732,7 +731,7 @@ async def remove_team_member(
         404: Membership not found
 
     """
-    approves = await _approves(db, org_slug, slug, auth)
+    await _assert_person_if_approves(db, org_slug, slug, auth)
     query = """
     MATCH (u:User {{email: {email}}})-[m:MEMBER_OF]->
           (t:Team {{slug: {slug}}})
@@ -751,5 +750,3 @@ async def remove_team_member(
             status_code=404,
             detail=(f'Membership for {email!r} in team {slug!r} not found'),
         )
-    if approves:
-        await deploy_approvals.void_approvals(db, org_slug, slug)

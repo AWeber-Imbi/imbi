@@ -375,3 +375,37 @@ class DeployApprovalTestCase(ProcessTestCase):
         self.assertEqual(response.status_code, 204, response.text)
         with self.assertRaises(fastapi.HTTPException):
             await self.check()
+
+    async def test_a_deleted_user_approves_nothing(self) -> None:
+        self.assertEqual(await self.approve(), 201)
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) DETACH DELETE u'
+            ' RETURN 1 AS done',
+            {'email': self.email},
+            ['done'],
+        )
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+
+    async def test_an_approval_that_stopped_counting_is_replaced(
+        self,
+    ) -> None:
+        self.assertEqual(await self.approve(), 201)
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            ' DELETE m RETURN 1 AS done',
+            {'email': self.email},
+            ['done'],
+        )
+        self.permissions |= {'initiative:override'}
+        response = await self.client.post(
+            self.approvals_url(),
+            json={
+                'environment': 'production',
+                'committish': SHA,
+                'reason': 'The approver left',
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertTrue(response.json()['override'])
+        self.assertEqual(await self.check(), SHA)
