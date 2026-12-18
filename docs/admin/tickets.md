@@ -934,7 +934,9 @@ itself.
     - `change_ticket`: change the title, the description, the assignee
       of a ticket, or add prerequisites, as a person can through the
       ticket routes. The text of an agent ticket changes only before its
-      agent claims it.
+      agent claims it. While the initiative waits, Imbi refuses a change
+      to an agent assignee, as for `create_ticket`. An analysis ticket
+      does not go to a person.
     - `close_ticket`: close a person ticket as `superseded`, with the
       reason as its note. An agent ticket gets a cancel.
     - `rank_ticket`: put a ticket right after another ticket (`after`),
@@ -949,7 +951,9 @@ itself.
     each other ticket, each other kind, and each action with a field that
     it does not know, such as an owner, and records why. The PM agent
     cannot change an approval or a limit, pass a gate, answer a request,
-    or act as a person.
+    or act as a person. Imbi checks each action again when it applies
+    it, so a ticket that moved to another initiative after the proposal
+    is refused.
 - **Approval:** with no approver on the initiative and propose only off,
   Imbi applies a proposal at once. Else the proposal waits. The person in
   the role that approves decides it. With no person in that role, or when

@@ -208,10 +208,11 @@ def _tickets_named(action: Row) -> set[str]:
 
 
 def _refusal(
-    action: Row, initiative: Row | None, in_initiative: set[str]
+    action: Row, initiative: Row | None, in_initiative: dict[str, str]
 ) -> str | None:
-    """Why Imbi refuses the action, or None. ``in_initiative`` has the
-    short ids of the tickets of the initiative that the actions name."""
+    """Why Imbi refuses the action, or None. ``in_initiative`` maps the
+    short ids of the tickets of the initiative that the actions name to
+    their origin kind."""
     kind = str(action.get('action'))
     if kind not in KINDS:
         return (
@@ -234,6 +235,13 @@ def _refusal(
         for short_id in (new.ticket, getattr(new, 'after', None)):
             if short_id and short_id not in in_initiative:
                 return f'The ticket {short_id} is not in the initiative'
+        assignee = getattr(new, 'assignee', None)
+        if assignee and '@' in assignee:
+            analysis = ticket_store.PM_ANALYSIS_ORIGIN
+            if in_initiative[new.ticket] == analysis:
+                return 'An analysis ticket goes to an agent'
+        elif assignee and initiative['waits_on']:
+            return WAITS_ON  # an agent assignee starts agent work
         return None
     if new.action == 'create_analysis_ticket' and (
         new.assignee is None or '@' in new.assignee
@@ -276,17 +284,18 @@ async def _in_initiative(
     org_id: str,
     initiative_id: uuid.UUID | None,
     short_ids: set[str],
-) -> set[str]:
+) -> dict[str, str]:
     """The short ids of ``short_ids`` that are tickets of the
-    initiative."""
+    initiative, each with its origin kind."""
     if initiative_id is None or not short_ids:
-        return set()
+        return {}
     cursor = await conn.execute(
-        'SELECT short_id FROM tickets.tickets WHERE organization_id = %s'
-        ' AND initiative_id = %s AND short_id = ANY(%s)',
+        'SELECT short_id, origin_kind FROM tickets.tickets'
+        ' WHERE organization_id = %s AND initiative_id = %s'
+        ' AND short_id = ANY(%s)',
         (org_id, initiative_id, sorted(short_ids)),
     )
-    return {row[0] for row in await cursor.fetchall()}
+    return {row[0]: row[1] for row in await cursor.fetchall()}
 
 
 def _state(action: Row, refusal: str | None) -> str:
@@ -480,12 +489,8 @@ async def apply(
             continue
         if index in cleared:
             item['state'] = 'cleared'
-        elif (
-            item['action'].get('action') == 'create_ticket'
-            and initiative['waits_on']
-        ):
-            # The initiative can start to wait after the record.
-            item.update(state='refused', reason=WAITS_ON)
+        elif reason := await _recheck(db, org_id, initiative, item):
+            item.update(state='refused', reason=reason)
         else:
             action = _ACTIONS.validate_python(item['action'])
             try:
@@ -509,6 +514,23 @@ async def apply(
                 item.update(state='failed', reason=str(e))
         proposal = await _save(db, org_id, proposal, actions)
     return proposal
+
+
+async def _recheck(
+    db: graph.Graph, org_id: str, initiative: Row, item: Row
+) -> str | None:
+    """Check the action again before it applies: a decision can come
+    after the initiative starts to wait, or after a ticket moves to
+    another initiative.
+
+    ponytail: no lock between this check and the write; a ticket that
+    moves in that window is changed. Lock the ticket row if it matters.
+    """
+    async with db.pool.connection() as conn:
+        named = await _in_initiative(
+            conn, org_id, initiative['id'], _tickets_named(item['action'])
+        )
+    return _refusal(item['action'], initiative, named)
 
 
 async def _save(

@@ -172,6 +172,67 @@ class ChangeTests(PMTicketChangeTestCase):
         self.assertEqual(proposal['status'], 'pending')
         self.assertEqual(await self.column(short_id, 'title'), 'Old title')
 
+    async def test_accept_refuses_a_ticket_that_moved(self) -> None:
+        await self.turn(propose_only=True)
+        short_id = await self.person_ticket()
+        proposal = await self.propose(
+            {
+                'action': 'change_ticket',
+                'ticket': short_id,
+                'title': 'New title',
+                'reason': 'Rename.',
+            }
+        )
+        self.assertEqual(proposal['actions'][0]['state'], 'pending')
+        # A person moves the ticket to another initiative first.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET initiative_id = (SELECT id FROM'
+                ' tickets.initiatives WHERE organization_id = %s AND key ='
+                " 'SEARCH') WHERE organization_id = %s AND short_id = %s",
+                (self.org, self.org, short_id),
+            )
+        response = await self.decide(proposal, 'accept')
+        self.assertEqual(response.status_code, 200, response.text)
+        action = response.json()['actions'][0]
+        self.assertEqual(action['state'], 'refused')
+        self.assertIn('not in the initiative', action['reason'])
+        self.assertEqual(await self.column(short_id, 'title'), 'Old title')
+
+    async def test_assignee_changes_keep_the_gates(self) -> None:
+        analysis = await self.person_ticket()
+        waits = await self.person_ticket()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET origin_kind = 'pm_analysis'"
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, analysis),
+            )
+        response = await self.client.put(self.path('LEADS/depends-on/SEARCH'))
+        self.assertEqual(response.status_code, 204, response.text)
+        proposal = await self.propose(
+            {
+                'action': 'change_ticket',
+                'ticket': analysis,
+                'assignee': self.member,
+                'reason': 'A person reads it.',
+            },
+            {
+                'action': 'change_ticket',
+                'ticket': waits,
+                'assignee': 'triage',
+                'reason': 'An agent does it.',
+            },
+        )
+        reasons = [a['reason'] for a in proposal['actions']]
+        self.assertEqual(
+            [a['state'] for a in proposal['actions']], ['refused'] * 2
+        )
+        self.assertIn('analysis ticket goes to an agent', reasons[0])
+        self.assertIn('waits on another initiative', reasons[1])
+        self.assertIsNone(await self.column(analysis, 'assignee'))
+        self.assertIsNone(await self.column(waits, 'agent_id'))
+
 
 class DocumentWakeTests(PMTicketChangeTestCase):
     async def test_a_new_version_of_a_spec_wakes_the_pm_agent(self) -> None:
