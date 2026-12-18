@@ -306,8 +306,10 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
 #: credentials or data outside Imbi. Their reads stay allowed.
 REFUSED_ROUTES: frozenset[str] = frozenset(
     {
-        # A limit on agents (ADR 0040).
+        # A limit on agents, and the work of imbi-pm (ADR 0040).
         'PUT /organizations/{org_slug}/pm-agent',
+        'POST /organizations/{org_slug}/pm-agent/claims',
+        'POST /organizations/{org_slug}/pm-agent/claims/{claim_id}/done',
         # Platform administration: arbitrary graph queries, plugin entities, maintenance jobs
         'DELETE /admin/plugins/{slug}/entities/{label}/{id}',
         'DELETE /maintenance/pauses/{service}',

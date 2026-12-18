@@ -46,6 +46,7 @@ from imbi.api.tickets import (
     owners,
     prefixes,
     stages,
+    wakes,
 )
 from imbi.api.tickets import order as backlog_order
 from imbi.common import relational
@@ -7579,6 +7580,12 @@ async def _move(
         return []
     if not skip_gates:
         await _check_leave(conn, list(before))
+    cursor = await conn.execute(
+        'SELECT DISTINCT initiative_id FROM tickets.tickets'
+        ' WHERE id = ANY(%s) AND initiative_id IS NOT NULL',
+        (list(before),),
+    )
+    left: list[uuid.UUID] = [r[0] for r in await cursor.fetchall()]
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(
             'UPDATE tickets.tickets AS t SET initiative_id = %s,'  # noqa: S608
@@ -7612,6 +7619,14 @@ async def _move(
             ),
         )
         events = {e['ticket_id']: [e] for e in await cursor.fetchall()}
+    # Wake the initiative that the tickets join and each one they leave.
+    for each in {i for i in (initiative_id, *left) if i is not None}:
+        await wakes.wake(
+            conn,
+            tasks[0]['organization_id'],
+            each,
+            f'initiative.changed {len(tasks)} tickets',
+        )
     moved = [
         _Write(
             conn, t, events.get(t['id'], []), by_person=actor.kind == 'human'
@@ -8190,12 +8205,16 @@ async def _append_event(
     """
     cursor = await conn.execute(
         'UPDATE tickets.tickets SET last_seq = last_seq + 1'
-        ' WHERE id = %s RETURNING last_seq',
+        ' WHERE id = %s RETURNING last_seq, organization_id,'
+        ' initiative_id, short_id',
         (task_id,),
     )
     row = await cursor.fetchone()
     if row is None:  # pragma: no cover - callers hold the task
         raise TaskNotFound(str(task_id))
+    seq, org, initiative_id, short_id = row
+    if initiative_id and wakes.wakes(event_type, payload):
+        await wakes.wake(conn, org, initiative_id, f'{event_type} {short_id}')
     event = await _fetch_one(
         conn,
         'INSERT INTO tickets.events (ticket_id, seq, event_id, type,'
@@ -8204,7 +8223,7 @@ async def _append_event(
         ' COALESCE(%s, NOW()), %s) RETURNING *',
         (
             task_id,
-            row[0],
+            seq,
             event_id or uuid.uuid4(),
             event_type,
             schema_version,

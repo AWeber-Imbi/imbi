@@ -1334,9 +1334,33 @@ enabled = "BOOLEAN NOT NULL DEFAULT FALSE"
 paused = "BOOLEAN NOT NULL DEFAULT FALSE"
 updated_by = "TEXT NOT NULL"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"
+# The last scheduled pass of the PM agent over all the initiatives, and
+# the open claim of the next one.
+passed_at = "TIMESTAMP WITH TIME ZONE"
+pass_claim = "UUID"
+pass_claimed_at = "TIMESTAMP WITH TIME ZONE"
 
 [tables.primary_key]
 columns = ["organization_id"]
+
+# What wakes the PM agent for an initiative (ADR 0040). One row for each
+# initiative, due 5 minutes after the first change. More changes before
+# the wake only add their reason: "<event type> <ticket id>", at most 50.
+# imbi-pm claims a due row; ``claimed`` holds the reasons it took.
+[[tables]]
+name = "initiative_wakes"
+
+[tables.columns]
+initiative_id = "UUID NOT NULL REFERENCES tickets.initiatives (id) ON DELETE CASCADE"
+organization_id = "TEXT NOT NULL"
+due_at = "TIMESTAMP WITH TIME ZONE NOT NULL"
+reasons = "JSONB NOT NULL DEFAULT '[]'::jsonb"
+claim = "UUID"
+claimed_at = "TIMESTAMP WITH TIME ZONE"
+claimed = "JSONB NOT NULL DEFAULT '[]'::jsonb"
+
+[tables.primary_key]
+columns = ["initiative_id"]
 
 [[tables]]
 name = "merge_checks"

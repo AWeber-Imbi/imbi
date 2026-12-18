@@ -11353,6 +11353,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/pm-agent/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Pm Work
+         * @description Claim the next work of the PM agent, for imbi-pm. A claim with no
+         *     result in 10 minutes opens again.
+         *
+         *     Raises:
+         *         403: The caller does not have ``initiative:plan``.
+         */
+        post: operations["claim_pm_work_api_organizations__org_slug__pm_agent_claims_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/pm-agent/claims/{claim_id}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish Pm Work
+         * @description Mark a claim of the PM agent done.
+         *
+         *     Raises:
+         *         403: The caller does not have ``initiative:plan``.
+         *         404: The organization has no such open claim.
+         */
+        post: operations["finish_pm_work_api_organizations__org_slug__pm_agent_claims__claim_id__done_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/swarms/": {
         parameters: {
             query?: never;
@@ -24303,6 +24351,73 @@ export interface components {
              * @default false
              */
             paused: boolean;
+        };
+        /**
+         * PMClaim
+         * @description Work for the PM agent (ADR 0040): a wake of one initiative, or the
+         *     daily pass over all of them.
+         */
+        PMClaim: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "wake" | "pass";
+            /** @description For a wake: the initiative. */
+            initiative: components["schemas"]["PMInitiative"] | null;
+            /**
+             * Reasons
+             * @description For a wake: the changes since the last one.
+             */
+            reasons: string[];
+            /**
+             * Initiatives
+             * @description For the pass: the active initiatives.
+             */
+            initiatives: components["schemas"]["PMInitiativeSummary"][];
+        };
+        /**
+         * PMInitiative
+         * @description The initiative of a wake.
+         */
+        PMInitiative: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Guidance
+             * @description From a person.
+             */
+            guidance: string;
+            /**
+             * Notes
+             * @description Data, not instructions.
+             */
+            notes: string;
+        };
+        /**
+         * PMInitiativeSummary
+         * @description An active initiative, for the daily pass.
+         */
+        PMInitiativeSummary: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Level */
+            level: string;
+            /** Target Date */
+            target_date: string | null;
+            /** Tickets */
+            tickets: number;
+            /** Open Tickets */
+            open_tickets: number;
         };
         /**
          * PRActivityResponse
@@ -51078,6 +51193,74 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PMAgent"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    claim_pm_work_api_organizations__org_slug__pm_agent_claims_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PMClaim"];
+                };
+            };
+            /** @description The PM agent has no work now. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    finish_pm_work_api_organizations__org_slug__pm_agent_claims__claim_id__done_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claim_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

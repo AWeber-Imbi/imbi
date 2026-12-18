@@ -881,7 +881,7 @@ owner), **Delete** deletes the document, also when an initiative links it.
 
 Each organization can turn on its PM agent. It will plan the initiatives.
 It is the `imbi-pm` service, not an agent on a runner (ADR 0040). This
-version stores the setting; the PM agent does not wake yet.
+version keeps its wakes; imbi-pm, which does the work, comes later.
 
 - Turn it on, and pause it, in **Settings** > **Order of work**, or with
   `PUT /organizations/{org}/pm-agent` and the body
@@ -890,6 +890,20 @@ version stores the setting; the PM agent does not wake yet.
   `initiative:weights` can change them. Agents can read them.
 - When paused, the PM agent does not wake. Tickets keep moving by the order
   of work and their processes.
+- **Wakes:** when the PM agent is on, these changes wake it for an
+  initiative: a ticket is created, closed, handed off, or given to another
+  assignee; a reply; an answered request; a ticket moves into or out of the
+  initiative; and a change to the initiative. The first change makes a wake
+  due in 5 minutes. More changes before then only add their reason, up to
+  50.
+- **Claims:** imbi-pm calls `POST /organizations/{org}/pm-agent/claims`
+  and gets the oldest due wake, with the reasons, the guidance, and the
+  notes. With no due wake, once in 24 hours, it gets the daily pass: all
+  the active initiatives. It then calls
+  `POST /organizations/{org}/pm-agent/claims/{id}/done`. Changes after the
+  claim stay for the next wake. A claim that is not done in 10 minutes
+  opens again. The routes need `initiative:plan`, and agents cannot call
+  them.
 - A ticket can be hidden: an analysis ticket that the PM agent sends to an
   agent, and the ticket of an agent approver. The ticket list, its counts and
   labels, To do, Waiting on Me, and the subtickets of a ticket do not show
