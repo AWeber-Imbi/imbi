@@ -1219,6 +1219,17 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(self._version_writes(), [])
 
+    def test_restore_checks_memory(self) -> None:
+        self.auth_context.permissions = {'agent:read', 'agent:write'}
+        self.mock_db.execute.side_effect = [
+            [self._row(latest=2)],
+            [self._version(1, settings={'memory': {'enabled': True}})],
+        ]
+        response = self.client.post(BASE + '/triage/versions/1/restore')
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('memory:read', response.text)
+        self.assertEqual(self._version_writes(), [])
+
     def test_restore_requires_write(self) -> None:
         self.auth_context.permissions = {'agent:read'}
         response = self.client.post(BASE + '/triage/versions/1/restore')

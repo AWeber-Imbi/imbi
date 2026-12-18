@@ -2302,6 +2302,7 @@ async def restore_agent_version(
         snapshot = snapshot.model_copy(update={'subagents': kept})
         noun = 'subagent' if dropped == 1 else 'subagents'
         summary += f'; dropped {dropped} missing {noun}'
+    _check_memory(auth, snapshot.settings, _snapshot_of(existing).settings)
     label_move = await _restore_label_move(
         db, org_id, org_slug, snapshot, existing.get('prompt_ref'), auth
     )
