@@ -76,6 +76,7 @@ async def create_environment(
     payload = dict(data)
     payload.pop('organization_slug', None)
     payload.pop('organization', None)
+    payload.pop('approval_team_since', None)  # Only Imbi sets it.
     if payload.get('approval_team'):
         _person_sets_approval(auth)
         payload['approval_team_since'] = datetime.datetime.now(datetime.UTC)
@@ -432,7 +433,12 @@ async def patch_environment(
     current.setdefault('allow_autonomous', False)
 
     patched = json_patch.apply_patch(current, operations)
-    if patched.get('approval_team') != existing.get('approval_team'):
+    # Only Imbi sets the time. A new team, or a new slug for an
+    # environment with a team, needs a person and new approvals.
+    patched['approval_team_since'] = existing.get('approval_team_since')
+    if patched.get('approval_team') != existing.get('approval_team') or (
+        existing.get('approval_team') and patched.get('slug', slug) != slug
+    ):
         _person_sets_approval(auth)
         patched['approval_team_since'] = datetime.datetime.now(
             datetime.UTC

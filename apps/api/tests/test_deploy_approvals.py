@@ -180,6 +180,23 @@ class DeployApprovalTestCase(ProcessTestCase):
         self.assertEqual(await self.approve(), 201)
         self.assertEqual(await self.check(), SHA)
 
+    async def test_only_imbi_sets_the_time_of_the_team(self) -> None:
+        response = await self.client.patch(
+            f'/organizations/{self.org}/environments/production',
+            json=[
+                {
+                    'op': 'add',
+                    'path': '/approval_team_since',
+                    'value': '2000-01-01T00:00:00+00:00',
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        team = await deploy_approvals.team_of(
+            self.graph, self.org, 'production'
+        )
+        self.assertEqual(team and team.since, deploy_approvals._EPOCH)
+
     async def test_a_second_approval_returns_the_first(self) -> None:
         self.assertEqual(await self.approve(), 201)
         self.permissions |= {'initiative:override'}
