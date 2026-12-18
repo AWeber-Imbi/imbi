@@ -380,6 +380,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   org('AI', 'ai-models', 'AI models', 'ai_model:read'),
   org('AI', 'assistant', 'Assistant', 'prompt:read'),
   org('AI', 'slackbot', 'Slackbot', 'prompt:read'),
+  org('AI', 'memory', 'Memory', 'memory:read'),
   org('Agent platform', 'agent-platform', 'Platform', 'agent:read'),
   org('Agent platform', 'runners', 'Runners', 'harness_pool:read'),
   org('Agent platform', 'swarm-sources', 'Swarm sources', 'swarm:read'),

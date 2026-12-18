@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { listEgressDestinations } from '@/api/endpoints'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { queryKeys } from '@/lib/queryKeys'
 
 import { type SettingsDraft } from './agentDraft'
@@ -117,6 +119,10 @@ export function SettingsTab({
         orgSlug={orgSlug}
         value={value.egressDestinations}
       />
+      <MemoryField
+        onChange={(memory) => set({ memory })}
+        value={value.memory}
+      />
       <ClaudeSettingsSection
         error={errors.claudeSettings}
         onChange={onChange}
@@ -188,6 +194,57 @@ function EgressField({
           ))}
         </div>
       )}
+    </Field>
+  )
+}
+
+/**
+ * Agent memory (ADR 0036). The agent always reads the folders of its
+ * ticket and its own folder; these fields add more.
+ */
+function MemoryField({
+  onChange,
+  value,
+}: {
+  onChange: (memory: SettingsDraft['memory']) => void
+  value: SettingsDraft['memory']
+}) {
+  return (
+    <Field
+      help="The agent reads the memory of the people, projects and teams of its ticket, of the organization and of itself, and writes to its own folder. Turning memory on or adding a folder to read needs memory:read; adding a folder to write needs memory:read and memory:write."
+      htmlFor="agent-memory"
+      label="Memory"
+    >
+      <div className="flex flex-col gap-3">
+        <label className="flex items-center gap-2 text-sm">
+          <Switch
+            checked={value.enabled}
+            id="agent-memory"
+            onCheckedChange={(enabled) => onChange({ ...value, enabled })}
+          />
+          Remember between tickets
+        </label>
+        {value.enabled && (
+          <div className="grid grid-cols-2 gap-4">
+            <Textarea
+              aria-label="More folders to read"
+              className="font-mono text-sm"
+              onChange={(e) => onChange({ ...value, read: e.target.value })}
+              placeholder={'More folders to read, one on each line\nprojects/'}
+              value={value.read}
+            />
+            <Textarea
+              aria-label="Folders to write"
+              className="font-mono text-sm"
+              onChange={(e) => onChange({ ...value, write: e.target.value })}
+              placeholder={
+                'Folders to write, one on each line\nprojects/billing-api/'
+              }
+              value={value.write}
+            />
+          </div>
+        )}
+      </div>
     </Field>
   )
 }

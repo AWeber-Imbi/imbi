@@ -22,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { DiffText } from '@/components/ui/diff-text'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { Sk } from '@/components/ui/skeleton'
@@ -29,7 +30,6 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { queryKeys } from '@/lib/queryKeys'
-import { cn } from '@/lib/utils'
 
 import { shortSha } from './shortSha'
 
@@ -182,25 +182,6 @@ export function treeUrl(url: string, sha: string, path: string) {
   return /^https:\/\/github\.com\//.test(base)
     ? `${base}/tree/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`
     : base
-}
-
-function DiffText({ text }: { text: string }) {
-  return (
-    <pre className="bg-secondary overflow-auto p-3 font-mono text-xs leading-5">
-      {text.split('\n').map((line, i) => (
-        <div
-          className={cn(
-            line.startsWith('+') && !line.startsWith('+++') && 'text-success',
-            line.startsWith('-') && !line.startsWith('---') && 'text-danger',
-            line.startsWith('@@') && 'text-tertiary',
-          )}
-          key={i}
-        >
-          {line || ' '}
-        </div>
-      ))}
-    </pre>
-  )
 }
 
 function DuplicateDialog({

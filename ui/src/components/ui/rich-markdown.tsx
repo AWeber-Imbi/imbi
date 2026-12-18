@@ -1,5 +1,7 @@
 import { useMemo } from 'react'
 
+import { Link } from 'react-router-dom'
+
 import Markdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -17,6 +19,11 @@ interface RichMarkdownProps {
    * with no click, so its URL can carry data out of the page.
    */
   deferImages?: boolean
+  /**
+   * Map a link to a route in the app. A link it maps opens in the same
+   * tab; other links open in a new tab. Keep the function stable.
+   */
+  linkTo?: (href: string) => string | undefined
 }
 
 const COMPONENTS: Components = {
@@ -41,6 +48,7 @@ const DEFERRED_IMAGES: Components = {
 export function RichMarkdown({
   children,
   deferImages = false,
+  linkTo,
 }: RichMarkdownProps) {
   const repoUrl = useProjectRepoUrl()
   const remarkPlugins = useMemo<Options['remarkPlugins']>(
@@ -48,14 +56,26 @@ export function RichMarkdown({
       repoUrl ? [remarkGfm, [remarkGithubRefs, { repoUrl }]] : [remarkGfm],
     [repoUrl],
   )
+  const components = useMemo<Components>(() => {
+    const base = deferImages ? DEFERRED_IMAGES : COMPONENTS
+    if (!linkTo) return base
+    return {
+      ...base,
+      a: ({ href, node: _node, ...props }) => {
+        const to = href ? linkTo(href) : undefined
+        return to ? (
+          <Link to={to} {...props} />
+        ) : (
+          <a {...props} href={href} rel="noopener noreferrer" target="_blank" />
+        )
+      },
+    }
+  }, [deferImages, linkTo])
   const { body, meta } = splitFrontmatter(children)
   return (
     <>
       {meta && <FrontmatterTable deferImages={deferImages} meta={meta} />}
-      <Markdown
-        components={deferImages ? DEFERRED_IMAGES : COMPONENTS}
-        remarkPlugins={remarkPlugins}
-      >
+      <Markdown components={components} remarkPlugins={remarkPlugins}>
         {body}
       </Markdown>
     </>

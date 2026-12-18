@@ -387,8 +387,9 @@ An empty field means no limit.
 ### Memory
 
 An agent can keep what it learns between tickets. Memory is off until
-you turn it on for the agent. The editor has no controls for it yet. Set
-`memory` in the settings with the API:
+you turn it on for the agent: on the **Settings** tab of the agent editor,
+turn on **Memory**. The same fields are in `memory` in the settings of the
+API:
 
 | Field | What it does |
 |---|---|
@@ -417,6 +418,16 @@ or a Slack message, the agent cannot write preferences, and each line that
 it writes is marked as text from outside Imbi. The agent also cannot write
 preferences when the last to speak on the ticket, or its maker, is not a
 person, such as a workflow or a schedule.
+
+People read and correct memory on the **Memory** tab of a person, a
+project, or a team, and on **Settings › Organization › Memory**. The tab
+lists the files of the folder. Open a file to read it, edit it, see its
+history, or undo one edit. A file with text from outside Imbi has the
+**Outside Imbi** badge. **Export all** downloads the files that you can
+read as a zip file. You need no permission to read your own tab, to edit
+its `preferences.md`, or to undo its edits. Only you can edit your
+`preferences.md`. Other tabs need `memory:read`, and editing other files
+needs `memory:write`.
 
 ### Narrowing fields
 

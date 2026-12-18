@@ -66,6 +66,7 @@ describe('ProjectDetail tabs', () => {
         'Documents',
         'Graph',
         'Health',
+        'Memory',
         'Operations',
         'Pull Requests (2)',
         'Releases',

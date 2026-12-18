@@ -30,6 +30,7 @@ import { TeamManagement } from '@/components/admin/TeamManagement'
 import { UserManagement } from '@/components/admin/UserManagement'
 import { Webhooks } from '@/components/admin/Webhooks'
 import { PlatformPage } from '@/components/agents/PlatformPage'
+import { OrgMemoryPage } from '@/components/memory/OrgMemoryPage'
 import { PageActionsSlot } from '@/components/PageActions'
 import { PromptLibrary } from '@/components/prompts/PromptLibrary'
 import { PromptOrgContext } from '@/components/prompts/promptOrg'
@@ -71,6 +72,7 @@ export const SETTINGS_COMPONENTS: Record<string, ComponentType> = {
   maintenance: MaintenanceManagement,
   'mcp-servers': McpServerManagement,
   members: MemberManagement,
+  memory: OrgMemoryPage,
   oauth: AuthProvidersManagement,
   'order-of-work': OrderOfWorkSettings,
   organizations: OrganizationManagement,

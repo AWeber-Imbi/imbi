@@ -76,6 +76,10 @@ export const queryKeys = {
   loginProviders: () => ['login-providers'] as const,
   logSources: (orgSlug: string) => ['logSources', orgSlug] as const,
   mcpServers: (orgSlug?: string) => ['mcp-servers', orgSlug] as const,
+  // Without a key: all memory of the org. Also the prefix of a folder,
+  // a file and its revisions.
+  memory: (orgSlug: string, ...rest: string[]) =>
+    ['memory', orgSlug, ...rest] as const,
   organizationMembers: (orgSlug: string) =>
     ['organizationMembers', orgSlug] as const,
   pluginEdgesByOrg: (pluginSlug: string, relType: string, orgSlug: string) =>

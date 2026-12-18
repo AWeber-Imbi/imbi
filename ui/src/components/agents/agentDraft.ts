@@ -77,6 +77,8 @@ export interface SettingsDraft {
   githubAppBinding: string
   kept: KeptSettings
   maxConcurrentTasks: string
+  /** Agent memory (ADR 0036). Folders are one on each line. */
+  memory: { enabled: boolean; read: string; write: string }
   /** The `secret://` reference of the agent's model key. Empty is the
    * organization's key. */
   monthlyCostCap: string
@@ -200,6 +202,11 @@ export function draftFromAgent(
         settings.max_concurrent_tasks == null
           ? ''
           : String(settings.max_concurrent_tasks),
+      memory: {
+        enabled: settings.memory?.enabled ?? false,
+        read: (settings.memory?.read ?? []).join('\n'),
+        write: (settings.memory?.write ?? []).join('\n'),
+      },
       monthlyCostCap:
         settings.monthly_cost_cap == null
           ? ''
@@ -249,6 +256,7 @@ export function emptyDraft(): AgentDraft {
       githubAppBinding: '',
       kept: {},
       maxConcurrentTasks: '',
+      memory: { enabled: false, read: '', write: '' },
       monthlyCostCap: '',
       plugins: [],
       requiredLabels: '',
@@ -479,6 +487,11 @@ export function settingsFromDraft(draft: SettingsDraft): AgentSettings {
     max_concurrent_tasks: draft.maxConcurrentTasks.trim()
       ? Number(draft.maxConcurrentTasks)
       : null,
+    memory: {
+      enabled: draft.memory.enabled,
+      read: folderLines(draft.memory.read),
+      write: folderLines(draft.memory.write),
+    },
     monthly_cost_cap: cap,
     plugins: draft.plugins,
     required_labels: parseLabels(draft.requiredLabels),
@@ -570,6 +583,14 @@ export function versionSummary(
 
 export function wordCount(text: string): number {
   return text.split(/\s+/).filter(Boolean).length
+}
+
+/** The folders of a text field, one on each line. */
+function folderLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
 }
 
 /** The effort level that a prompt version stores, if it is valid. */
