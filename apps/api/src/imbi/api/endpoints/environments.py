@@ -85,9 +85,9 @@ async def create_environment(
     payload.pop('organization_slug', None)
     payload.pop('organization', None)
     payload.pop('approval_team_since', None)  # Only Imbi sets it.
-    if payload.get('approval_team'):
+    team = payload.get('approval_team')
+    if team:
         _person_sets_approval(auth)
-        await _assert_team(db, org_slug, payload['approval_team'])
         payload['approval_team_since'] = await deploy_approvals.database_now(
             db
         )
@@ -135,11 +135,14 @@ async def create_environment(
     with conflict_on_unique_violation(
         f'Environment with slug {props["slug"]!r} already exists',
     ):
-        records = await db.execute(
-            query,
-            params,
-            columns=['e', 'o'],
-        )
+        async with deploy_approvals.team_lock(db, org_slug, team):
+            if team:
+                await _assert_team(db, org_slug, team)
+            records = await db.execute(
+                query,
+                params,
+                columns=['e', 'o'],
+            )
 
     if not records:
         raise fastapi.HTTPException(
@@ -454,8 +457,6 @@ async def patch_environment(
         existing.get('approval_team') and patched.get('slug', slug) != slug
     ):
         _person_sets_approval(auth)
-        if patched.get('approval_team'):
-            await _assert_team(db, org_slug, patched['approval_team'])
         patched['approval_team_since'] = (
             await deploy_approvals.database_now(db)
         ).isoformat()
@@ -480,18 +481,22 @@ async def patch_environment(
                 ),
             )
 
-    return await _persist_environment(
-        slug,
-        org_slug,
-        dynamic_model,
-        existing_org,
-        patched,
-        existing.get('created_at'),
-        request,
-        db,
-        expected_team=existing.get('approval_team'),
-        expected_since=existing.get('approval_team_since'),
-    )
+    team = patched.get('approval_team')
+    async with deploy_approvals.team_lock(db, org_slug, team):
+        if team:
+            await _assert_team(db, org_slug, team)
+        return await _persist_environment(
+            slug,
+            org_slug,
+            dynamic_model,
+            existing_org,
+            patched,
+            existing.get('created_at'),
+            request,
+            db,
+            expected_team=existing.get('approval_team'),
+            expected_since=existing.get('approval_team_since'),
+        )
 
 
 @environments_router.delete('/{slug}', status_code=204)

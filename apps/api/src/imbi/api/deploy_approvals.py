@@ -5,6 +5,7 @@ The environment names the team that approves. The approval is for one
 commit of one project in that environment, with or without a ticket.
 """
 
+import contextlib
 import datetime
 import typing
 from collections import abc
@@ -39,9 +40,9 @@ RETURN e.slug AS slug
 """
 
 _MEMBER: typing.LiteralString = """
-MATCH (:User {{email: {email}}})-[:MEMBER_OF]->(t:Team {{slug: {team}}})
+MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(t:Team {{slug: {team}}})
       -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-RETURN t.slug AS slug
+RETURN m.since AS since
 """
 
 
@@ -115,16 +116,58 @@ async def team_of(
     )
 
 
+@contextlib.asynccontextmanager
+async def team_lock(
+    db: graph.Graph, org_slug: str, team: str | None
+) -> abc.AsyncGenerator[None]:
+    """Hold the lock of an Approval Team while a change commits. A change
+    of the team (slug, delete, members) and an environment that names
+    the team check each other under this lock, so neither misses the
+    other. No team: no lock."""
+    if not team:
+        yield
+        return
+    async with db.pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+            (f'approval-team:{org_slug}:{team}',),
+        )
+        yield
+
+
+async def member_since(
+    db: graph.Graph, org_slug: str, team: str, email: str
+) -> datetime.datetime | None:
+    """When the person joined the team, or ``None`` when the person is
+    not a member. A member from before Imbi kept the time joins at the
+    start of time."""
+    found = await db.execute(
+        _MEMBER,
+        {'email': email, 'team': team, 'org_slug': org_slug},
+        ['since'],
+    )
+    if not found:
+        return None
+    since = graph.parse_agtype(found[0]['since'])
+    return datetime.datetime.fromisoformat(since) if since else _EPOCH
+
+
 async def is_member(
     db: graph.Graph, org_slug: str, team: str, email: str
 ) -> bool:
-    return bool(
-        await db.execute(
-            _MEMBER,
-            {'email': email, 'team': team, 'org_slug': org_slug},
-            ['slug'],
-        )
-    )
+    return await member_since(db, org_slug, team, email) is not None
+
+
+async def _counts(
+    db: graph.Graph, org_slug: str, team: str, row: dict[str, typing.Any]
+) -> bool:
+    """An override counts. The approval of a member counts only when the
+    person is a member now and was one when the approval was made, so a
+    person who left and joined again needs a new approval."""
+    if row['override']:
+        return True
+    since = await member_since(db, org_slug, team, row['approved_by'])
+    return since is not None and row['created_at'] >= since
 
 
 async def approvals(
@@ -153,23 +196,25 @@ async def _approved(
     team: Team,
     shas: list[str],
 ) -> set[str]:
-    """The ``shas`` that the team approved since it was set. The approval
-    of a member counts only while that person is still a member: a
-    person who left the team, or was deleted, approves nothing."""
-    async with db.pool.connection() as conn:
-        cursor = await conn.execute(
-            'SELECT sha, approved_by, override FROM tickets.deploy_approvals'
+    """The ``shas`` that the team approved since it was set, with an
+    approval that still counts."""
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(
+            'SELECT sha, approved_by, override, created_at'
+            ' FROM tickets.deploy_approvals'
             ' WHERE project_id = %s AND environment = %s AND team = %s'
             ' AND sha = ANY(%s) AND created_at >= %s',
             (project_id, environment, team.slug, shas, team.since),
         )
         found = await cursor.fetchall()
-    members = {
-        email
-        for email in {row[1] for row in found if not row[2]}
-        if await is_member(db, org_slug, team.slug, email)
+    return {
+        row['sha']
+        for row in found
+        if await _counts(db, org_slug, team.slug, row)
     }
-    return {row[0] for row in found if row[2] or row[1] in members}
 
 
 async def approve(
@@ -181,30 +226,25 @@ async def approve(
     since: datetime.datetime,
 ) -> DeployApproval:
     """Store the approval, and return the approval that counts: an
-    approval of the same commit that still counts stays."""
+    approval of the same commit that still counts stays. An override
+    since ``since`` always stays, also when another approval writes at
+    the same time."""
+    key = (project_id, approval.environment, approval.sha, approval.team)
     async with (
         db.pool.connection() as conn,
-        conn.cursor(row_factory=rows.class_row(DeployApproval)) as cursor,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            'SELECT environment, sha, team, approved_by, reason, override'
-            ' FROM tickets.deploy_approvals WHERE project_id = %s'
+            'SELECT environment, sha, team, approved_by, reason, override,'
+            ' created_at FROM tickets.deploy_approvals WHERE project_id = %s'
             ' AND environment = %s AND sha = %s AND team = %s'
             ' AND created_at >= %s',
-            (
-                project_id,
-                approval.environment,
-                approval.sha,
-                approval.team,
-                since,
-            ),
+            (*key, since),
         )
         kept = await cursor.fetchone()
-    if kept and (
-        kept.override
-        or await is_member(db, org_slug, kept.team, kept.approved_by)
-    ):
-        return kept
+    if kept and await _counts(db, org_slug, approval.team, kept):
+        del kept['created_at']
+        return DeployApproval(**kept)
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.class_row(DeployApproval)) as cursor,
@@ -217,11 +257,27 @@ async def approve(
             ' ON CONFLICT (project_id, environment, sha, team) DO UPDATE SET'
             ' approved_by = excluded.approved_by, reason = excluded.reason,'
             ' override = excluded.override, created_at = now()'
+            ' WHERE NOT (a.override AND a.created_at >= %(since)s)'
             ' RETURNING environment, sha, team, approved_by, reason,'
             ' override',
-            {**approval.model_dump(), 'org': org_id, 'project': project_id},
+            {
+                **approval.model_dump(),
+                'org': org_id,
+                'project': project_id,
+                'since': since,
+            },
         )
-        return typing.cast('DeployApproval', await cursor.fetchone())
+        stored = await cursor.fetchone()
+        if stored is None:
+            await cursor.execute(
+                'SELECT environment, sha, team, approved_by, reason,'
+                ' override FROM tickets.deploy_approvals WHERE'
+                ' project_id = %s AND environment = %s AND sha = %s'
+                ' AND team = %s AND created_at >= %s',
+                (*key, since),
+            )
+            stored = await cursor.fetchone()
+        return typing.cast('DeployApproval', stored)
 
 
 async def assert_approved(

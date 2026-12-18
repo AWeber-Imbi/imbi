@@ -434,19 +434,22 @@ async def patch_team(
     patched.pop('organization', None)
     if 'slug' not in patched:
         patched['slug'] = slug
-    if patched['slug'] != slug:
-        await _assert_approves_nothing(db, org_slug, slug, 'rename')
-
-    return await _persist_team(
-        slug,
-        org_slug,
-        dynamic_model,
-        existing_org,
-        patched,
-        existing.get('created_at'),
-        request,
-        db,
-    )
+    renamed = patched['slug'] != slug
+    async with deploy_approvals.team_lock(
+        db, org_slug, slug if renamed else None
+    ):
+        if renamed:
+            await _assert_approves_nothing(db, org_slug, slug, 'rename')
+        return await _persist_team(
+            slug,
+            org_slug,
+            dynamic_model,
+            existing_org,
+            patched,
+            existing.get('created_at'),
+            request,
+            db,
+        )
 
 
 @teams_router.delete('/{slug}', status_code=204)
@@ -470,7 +473,6 @@ async def delete_team(
         409: The team approves deploys.
 
     """
-    await _assert_approves_nothing(db, org_slug, slug, 'delete')
     query = """
     MATCH (t:Team {{slug: {slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
@@ -478,11 +480,13 @@ async def delete_team(
     DETACH DELETE t
     RETURN id, o.id AS org_id
     """
-    records = await db.execute(
-        query,
-        {'slug': slug, 'org_slug': org_slug},
-        ['id', 'org_id'],
-    )
+    async with deploy_approvals.team_lock(db, org_slug, slug):
+        await _assert_approves_nothing(db, org_slug, slug, 'delete')
+        records = await db.execute(
+            query,
+            {'slug': slug, 'org_slug': org_slug},
+            ['id', 'org_id'],
+        )
 
     if not records:
         raise fastapi.HTTPException(
@@ -682,20 +686,28 @@ async def add_team_member(
             status_code=400,
             detail='email is required',
         )
-    await _assert_person_if_approves(db, org_slug, slug, auth)
-
+    # The join time: an approval of a person counts only after it.
     query = """
     MATCH (u:User {{email: {email}}}),
           (t:Team {{slug: {slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
-    MERGE (u)-[:MEMBER_OF]->(t)
+    MERGE (u)-[m:MEMBER_OF]->(t)
+    SET m.since = coalesce(m.since, {since})
     RETURN u, t
     """
-    records = await db.execute(
-        query,
-        {'email': email, 'slug': slug, 'org_slug': org_slug},
-        columns=['u', 't'],
-    )
+    async with deploy_approvals.team_lock(db, org_slug, slug):
+        await _assert_person_if_approves(db, org_slug, slug, auth)
+        since = await deploy_approvals.database_now(db)
+        records = await db.execute(
+            query,
+            {
+                'email': email,
+                'slug': slug,
+                'org_slug': org_slug,
+                'since': since.isoformat(),
+            },
+            columns=['u', 't'],
+        )
 
     if not records:
         raise fastapi.HTTPException(
@@ -731,7 +743,6 @@ async def remove_team_member(
         404: Membership not found
 
     """
-    await _assert_person_if_approves(db, org_slug, slug, auth)
     query = """
     MATCH (u:User {{email: {email}}})-[m:MEMBER_OF]->
           (t:Team {{slug: {slug}}})
@@ -739,11 +750,13 @@ async def remove_team_member(
     DELETE m
     RETURN m
     """
-    records = await db.execute(
-        query,
-        {'email': email, 'slug': slug, 'org_slug': org_slug},
-        columns=['m'],
-    )
+    async with deploy_approvals.team_lock(db, org_slug, slug):
+        await _assert_person_if_approves(db, org_slug, slug, auth)
+        records = await db.execute(
+            query,
+            {'email': email, 'slug': slug, 'org_slug': org_slug},
+            columns=['m'],
+        )
 
     if not records:
         raise fastapi.HTTPException(

@@ -409,3 +409,40 @@ class DeployApprovalTestCase(ProcessTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         self.assertTrue(response.json()['override'])
         self.assertEqual(await self.check(), SHA)
+
+    async def test_a_member_who_joins_again_approves_again(self) -> None:
+        self.permissions |= {'team:update'}
+        self.assertEqual(await self.approve(), 201)
+        teams = f'/organizations/{self.org}/teams/ops/members'
+        response = await self.client.delete(f'{teams}/{self.email}')
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.client.post(teams, json={'email': self.email})
+        self.assertEqual(response.status_code, 201, response.text)
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.check(), SHA)
+
+    async def test_a_later_write_keeps_an_override(self) -> None:
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            ' DELETE m RETURN 1 AS done',
+            {'email': self.email},
+            ['done'],
+        )
+        self.permissions |= {'initiative:override'}
+        self.assertEqual(await self.approve(reason='Urgent'), 201)
+        # A member's write that read no row before the override stored.
+        with mock.patch.object(
+            deploy_approvals, '_counts', mock.AsyncMock(return_value=False)
+        ):
+            response = await self.client.post(
+                self.approvals_url(),
+                json={
+                    'environment': 'production',
+                    'committish': SHA,
+                    'reason': 'Again',
+                },
+            )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['reason'], 'Urgent')

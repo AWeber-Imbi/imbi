@@ -1,5 +1,6 @@
 """Tests for team CRUD endpoints and membership."""
 
+import contextlib
 import datetime
 from unittest import mock
 
@@ -54,14 +55,21 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
         )
 
         self.client = testclient.TestClient(self.test_app)
-        # No environment names a team as its Approval Team here.
-        patcher = mock.patch.object(
-            deploy_approvals,
-            'environments_of',
-            mock.AsyncMock(return_value=[]),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # No environment names a team as its Approval Team here, and
+        # the mock graph has no pool for the lock or the clock.
+        for name, value in (
+            ('environments_of', mock.AsyncMock(return_value=[])),
+            ('team_lock', lambda *_: contextlib.nullcontext()),
+            (
+                'database_now',
+                mock.AsyncMock(
+                    return_value=datetime.datetime.now(datetime.UTC)
+                ),
+            ),
+        ):
+            patcher = mock.patch.object(deploy_approvals, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
         self.test_org = models.Organization(
             name='Engineering',
@@ -593,14 +601,21 @@ class TeamMembershipTestCase(support.SharedAppTestCase):
         )
 
         self.client = testclient.TestClient(self.test_app)
-        # No environment names a team as its Approval Team here.
-        patcher = mock.patch.object(
-            deploy_approvals,
-            'environments_of',
-            mock.AsyncMock(return_value=[]),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # No environment names a team as its Approval Team here, and
+        # the mock graph has no pool for the lock or the clock.
+        for name, value in (
+            ('environments_of', mock.AsyncMock(return_value=[])),
+            ('team_lock', lambda *_: contextlib.nullcontext()),
+            (
+                'database_now',
+                mock.AsyncMock(
+                    return_value=datetime.datetime.now(datetime.UTC)
+                ),
+            ),
+        ):
+            patcher = mock.patch.object(deploy_approvals, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_list_members_empty(self) -> None:
         """Test listing members of a team with no members."""
