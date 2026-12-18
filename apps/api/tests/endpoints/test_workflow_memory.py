@@ -224,6 +224,20 @@ class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
                 file_text=TEXT + 'password=hunter2',
             ),
         )
+        for path in (
+            f'org/../people/{self.email}/preferences.md',
+            f'org/../agents/{self.agent}/a.md',
+        ):
+            await self.refused('memory_read', path=path)
+            await self.refused(
+                'memory_edit', command='create', path=path, file_text=TEXT
+            )
+        # The organization has no agent, so only people/ can have a file.
+        self.assertIsNone(
+            await memory.read(
+                self.graph, self.org, f'people/{self.email}/preferences.md'
+            )
+        )
         await self.refused('memory_edit', command='delete', path='org/a.md')
         await self.edit(command='create', path='org/a.md', file_text=TEXT)
         await self.refused(
