@@ -71,7 +71,6 @@ SECTIONS: list[tuple[str, list[type], list[str], list[Row]]] = [
             api_settings.ServerConfig,
             api_settings.Auth,
             api_settings.Email,
-            api_settings.Slack,
             api_settings.Storage,
             api_settings.IggyConnectors,
             api_settings.InternalServices,
@@ -429,7 +428,8 @@ DESCRIPTIONS: dict[str, str] = {
     'IMBI_INTERNAL_SCHEDULER_URL': 'Internal URL of imbi-scheduler, for the '
     'status dashboard',
     'IMBI_INTERNAL_SLACKBOT_URL': 'Internal URL of imbi-slackbot, for the '
-    'status dashboard',
+    'status dashboard and the messages of workflow `slack` steps. Empty: '
+    'those steps fail with `slack_not_configured`.',
     'IMBI_INTERNAL_WORKFLOWS_URL': 'Internal URL of imbi-workflows, for the '
     'status dashboard',
     'IMBI_SECRETS_AWS_ENDPOINT_URL': 'AWS endpoint of the secrets broker, '
@@ -525,9 +525,8 @@ DESCRIPTIONS: dict[str, str] = {
     'the bot" decision that gets an answer',
     'IMBI_SLACKBOT_API_TOKEN': 'API key of the `imbi-slackbot` service '
     'account. The bot calls its models through imbi-api with it. Required.',
-    'SLACK_BOT_TOKEN': 'Slack bot token (`xoxb-`). imbi-api posts the '
-    'messages of workflow `slack` steps with it; without it those steps '
-    'fail with `slack_not_configured`.',
+    'SLACK_BOT_TOKEN': 'Slack bot token (`xoxb-`). imbi-slackbot also '
+    'posts the messages of workflow `slack` steps with it.',
     'SLACK_APP_TOKEN': 'Slack app-level token for Socket Mode (`xapp-`)',
     'IMBI_WORKFLOWS_SA_CLIENT_ID': 'Client ID of the `imbi-workflows` '
     'service account. Deploy and rollback steps fail without it.',

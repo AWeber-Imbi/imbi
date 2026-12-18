@@ -20,6 +20,7 @@ from imbi.slackbot import (
     app_status,
     client,
     identity,
+    internal,
     links,
     mcp,
     settings,
@@ -92,6 +93,7 @@ def create_app() -> fastapi.FastAPI:
         ),
     )
     app.include_router(app_status.router)
+    app.include_router(internal.router)
     posthog.install(app)
     return app
 

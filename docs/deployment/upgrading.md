@@ -106,6 +106,28 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    **Approval Team**, so nothing changes until you do. Set it only after
    every imbi-api replica runs this release: an older replica does not
    check the approval.
+8. Workflow `slack` steps now post through imbi-slackbot. **Before you
+   deploy imbi-api**, do these steps:
+    - If imbi-slackbot does not run, deploy it and connect it to Slack:
+      see [Settings](../slackbot/index.md#settings) and
+      [the Slack app manifest](../slackbot/slack-app-manifest.md). Before,
+      a slack step needed only `SLACK_BOT_TOKEN` on imbi-api. Without
+      imbi-slackbot, a slack step fails with `slack_not_configured`. If
+      imbi-slackbot runs and is connected to Slack, skip this step.
+    - Make sure that the Slack app has the `files:write` bot scope. If you
+      add the scope, reinstall the app to the workspace. imbi-slackbot
+      sends a block of text over 12,000 characters as a file. Without the
+      scope, that file fails, but shorter messages post.
+    - Set `IMBI_INTERNAL_SLACKBOT_URL` on imbi-api to the in-cluster URL of
+      imbi-slackbot (Helm: `service.internalSlackbotUrl`). imbi-slackbot
+      must have the same `IMBI_AUTH_JWT_SECRET` as imbi-api.
+    - Deploy imbi-slackbot before imbi-api.
+
+   imbi-api no longer reads `SLACK_BOT_TOKEN`: remove it from imbi-api
+   after the deploy. The messages are now Markdown, and each one starts
+   with a line that names the workflow and links to the run. Text written
+   in Slack mrkdwn renders differently: `*bold*` is now italic, so change
+   it to `**bold**`.
 
 ## 2.87.0
 

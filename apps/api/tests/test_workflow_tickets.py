@@ -31,7 +31,7 @@ class TicketBlockTestCase(unittest.TestCase):
     def test_without_a_ui_url_the_title_is_not_a_link(self) -> None:
         self.assertEqual(
             tickets.with_ticket_block('Hi', _task(), 'eng'),
-            'Hi\n\n*T-3: Fix &lt;!here&gt;*\n'
+            'Hi\n\n**T-3: Fix &lt;!here&gt;**\n'
             'Status: closed | Outcome: done_acted | Project: none',
         )
 
@@ -41,8 +41,8 @@ class TicketBlockTestCase(unittest.TestCase):
         self.assertEqual(len(text), slack.MAX_TEXT)
         self.assertTrue(
             text.endswith(
-                '\n\n*<https://imbi.example.com/tickets/eng/T-3|'
-                'T-3: Fix &lt;!here&gt;>*\n'
+                '\n\n**[T-3: Fix &lt;!here&gt;]'
+                '(https://imbi.example.com/tickets/eng/T-3)**\n'
                 'Status: closed | Outcome: done_acted | Project: none'
             )
         )

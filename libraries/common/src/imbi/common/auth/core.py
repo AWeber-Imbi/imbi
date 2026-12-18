@@ -192,3 +192,48 @@ def verify_token(
         options={'require': ['sub', 'jti', 'type', 'exp']},
     )
     return decoded
+
+
+#: The audience of a slackbot token: the token that imbi-api calls the
+#: internal routes of imbi-slackbot with. :func:`verify_token` names no
+#: audience, so imbi-api refuses this token.
+SLACKBOT_AUDIENCE = 'imbi-slackbot'
+#: The ``type`` claim of a slackbot token.
+SLACKBOT_TOKEN_TYPE = 'slackbot'
+#: Seconds that a slackbot token is valid. One token is for one call.
+SLACKBOT_TOKEN_TTL = 60
+
+
+def create_slackbot_token(auth_settings: settings.Auth | None = None) -> str:
+    """Return a token for one call of imbi-api to imbi-slackbot."""
+    return _create_token(
+        'imbi-api',
+        token_type=SLACKBOT_TOKEN_TYPE,
+        ttl_seconds=SLACKBOT_TOKEN_TTL,
+        extra_claims={'aud': SLACKBOT_AUDIENCE},
+        auth_settings=auth_settings or settings.get_auth_settings(),
+    )
+
+
+def verify_slackbot_token(
+    token: str, auth_settings: settings.Auth | None = None
+) -> dict[str, typing.Any]:
+    """Decode and validate a slackbot token.
+
+    Raises:
+        jwt.InvalidTokenError: The token is not a valid slackbot token,
+            or it has expired.
+
+    """
+    if auth_settings is None:
+        auth_settings = settings.get_auth_settings()
+    decoded: dict[str, typing.Any] = jwt.decode(
+        token,
+        auth_settings.jwt_secret,
+        algorithms=[auth_settings.jwt_algorithm],
+        audience=SLACKBOT_AUDIENCE,
+        options={'require': ['sub', 'jti', 'type', 'exp', 'aud']},
+    )
+    if decoded['type'] != SLACKBOT_TOKEN_TYPE:
+        raise jwt.InvalidTokenError('Not a slackbot token')
+    return decoded

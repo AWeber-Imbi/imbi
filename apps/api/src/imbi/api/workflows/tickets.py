@@ -90,7 +90,7 @@ async def attributes(
 def with_ticket_block(
     text: str, task: dict[str, typing.Any], org_slug: str
 ) -> str:
-    """Return ``text`` with a block that shows ``task``.
+    """Return the Markdown ``text`` with a block that shows ``task``.
 
     Each value from the task goes through :func:`slack.escape`, so a
     title cannot add a mention. The text is cut to keep the message in
@@ -103,6 +103,6 @@ def with_ticket_block(
         f'Outcome: {task["outcome"] or "none"}',
         f'Project: {project(task) or "none"}',
     ]
-    heading = f'<{link}|{label}>' if link else label
-    block = f'\n\n*{heading}*\n' + slack.escape(' | '.join(details))
+    heading = f'[{label}]({link})' if link else label
+    block = f'\n\n**{heading}**\n' + slack.escape(' | '.join(details))
     return text[: slack.MAX_TEXT - len(block)] + block

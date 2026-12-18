@@ -42,15 +42,11 @@ import math
 import re
 import typing
 import uuid
-from collections import abc
 
-import aiohttp
 import fastapi
 import httpx
 import psycopg
 import pydantic
-from slack_sdk import errors as slack_errors
-from slack_sdk.web import async_client as slack_client
 
 from imbi.api import email, harness, secret_broker, swarms, workflows
 from imbi.api import settings as api_settings
@@ -75,7 +71,8 @@ from imbi.api.workflows import (
 )
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import email as common_email
-from imbi.common import graph, lifespan, slack_threads, valkey
+from imbi.common import graph, lifespan, slack_messages
+from imbi.common.auth import core
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.plugins.base import DeploymentRun
 from imbi.common.workflows import graph as wf
@@ -635,121 +632,67 @@ async def _send(
     return {'recipients': sent, 'failed': failed}
 
 
-def _slack_token() -> str:
-    return api_settings.get_slack_settings().bot_token.get_secret_value()
+def _slackbot_url() -> str:
+    return api_settings.get_internal_services().slackbot_url
 
 
-#: Errors of a call to Slack that may come after Slack posted.
-_SLACK_TRANSPORT_ERRORS = (
-    slack_errors.SlackClientError,
-    aiohttp.ClientError,
-    TimeoutError,
-)
-
-#: Slack errors that can come after part of the call succeeded, so
-#: the message may be posted: treated as a transport error.
-_SLACK_AMBIGUOUS = frozenset(
-    {'fatal_error', 'internal_error', 'request_timeout', 'service_unavailable'}
-)
-
-# slack_sdk's AsyncWebClient is only loosely typed (``**kwargs`` and
-# untyped responses), so it is Any here, as in imbi-slackbot.
-SlackClient = typing.Any
+#: Seconds that the resolve and the post to imbi-slackbot may take. A
+#: post of long text is more than one call to Slack. Together they stay
+#: under the engine's 60-second timeout.
+_RESOLVE_TIMEOUT = 15
+_POST_TIMEOUT = 40
 
 
-#: Seconds that each call to Slack may take. The post and the
-#: permalink together stay well under the engine's 60-second timeout.
-_SLACK_TIMEOUT = 20
-_SLACK_PERMALINK_TIMEOUT = 5.0
-_HTTP_SERVER_ERROR = 500
-_HTTP_TOO_MANY_REQUESTS = 429
+async def _slackbot(
+    url: str, path: str, body: pydantic.BaseModel, *, posts: bool
+) -> dict[str, typing.Any]:
+    """Call a route of imbi-slackbot (:mod:`imbi.common.slack_messages`).
 
-
-def _slack_refusal(error: slack_errors.SlackApiError) -> str | None:
-    """Return the code of a refusal that posted nothing, or ``None``.
-
-    A ``429`` is ``ratelimited`` with or without a code. ``None`` when
-    Slack may have posted: a 5xx (slack_sdk gives a 5xx
-    with an HTML body no error code), a missing code, or a code in
-    :data:`_SLACK_AMBIGUOUS`. On a body that is not JSON, slack_sdk
-    passes the raw HTTP response, which has no ``get``.
+    An error of imbi-slackbot is raised with its status and detail. When
+    imbi-slackbot does not answer, a call that ``posts`` is a ``502
+    slack_unreachable``: Slack may have the message. Another call is a
+    ``503 slackbot_unavailable``, retried: nothing was posted.
     """
-    response: SlackClient = error.response
-    status = getattr(response, 'status_code', None)
-    if status == _HTTP_TOO_MANY_REQUESTS:
-        return 'ratelimited'
-    if isinstance(status, int) and status >= _HTTP_SERVER_ERROR:
-        return None
-    get = getattr(response, 'get', None)
-    code: typing.Any = get('error') if callable(get) else None
-    if not code or code in _SLACK_AMBIGUOUS:
-        return None
-    return str(code)
-
-
-async def _post_slack(
-    token: str, channel: str, text: str, thread_ts: str | None = None
-) -> SlackResult:
-    """Post ``text`` to ``channel``, then ask for its permalink.
-
-    With ``thread_ts``, the message is a reply in the thread of the
-    message that has this timestamp.
-
-    The client does not retry: a retry after a lost response could post
-    the message two times. A refusal from Slack posted nothing, so it is
-    a result with ``error``, except ``ratelimited``: a ``429`` releases
-    the key, and the engine tries again. A transport error, or a Slack
-    answer that may come after it posted (:func:`_slack_refusal`), is a
-    ``502`` and the idempotency key stays.
-    """
-    client: SlackClient = slack_client.AsyncWebClient(
-        token=token, timeout=_SLACK_TIMEOUT, retry_handlers=[]
-    )
-    try:
-        posted = await client.chat_postMessage(
-            channel=channel,
-            text=text,
-            thread_ts=thread_ts,
-            unfurl_links=False,
-        )
-    except slack_errors.SlackApiError as e:
-        refusal = _slack_refusal(e)
-        if refusal == 'ratelimited':
-            raise fastapi.HTTPException(
-                status_code=429, detail={'error': 'slack_ratelimited'}
-            ) from None
-        if refusal is not None:
-            return SlackResult(channel=channel, error=refusal)
-        raise fastapi.HTTPException(
+    unavailable = (
+        fastapi.HTTPException(
             status_code=502, detail={'error': 'slack_unreachable'}
-        ) from None
-    except _SLACK_TRANSPORT_ERRORS:
-        raise fastapi.HTTPException(
-            status_code=502, detail={'error': 'slack_unreachable'}
-        ) from None
-    ts = str(posted['ts'])
-    channel = str(posted.get('channel') or channel)
-    return SlackResult(
-        channel=channel,
-        ts=ts,
-        permalink=await _slack_permalink(client, channel, ts),
-    )
-
-
-async def _slack_permalink(
-    client: SlackClient, channel: str, ts: str
-) -> str | None:
-    """Return the permalink of a message, or ``None``: the message is
-    posted, so a failure here does not fail the step."""
-    try:
-        found = await asyncio.wait_for(
-            client.chat_getPermalink(channel=channel, message_ts=ts),
-            _SLACK_PERMALINK_TIMEOUT,
         )
-    except _SLACK_TRANSPORT_ERRORS:
-        return None
-    permalink: typing.Any = found.get('permalink')
-    return str(permalink) if permalink else None
+        if posts
+        else fastapi.HTTPException(
+            status_code=503,
+            detail={'error': 'slackbot_unavailable', 'retry': True},
+        )
+    )
+    limit = _POST_TIMEOUT if posts else _RESOLVE_TIMEOUT
+    try:
+        # A total limit. The httpx timeout is for each read, and its
+        # default of five seconds is shorter than this limit.
+        async with (
+            asyncio.timeout(limit),
+            httpx.AsyncClient(timeout=limit) as client,
+        ):
+            response = await client.post(
+                f'{url}{path}',
+                json=body.model_dump(),
+                headers={
+                    'Authorization': f'Bearer {core.create_slackbot_token()}'
+                },
+            )
+        found: typing.Any = response.json()
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        raise unavailable from None
+    if not response.is_error:
+        return typing.cast(dict[str, typing.Any], found)
+    detail: typing.Any = (
+        typing.cast(dict[str, typing.Any], found).get('detail')
+        if isinstance(found, dict)
+        else None
+    )
+    if not isinstance(detail, dict):
+        raise unavailable
+    raise fastapi.HTTPException(
+        status_code=response.status_code, detail=detail
+    )
 
 
 async def _require_engine(
@@ -1269,7 +1212,7 @@ EngineAuth = typing.Annotated[
     permissions.AuthContext, fastapi.Depends(_require_engine)
 ]
 InjectMailer = typing.Annotated[Mailer, fastapi.Depends(_email_client)]
-SlackToken = typing.Annotated[str, fastapi.Depends(_slack_token)]
+SlackbotUrl = typing.Annotated[str, fastapi.Depends(_slackbot_url)]
 
 
 def _header(name: str) -> typing.Any:
@@ -2017,8 +1960,24 @@ async def _running_step(
         409: The step is not running.
 
     """
+    _, _, step = await _running_step_of(
+        store, runs, org_id, slug, run_id, node_id
+    )
+    return step
+
+
+async def _running_step_of(
+    store: workflows.WorkflowStore,
+    runs: workflows.RunStore,
+    org_id: str,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+) -> tuple[workflows.Row, workflows.Row, workflows.Row]:
+    """Return the workflow, the run, and the step of the run, if the
+    step is running. Raises as :func:`_running_step` does."""
     workflow = await _workflow(store, org_id, slug)
-    await _run(runs, workflow, run_id)
+    run = await _run(runs, workflow, run_id)
     step = next(
         (s for s in await runs.steps(run_id) if s['node_id'] == node_id),
         None,
@@ -2033,7 +1992,7 @@ async def _running_step(
             detail=f'Step {node_id!r} is not a running '
             f'{step["node_type"]} step',
         )
-    return step
+    return workflow, run, step
 
 
 @workflow_runs_router.post(
@@ -2106,7 +2065,7 @@ async def send_step_slack(
     store: workflows.Store,
     runs: workflows.Runs,
     tasks: ticket_store.Store,
-    token: SlackToken,
+    slackbot: SlackbotUrl,
     auth: EngineAuth,
     idempotency_key: IdempotencyKey,
 ) -> dict[str, typing.Any]:
@@ -2121,26 +2080,39 @@ async def send_step_slack(
             ``invalid_thread_ts``: the thread is not a Slack message
             timestamp, or ``ticket_not_found``: the ticket is not a
             task of the organization.
+        429: ``slack_ratelimited``: nothing was posted, and the key is
+            released.
         502: ``slack_unreachable``: the call to Slack failed, and Slack
             may have posted the message.
-        503: ``slack_not_configured``: imbi-api has no bot token, or
+        503: ``slack_not_configured``: imbi-api has no imbi-slackbot
+            URL, or imbi-slackbot is not connected to Slack, or
             ``slack_lookup_failed``: the lookup of the user or of a
-            mentioned person failed, and nothing was posted.
+            mentioned person failed, or ``slackbot_unavailable``:
+            imbi-slackbot did not answer the lookup. Nothing was posted,
+            and the key is released.
 
     A refusal from Slack is not an error here: the response has its
     code in ``error``, and the engine fails the step. ``no_slack_user``
     is not a failure: the step takes its ``No Slack user`` port.
 
-    Each ``<@email>`` in the text becomes a mention of the person
-    (:func:`_with_mentions`). When Slack has no active person for the
-    email, or refuses the lookup, the text keeps the bare email, which
-    notifies no one. A step with a ``ticket`` shows the ticket
-    below the message (see :func:`workflow_tickets.with_ticket_block`).
-    A step with a ``user`` sends a direct message
-    (:func:`_send_step_slack_user`).
+    imbi-slackbot talks to Slack (:mod:`imbi.common.slack_messages`).
+    Its lookups run before the key is taken, so a failed lookup posted
+    nothing; the post runs with the key taken.
+
+    Each ``<@email>`` in the text becomes a mention of the person. When
+    Slack has no active person for the email, or refuses the lookup,
+    the text keeps the bare email, which notifies no one. A step with a
+    ``ticket`` shows the ticket below the message (see
+    :func:`workflow_tickets.with_ticket_block`). A step with a ``user``
+    sends a direct message; with a ``ticket`` too, it goes in the thread
+    of the person for the ticket (:mod:`imbi.common.slack_threads`),
+    and a new thread shows the ticket. The first line of each message
+    names the workflow and links to the run (:func:`_sender_line`).
 
     """
-    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    workflow, run, step = await _running_step_of(
+        store, runs, org_id, slug, run_id, node_id
+    )
     if step['node_type'] != 'slack':
         raise fastapi.HTTPException(
             status_code=409,
@@ -2148,7 +2120,7 @@ async def send_step_slack(
         )
     # Checked before the key is taken: a 5xx inside ``once`` keeps the
     # key, and this one posted nothing.
-    if not token:
+    if not slackbot:
         raise fastapi.HTTPException(
             status_code=503, detail={'error': 'slack_not_configured'}
         )
@@ -2183,60 +2155,26 @@ async def send_step_slack(
     )
     if recorded is not None:
         return recorded
-    text = await _with_mentions(token, params.text)
-    if params.user is not None:
-        return await _send_step_slack_user(
-            token,
-            params.user,
-            text,
-            task,
-            org_slug,
-            lambda call: runs.once(
-                auth.principal_name, 'step-slack', idempotency_key, call
+    ticket = (
+        slack_messages.Ticket(
+            ticket_id=str(task['id']),
+            short_id=task['short_id'],
+            org_id=task['organization_id'],
+        )
+        if task is not None and params.user is not None
+        else None
+    )
+    resolved = slack_messages.Resolved.model_validate(
+        await _slackbot(
+            slackbot,
+            slack_messages.RESOLVE_PATH,
+            slack_messages.ResolveRequest(
+                text=params.text, user=params.user, ticket=ticket
             ),
+            posts=False,
         )
-    if task is not None:
-        text = workflow_tickets.with_ticket_block(text, task, org_slug)
-
-    async def call() -> dict[str, typing.Any]:
-        posted = await _post_slack(
-            token, params.channel or '', text, params.thread_ts
-        )
-        return posted.model_dump()
-
-    return await runs.once(
-        auth.principal_name, 'step-slack', idempotency_key, call
     )
-
-
-type _Once = abc.Callable[
-    [abc.Callable[[], abc.Awaitable[dict[str, typing.Any]]]],
-    abc.Awaitable[dict[str, typing.Any]],
-]
-
-
-async def _send_step_slack_user(
-    token: str,
-    email: str,
-    text: str,
-    task: dict[str, typing.Any] | None,
-    org_slug: str,
-    once: _Once,
-) -> dict[str, typing.Any]:
-    """Send the message of a slack step to the person ``email``.
-
-    With ``task``, the message goes in the thread of the person for the
-    ticket (:mod:`imbi.common.slack_threads`), which the slackbot also
-    uses for the handoff messages. A ticket with no thread yet starts
-    one, with the ticket block. The lookups are before ``once``: they
-    post nothing. A person with no Slack account, or a bot, is the
-    ``no_slack_user`` result, and the step takes ``No Slack user``.
-    """
-    client: SlackClient = slack_client.AsyncWebClient(
-        token=token, timeout=_SLACK_TIMEOUT, retry_handlers=[]
-    )
-    channel = await _direct_channel(client, email)
-    if channel is None:
+    if params.user is not None and resolved.channel is None:
         # Recorded with the key, so a repeat takes the same port when
         # the person joined Slack since.
 
@@ -2245,164 +2183,98 @@ async def _send_step_slack_user(
                 channel='', error=slack_step.NO_SLACK_USER
             ).model_dump()
 
-        return await once(no_user)
-    thread = await _ticket_thread(task, email) if task else None
-    if thread is not None and thread.channel == channel:
-        thread_ts: str | None = thread.ts
-    else:
-        thread_ts = None
-        if task is not None:
-            text = workflow_tickets.with_ticket_block(text, task, org_slug)
+        return await runs.once(
+            auth.principal_name, 'step-slack', idempotency_key, no_user
+        )
+    # A direct message has no ``thread_ts`` (:class:`slack_step.Params`):
+    # it replies only in the thread of the person for the ticket.
+    thread_ts = resolved.thread_ts or params.thread_ts
+    text = _sender_line(workflow['name'], slug, run, org_slug) + resolved.text
+    text = text[: slack_step.MAX_TEXT]
+    if task is not None and not (params.user and thread_ts):
+        text = workflow_tickets.with_ticket_block(text, task, org_slug)
+    post = slack_messages.PostRequest(
+        channel=resolved.channel or params.channel or '',
+        text=text,
+        thread_ts=thread_ts,
+        ticket=ticket,
+        user=params.user,
+    )
+    return await _post_once(
+        runs, auth.principal_name, idempotency_key, slackbot, post
+    )
+
+
+async def _post_once(
+    runs: workflows.Runs,
+    principal: str,
+    idempotency_key: str,
+    slackbot: str,
+    post: slack_messages.PostRequest,
+) -> dict[str, typing.Any]:
+    """Post through imbi-slackbot once for the key."""
 
     async def call() -> dict[str, typing.Any]:
-        posted = await _post_slack(token, channel, text, thread_ts)
-        if task is not None and posted.ts:
-            # A reply keeps the thread for another TTL; a new message
-            # starts the thread.
-            await _keep_ticket_thread(
-                task,
-                email,
-                slack_threads.Thread(channel, thread_ts or posted.ts),
-            )
-        return posted.model_dump()
-
-    return await once(call)
-
-
-async def _with_mentions(token: str, text: str) -> str:
-    """Return ``text`` with each ``<@email>`` replaced by a mention of the
-    Slack user of the email, or by the bare email when there is no such
-    user or Slack refuses the lookup (:func:`_slack_user_id`).
-
-    Raises:
-        429: ``slack_ratelimited``.
-        503: ``slack_lookup_failed``, retried: nothing was posted.
-
-    """
-    emails = set(slack_step.MENTION.findall(text))
-    if not emails:
-        return text
-    client: SlackClient = slack_client.AsyncWebClient(
-        token=token, timeout=_SLACK_TIMEOUT, retry_handlers=[]
-    )
-    user_ids = {
-        email: await _slack_user_id(client, email, any_refusal=True)
-        for email in emails
-    }
-    return slack_step.MENTION.sub(
-        lambda match: (
-            f'<@{user_ids[match[1]]}>' if user_ids[match[1]] else match[1]
-        ),
-        text,
-    )
-
-
-async def _slack_user_id(
-    client: SlackClient, email: str, *, any_refusal: bool = False
-) -> str | None:
-    """Return the Slack user id of ``email``; ``None`` when there is none,
-    or the user is a bot or is deactivated. With ``any_refusal``, a
-    refusal from Slack other than a rate limit is ``None`` too.
-
-    Raises:
-        429: ``slack_ratelimited``.
-        503: ``slack_lookup_failed``, retried: nothing was posted.
-
-    """
-    try:
-        found = await client.users_lookupByEmail(email=email)
-        user: typing.Any = found.get('user') or {}
-        user_id = str(user['id'])
-    except slack_errors.SlackApiError as error:
-        refusal = _slack_refusal(error)
-        if refusal == 'users_not_found' or (
-            any_refusal and refusal not in (None, 'ratelimited')
-        ):
-            return None
-        raise _lookup_error(error) from None
-    except (*_SLACK_TRANSPORT_ERRORS, KeyError):
-        raise _lookup_failed() from None
-    if user.get('is_bot') or user.get('deleted'):
-        return None
-    return user_id
-
-
-async def _direct_channel(client: SlackClient, email: str) -> str | None:
-    """Return the direct message channel with the Slack user of
-    ``email``; ``None`` when there is none, or the user is a bot or is
-    deactivated, so that the step never sends to an agent.
-
-    Raises:
-        429: ``slack_ratelimited``.
-        503: ``slack_lookup_failed``, retried: nothing was posted.
-
-    """
-    user_id = await _slack_user_id(client, email)
-    if user_id is None:
-        return None
-    try:
-        opened = await client.conversations_open(users=user_id)
-        return str(opened['channel']['id'])
-    except slack_errors.SlackApiError as error:
-        if _slack_refusal(error) == 'users_not_found':
-            return None
-        raise _lookup_error(error) from None
-    except (*_SLACK_TRANSPORT_ERRORS, KeyError):
-        raise _lookup_failed() from None
-
-
-def _lookup_error(error: slack_errors.SlackApiError) -> fastapi.HTTPException:
-    if _slack_refusal(error) == 'ratelimited':
-        return fastapi.HTTPException(
-            status_code=429, detail={'error': 'slack_ratelimited'}
+        posted = await _slackbot(
+            slackbot, slack_messages.POST_PATH, post, posts=True
         )
-    return _lookup_failed()
+        return SlackResult.model_validate(posted).model_dump()
+
+    try:
+        return await runs.once(principal, 'step-slack', idempotency_key, call)
+    except fastapi.HTTPException as e:
+        detail: typing.Any = e.detail
+        if detail == {'error': 'slack_not_configured'}:
+            # imbi-slackbot refused before it called Slack, for example
+            # a replica with no bot token: nothing was posted.
+            await runs.release(principal, 'step-slack', idempotency_key)
+        raise
 
 
-def _lookup_failed() -> fastapi.HTTPException:
-    return fastapi.HTTPException(
-        status_code=503,
-        detail={'error': 'slack_lookup_failed', 'retry': True},
+def _sender_line(
+    name: str, slug: str, run: workflows.Row, org_slug: str
+) -> str:
+    """Return the first line of a slack step message: the workflow that
+    sent it, linked to the run, and the ticket that started the run,
+    linked to the ticket. No links when ``IMBI_UI_URL`` is not set."""
+    label = slack_step.escape(name)
+    run_url = _run_url(slug, run)
+    line = (
+        f'Sent by workflow [{label}]({run_url})'
+        if run_url
+        else f'Sent by workflow {label}'
+    )
+    if short_id := _origin_ticket(run):
+        ticket = slack_step.escape(short_id)
+        link = workflow_tickets.url(org_slug, short_id)
+        line += f' for [{ticket}]({link})' if link else f' for {ticket}'
+    # A block of its own: imbi-slackbot splits long text between blocks,
+    # so the first part is always text, and the later parts, files too,
+    # go in its thread.
+    return f'_{line}_\n\n'
+
+
+def _run_url(slug: str, run: workflows.Row) -> str | None:
+    """Return the UI link of a run. ``None`` when ``IMBI_UI_URL`` is
+    not set."""
+    ui_url = api_settings.get_server_config().ui_url
+    return (
+        f'{ui_url}/agents/workflows/{slug}/runs/{run["id"]}'
+        if ui_url
+        else None
     )
 
 
-async def _ticket_thread(
-    task: dict[str, typing.Any], email: str
-) -> slack_threads.Thread | None:
-    """Return the thread of ``email`` for ``task``; ``None`` when there
-    is none or Valkey fails, so that the message starts a thread."""
-    try:
-        return await slack_threads.get(
-            valkey.get_client(), str(task['id']), email
-        )
-    except Exception:
-        LOGGER.exception(
-            'Could not read the Slack thread of %s', task['short_id']
-        )
-        return None
-
-
-async def _keep_ticket_thread(
-    task: dict[str, typing.Any], email: str, thread: slack_threads.Thread
-) -> None:
-    """Keep the thread of a message. Best effort: the message is
-    posted, and when the thread is lost, the next one starts another
-    thread."""
-    try:
-        await slack_threads.put(
-            valkey.get_client(),
-            slack_threads.TicketThread(
-                ticket_id=str(task['id']),
-                short_id=task['short_id'],
-                email=email,
-                org_id=task['organization_id'],
-            ),
-            thread,
-        )
-    except Exception:
-        LOGGER.exception(
-            'Could not keep the Slack thread of %s', task['short_id']
-        )
+def _origin_ticket(run: workflows.Row) -> str | None:
+    """Return the short id of the ticket that started ``run``, if a
+    ticket trigger started it."""
+    origin: dict[str, typing.Any] = run['origin'] or {}
+    short_id = origin.get('task_id')
+    if run['origin_kind'] in ticket_trigger.KINDS and isinstance(
+        short_id, str
+    ):
+        return short_id
+    return None
 
 
 @workflow_runs_router.post(
@@ -2771,13 +2643,10 @@ def _failure_notice(
             ('Outcome', failure['outcome']),
         ]
     code = (failure or {}).get('error') or _error_code(run['error'])
-    ui_url = api_settings.get_server_config().ui_url
+    run_url = _run_url(slug, run)
     action: dict[str, str] = {}
-    if ui_url:
-        action = {
-            'action_label': 'View run',
-            'action_url': f'{ui_url}/agents/workflows/{slug}/runs/{run["id"]}',
-        }
+    if run_url:
+        action = {'action_label': 'View run', 'action_url': run_url}
     return common_email.EmailContent(
         subject=f'Workflow {name} failed',
         label='Workflow alert',
@@ -2829,13 +2698,11 @@ async def send_ticket_failure_notice(
     workflow = await _workflow(store, org_id, slug)
     run = await _run(runs, workflow, run_id)
     _, settings = await _version_graph(store, org_id, slug, run['version'])
-    origin: dict[str, typing.Any] = run['origin'] or {}
-    short_id = origin.get('task_id')
+    short_id = _origin_ticket(run)
     if (
         run['status'] not in ('failed', 'timed_out')
         or not settings.notify_ticket_on_failure
-        or run['origin_kind'] not in ticket_trigger.KINDS
-        or not isinstance(short_id, str)
+        or short_id is None
     ):
         raise fastapi.HTTPException(
             status_code=409, detail='No ticket failure notice for this run'
@@ -2884,9 +2751,8 @@ def _ticket_failure_notice(
         f'{what} The run will not do anything more for this ticket,'
         ' so retry the run or take the next step on the ticket yourself.'
     )
-    ui_url = api_settings.get_server_config().ui_url
-    if ui_url:
-        text += f'\n\nRun: {ui_url}/agents/workflows/{slug}/runs/{run["id"]}'
+    if run_url := _run_url(slug, run):
+        text += f'\n\nRun: {run_url}'
     return text
 
 
