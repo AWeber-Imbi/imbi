@@ -11,6 +11,7 @@ from apps.api.tests.endpoints import test_workflow_runs
 from imbi.api import memory, models, workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import memory as memory_endpoints
+from imbi.api.workflows import memory_steps
 from imbi.common.graph import embeddings
 
 TEXT = '---\ntype: Reference\ndescription: Sample.\n---\n\nOne\n'
@@ -171,6 +172,62 @@ class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
         self.assertEqual(found['version'], 3)
         await self.edit(command='delete', path=path)
         self.assertIn('no file', await self.refused('memory_read', path=path))
+
+    async def test_edit_stays_on_the_file_it_read(self) -> None:
+        # Two projects with the same file version swap slugs between
+        # the read of the step and its write.
+        ids = [f'{self.project}-a', f'{self.project}-b']
+        await self.graph.execute(
+            """
+            MATCH (t:Team {{id: {team}}})
+            CREATE (:Project {{id: {a}, slug: 'mem-a', name: 'A'}})
+                   -[:OWNED_BY]->(t)
+            CREATE (:Project {{id: {b}, slug: 'mem-b', name: 'B'}})
+                   -[:OWNED_BY]->(t)
+            RETURN 1 AS ok
+            """,
+            {'team': self.team, 'a': ids[0], 'b': ids[1]},
+            ['ok'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (n:Project) WHERE n.id IN {ids} DETACH DELETE n'
+            ' RETURN 1 AS ok',
+            {'ids': ids},
+            ['ok'],
+        )
+        for slug in ('mem-a', 'mem-b'):
+            await self.edit(
+                command='create', path=f'projects/{slug}/a.md', file_text=TEXT
+            )
+        read = memory.read
+
+        async def read_then_swap(*args: typing.Any, **kwargs: typing.Any):
+            row = await read(*args, **kwargs)
+            await self.graph.execute(
+                """
+                MATCH (a:Project {{id: {a}}}), (b:Project {{id: {b}}})
+                SET a.slug = 'mem-gone', b.slug = 'mem-a'
+                RETURN 1 AS ok
+                """,
+                {'a': ids[0], 'b': ids[1]},
+                ['ok'],
+            )
+            return row
+
+        with mock.patch.object(memory_steps.memory, 'read', read_then_swap):
+            await self.edit(
+                command='str_replace',
+                path='projects/mem-a/a.md',
+                old_str='One',
+                new_str='1',
+            )
+        for id_, text in zip(ids, ('\n1\n', '\nOne\n'), strict=True):
+            row = await memory.read(
+                self.graph, self.org, f'projects/{id_}/a.md'
+            )
+            assert row is not None
+            self.assertTrue(row['content'].endswith(text), row['content'])
 
     async def test_reads(self) -> None:
         await self.edit(command='create', path='org/a.md', file_text=TEXT)

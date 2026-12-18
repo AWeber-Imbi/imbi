@@ -6,7 +6,7 @@ import typing
 import fastapi
 
 from imbi.api import memory
-from imbi.api.memory import commands, files
+from imbi.api.memory import commands, files, subjects
 from imbi.common import graph
 from imbi.common.workflows.registry import memory_edit, memory_read
 
@@ -83,8 +83,13 @@ async def edit(
     command = commands.Command.model_validate(params.model_dump())
     if params.command != 'create':
         # A step has no view before it, so it edits the file as it is.
+        # Read and edit the path with the id of its subject: a slug
+        # change between the two cannot move the edit to another file.
         try:
-            row = await memory.read(db, org_id, params.path)
+            command.path, _ = await subjects.resolve(
+                db, org_id, files.check_path(params.path)
+            )
+            row = await memory.read(db, org_id, command.path, by_id=True)
         except files.Invalid as err:
             raise _refused('memory_refused', str(err)) from err
         if row is None:
@@ -94,7 +99,8 @@ async def edit(
     if result.error:
         raise _refused('memory_refused', result.text)
     return {
-        'path': result.path,
+        # A delete gives the path of the command, which has the id.
+        'path': params.path if result.version is None else result.path,
         'version': result.version,
         'message': result.text,
     }
