@@ -39,6 +39,11 @@ service:
   # default: there it resolves to that pod itself, and the pod reports healthy
   # while every api-target firing (or gateway action) fails.
   internalApiUrl: "http://localhost:8000"
+  # In-cluster URL of imbi-slackbot (e.g.
+  # http://imbi-slackbot.<namespace>.svc.cluster.local:8080). imbi-api posts
+  # the messages of workflow slack steps through it. Empty: those steps fail
+  # with slack_not_configured.
+  internalSlackbotUrl: ""
   # imbi-api's *public* URL, whose path component is the prefix it mounts
   # its routes under. imbi-scheduler re-derives that prefix to build the
   # paths it calls, so a scheduler pod cannot reach an API mounted under a
@@ -287,9 +292,8 @@ assistant:
 
 # Slack bot. Always on in "slackbot" mode. In "all" mode, enabled starts it
 # in the same pod. Other modes ignore enabled. It needs both tokens and assistant.anthropicApiKey.
-# imbi-api ("api" and "all" modes) also reads botToken, when set, as
-# SLACK_BOT_TOKEN to post the messages of workflow slack steps. That needs
-# no app token and does not need the bot to be on.
+# It also posts the messages of workflow slack steps for imbi-api: set
+# service.internalSlackbotUrl on the imbi-api pods.
 slackbot:
   enabled: false
   botToken: ""  # xoxb-...

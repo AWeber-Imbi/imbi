@@ -1,0 +1,359 @@
+"""The internal routes that send Slack messages for imbi-api.
+
+Only imbi-slackbot talks to Slack. The contract of the routes is in
+:mod:`imbi.common.slack_messages`. imbi-api calls them with a token
+from :func:`imbi.common.auth.core.create_slackbot_token`.
+"""
+
+import asyncio
+import functools
+import logging
+import typing
+
+import aiohttp
+import fastapi
+import jwt
+from slack_sdk import errors
+from slack_sdk.web import async_client
+from slackwright import render
+
+from imbi.common import slack_messages, slack_threads, valkey
+from imbi.common.auth import core
+from imbi.common.workflows.registry import slack as slack_step
+from imbi.slackbot import settings
+
+LOGGER = logging.getLogger(__name__)
+
+# slack_sdk's AsyncWebClient is only loosely typed (``**kwargs`` and
+# untyped responses), so it is Any here.
+SlackClient = typing.Any
+
+#: Errors of a call to Slack that may come after Slack posted.
+_TRANSPORT_ERRORS = (
+    errors.SlackClientError,
+    aiohttp.ClientError,
+    TimeoutError,
+)
+
+#: Slack errors that can come after part of the call succeeded, so
+#: the message may be posted: treated as a transport error.
+_AMBIGUOUS = frozenset(
+    {'fatal_error', 'internal_error', 'request_timeout', 'service_unavailable'}
+)
+
+#: Seconds that each call to Slack may take. The post and the
+#: permalink together stay well under the 60-second timeout of the
+#: workflow engine.
+_TIMEOUT = 20
+_PERMALINK_TIMEOUT = 5.0
+_HTTP_SERVER_ERROR = 500
+_HTTP_TOO_MANY_REQUESTS = 429
+
+
+def _authorize(
+    authorization: typing.Annotated[str | None, fastapi.Header()] = None,
+) -> None:
+    """Accept only a slackbot token of imbi-api."""
+    scheme, _, token = (authorization or '').partition(' ')
+    try:
+        # An empty token is not a valid token.
+        core.verify_slackbot_token(token if scheme.lower() == 'bearer' else '')
+    except jwt.InvalidTokenError:
+        raise fastapi.HTTPException(
+            status_code=401,
+            detail={'error': 'unauthorized'},
+            headers={'WWW-Authenticate': 'Bearer'},
+        ) from None
+
+
+router = fastapi.APIRouter(dependencies=[fastapi.Depends(_authorize)])
+
+
+@functools.cache
+def _client(token: str) -> SlackClient:
+    # No retries: a retry after a lost response could post two times.
+    return async_client.AsyncWebClient(
+        token=token, timeout=_TIMEOUT, retry_handlers=[]
+    )
+
+
+def _slack() -> SlackClient:
+    service = settings.get_slackbot_settings()
+    if not service.enabled or not service.slack_bot_token:
+        raise fastapi.HTTPException(
+            status_code=503, detail={'error': 'slack_not_configured'}
+        )
+    return _client(service.slack_bot_token)
+
+
+def _refusal(error: errors.SlackApiError) -> str | None:
+    """Return the code of a refusal that posted nothing, or ``None``.
+
+    A ``429`` is ``ratelimited`` with or without a code. ``None`` when
+    Slack may have posted: a 5xx (slack_sdk gives a 5xx with an HTML
+    body and no error code), a missing code, or a code in
+    :data:`_AMBIGUOUS`. On a body that is not JSON, slack_sdk gives the
+    raw HTTP response, which has no ``get``.
+    """
+    response: SlackClient = error.response
+    status = getattr(response, 'status_code', None)
+    if status == _HTTP_TOO_MANY_REQUESTS:
+        return 'ratelimited'
+    if isinstance(status, int) and status >= _HTTP_SERVER_ERROR:
+        return None
+    get = getattr(response, 'get', None)
+    code: typing.Any = get('error') if callable(get) else None
+    if not code or code in _AMBIGUOUS:
+        return None
+    return str(code)
+
+
+def _ratelimited() -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=429, detail={'error': 'slack_ratelimited'}
+    )
+
+
+def _unreachable() -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=502, detail={'error': 'slack_unreachable'}
+    )
+
+
+def _lookup_failed() -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=503,
+        detail={'error': 'slack_lookup_failed', 'retry': True},
+    )
+
+
+def _lookup_error(error: errors.SlackApiError) -> fastapi.HTTPException:
+    if _refusal(error) == 'ratelimited':
+        return _ratelimited()
+    return _lookup_failed()
+
+
+async def _user_id(
+    slack: SlackClient, email: str, *, any_refusal: bool = False
+) -> str | None:
+    """Return the Slack user id of ``email``; ``None`` when there is none,
+    or the user is a bot or is deactivated. With ``any_refusal``, a
+    refusal from Slack other than a rate limit is ``None`` too.
+
+    Raises:
+        429: ``slack_ratelimited``.
+        503: ``slack_lookup_failed``.
+
+    """
+    try:
+        found = await slack.users_lookupByEmail(email=email)
+        user: typing.Any = found.get('user') or {}
+        user_id = str(user['id'])
+    except errors.SlackApiError as error:
+        refusal = _refusal(error)
+        if refusal == 'users_not_found' or (
+            any_refusal and refusal not in (None, 'ratelimited')
+        ):
+            return None
+        raise _lookup_error(error) from None
+    except (*_TRANSPORT_ERRORS, KeyError):
+        raise _lookup_failed() from None
+    if user.get('is_bot') or user.get('deleted'):
+        return None
+    return user_id
+
+
+async def _with_mentions(slack: SlackClient, text: str) -> str:
+    """Return ``text`` with each ``<@email>`` replaced by a mention of the
+    Slack user of the email, or by the bare email when there is no such
+    user or Slack refuses the lookup."""
+    emails = set(slack_step.MENTION.findall(text))
+    if not emails:
+        return text
+    user_ids = {
+        email: await _user_id(slack, email, any_refusal=True)
+        for email in emails
+    }
+    return slack_step.MENTION.sub(
+        lambda match: (
+            f'<@{user_ids[match[1]]}>' if user_ids[match[1]] else match[1]
+        ),
+        text,
+    )
+
+
+async def _direct_channel(slack: SlackClient, email: str) -> str | None:
+    """Return the direct message channel with the Slack user of
+    ``email``; ``None`` when there is none, or the user is a bot or is
+    deactivated, so that a message never goes to an agent."""
+    user_id = await _user_id(slack, email)
+    if user_id is None:
+        return None
+    try:
+        opened = await slack.conversations_open(users=user_id)
+        return str(opened['channel']['id'])
+    except errors.SlackApiError as error:
+        if _refusal(error) == 'users_not_found':
+            return None
+        raise _lookup_error(error) from None
+    except (*_TRANSPORT_ERRORS, KeyError):
+        raise _lookup_failed() from None
+
+
+async def _ticket_thread(
+    ticket: slack_messages.Ticket, email: str
+) -> slack_threads.Thread | None:
+    """Return the thread of ``email`` for ``ticket``; ``None`` when there
+    is none or Valkey fails, so that the message starts a thread."""
+    try:
+        return await slack_threads.get(
+            valkey.get_client(), ticket.ticket_id, email
+        )
+    except Exception:
+        LOGGER.exception(
+            'Could not read the Slack thread of %s', ticket.short_id
+        )
+        return None
+
+
+async def _keep_ticket_thread(
+    ticket: slack_messages.Ticket, email: str, thread: slack_threads.Thread
+) -> None:
+    """Keep the thread of a message. Best effort: the message is
+    posted, and when the thread is lost, the next one starts another
+    thread."""
+    try:
+        await slack_threads.put(
+            valkey.get_client(),
+            slack_threads.TicketThread(
+                ticket_id=ticket.ticket_id,
+                short_id=ticket.short_id,
+                email=email,
+                org_id=ticket.org_id,
+            ),
+            thread,
+        )
+    except Exception:
+        LOGGER.exception(
+            'Could not keep the Slack thread of %s', ticket.short_id
+        )
+
+
+@router.post(slack_messages.RESOLVE_PATH)
+async def resolve(
+    request: slack_messages.ResolveRequest,
+) -> slack_messages.Resolved:
+    """Resolve the mentions, the direct message channel, and the thread
+    of a message. Only reads from Slack."""
+    slack = _slack()
+    resolved = slack_messages.Resolved(
+        text=await _with_mentions(slack, request.text)
+    )
+    if request.user is None:
+        return resolved
+    resolved.channel = await _direct_channel(slack, request.user)
+    if resolved.channel is not None and request.ticket is not None:
+        thread = await _ticket_thread(request.ticket, request.user)
+        if thread is not None and thread.channel == resolved.channel:
+            resolved.thread_ts = thread.ts
+    return resolved
+
+
+async def _send(
+    slack: SlackClient, channel: str, thread_ts: str | None, text: str
+) -> list[str]:
+    """Post ``text`` in parts and return the ``ts`` of each message. A
+    part over the Markdown limit goes as a file, with no ``ts``. With no
+    ``thread_ts``, the later parts go in the thread of the first
+    message.
+
+    The client does not retry. A refusal of the first part posted
+    nothing: a rate limit is a ``429``, another clear refusal is a
+    :class:`_Refused`. Any other failure is a ``502``: Slack may have
+    posted.
+    """
+    timestamps: list[str] = []
+    for index, part in enumerate(render.split_markdown(text)):
+        try:
+            if len(part) > render.MARKDOWN_LIMIT:
+                await slack.files_upload_v2(
+                    channel=channel,
+                    thread_ts=thread_ts,
+                    content=part,
+                    filename='message.md',
+                    title='Message',
+                )
+                continue
+            response = await slack.chat_postMessage(
+                channel=channel,
+                thread_ts=thread_ts,
+                markdown_text=part,
+                unfurl_links=False,
+                unfurl_media=False,
+            )
+        except errors.SlackApiError as error:
+            refusal = _refusal(error) if index == 0 else None
+            if refusal == 'ratelimited':
+                raise _ratelimited() from None
+            if refusal is not None:
+                raise _Refused(refusal) from None
+            raise _unreachable() from None
+        except _TRANSPORT_ERRORS:
+            raise _unreachable() from None
+        timestamps.append(str(response['ts']))
+        if thread_ts is None:
+            thread_ts = timestamps[0]
+    return timestamps
+
+
+class _Refused(Exception):
+    """Slack refused the first part. Nothing was posted."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+async def _permalink(slack: SlackClient, channel: str, ts: str) -> str | None:
+    """Return the permalink of a message, or ``None``: the message is
+    posted, so a failure here does not fail the post."""
+    try:
+        found = await asyncio.wait_for(
+            slack.chat_getPermalink(channel=channel, message_ts=ts),
+            _PERMALINK_TIMEOUT,
+        )
+    except _TRANSPORT_ERRORS:
+        return None
+    permalink: typing.Any = found.get('permalink')
+    return str(permalink) if permalink else None
+
+
+@router.post(slack_messages.POST_PATH)
+async def post(request: slack_messages.PostRequest) -> slack_messages.Result:
+    """Post a Markdown message. See :mod:`imbi.common.slack_messages`
+    for the errors."""
+    slack = _slack()
+    channel = request.channel
+    try:
+        timestamps = await _send(
+            slack, channel, request.thread_ts, request.text
+        )
+    except _Refused as refused:
+        return slack_messages.Result(channel=channel, error=refused.code)
+    if not timestamps:
+        # The text was one block over the limit: Slack has it as a file.
+        return slack_messages.Result(channel=channel)
+    ts = timestamps[0]
+    if request.ticket is not None and request.user is not None:
+        # A reply keeps the thread for another TTL; a new message
+        # starts the thread.
+        await _keep_ticket_thread(
+            request.ticket,
+            request.user,
+            slack_threads.Thread(channel, request.thread_ts or ts),
+        )
+    return slack_messages.Result(
+        channel=channel,
+        ts=ts,
+        permalink=await _permalink(slack, channel, ts),
+    )

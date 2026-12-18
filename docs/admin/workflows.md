@@ -1211,11 +1211,13 @@ bottom of the **About** tab.
 
 Setup:
 
-1. Set `SLACK_BOT_TOKEN` on imbi-api to the bot token (`xoxb-...`) of
-   a Slack app with the `chat:write` scope. imbi-slackbot reads the same
-   variable, so one token serves both. With Helm, set
-   `slackbot.botToken`. See [Kubernetes](../deployment/kubernetes.md#slack-bot).
-2. Invite the bot to each channel that a workflow posts to:
+1. Run imbi-slackbot. It posts the messages for imbi-api, with its
+   `SLACK_BOT_TOKEN`. The Slack app needs the `chat:write` scope, and
+   `files:write` for a block of text over 12,000 characters, which goes
+   as a file. See [Kubernetes](../deployment/kubernetes.md#slack-bot).
+2. Set `IMBI_INTERNAL_SLACKBOT_URL` on imbi-api to the in-cluster URL of
+   imbi-slackbot. With Helm, set `service.internalSlackbotUrl`.
+3. Invite the bot to each channel that a workflow posts to:
    `/invite @<bot name>` in the channel.
 
 The bot posts only to channels that it is a member of. Do not give the app
@@ -1226,7 +1228,8 @@ Errors:
 
 | Error | Cause |
 |---|---|
-| `slack_not_configured` | imbi-api has no `SLACK_BOT_TOKEN` |
+| `slack_not_configured` | imbi-api has no `IMBI_INTERNAL_SLACKBOT_URL`, or imbi-slackbot is not connected to Slack |
+| `slackbot_unavailable` | imbi-slackbot did not answer before the post. Nothing was posted, and the step tries again |
 | `slack_failed: not_in_channel` | The bot is not a member of the channel. Invite it |
 | `slack_failed: channel_not_found` | No channel has this ID, or the bot cannot see it |
 | `slack_failed: <code>` | Slack refused the message with another [error code](https://docs.slack.dev/reference/methods/chat.postMessage#errors) |

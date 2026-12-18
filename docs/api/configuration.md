@@ -42,7 +42,6 @@ name, which is the variable name without the prefix, in lower case:
 | `[server]` | The `IMBI_API_*` fields, `url`, `ui_url` | imbi-api |
 | `[email]` | The `IMBI_EMAIL_*` fields | imbi-api |
 | `[storage]` | The `S3_*` fields | imbi-api |
-| `[slack]` | `bot_token` (`SLACK_BOT_TOKEN`) | imbi-api |
 
 Other settings classes, for example `Iggy`, `ConfigSecrets`, and the
 Anthropic settings, do not read `config.toml`. Use their environment
@@ -244,7 +243,6 @@ unset.
 | `IMBI_EMAIL_INITIAL_RETRY_DELAY` | float | `1.0` | First retry delay in seconds |
 | `IMBI_EMAIL_MAX_RETRY_DELAY` | float | `60.0` | Maximum retry delay in seconds |
 | `IMBI_EMAIL_RETRY_BACKOFF_FACTOR` | float | `2.0` | Retry delay multiplier |
-| `SLACK_BOT_TOKEN` | SecretStr | `''` | Slack bot token (`xoxb-`). imbi-api posts the messages of workflow `slack` steps with it; without it those steps fail with `slack_not_configured`. |
 | `S3_ENDPOINT_URL` | str | none | S3-compatible endpoint. Unset: AWS S3. |
 | `S3_ACCESS_KEY` | str | none | Access key ID. Unset: the default AWS credential chain. |
 | `S3_SECRET_KEY` | str | none | Secret access key |
@@ -260,7 +258,7 @@ unset.
 | `IMBI_INTERNAL_GATEWAY_URL` | str | `''` | Internal URL of imbi-gateway, for the status dashboard |
 | `IMBI_INTERNAL_MCP_URL` | str | `''` | Internal URL of imbi-mcp, for the status dashboard |
 | `IMBI_INTERNAL_SCHEDULER_URL` | str | `''` | Internal URL of imbi-scheduler, for the status dashboard |
-| `IMBI_INTERNAL_SLACKBOT_URL` | str | `''` | Internal URL of imbi-slackbot, for the status dashboard |
+| `IMBI_INTERNAL_SLACKBOT_URL` | str | `''` | Internal URL of imbi-slackbot, for the status dashboard and the messages of workflow `slack` steps. Empty: those steps fail with `slack_not_configured`. |
 | `IMBI_INTERNAL_WORKFLOWS_URL` | str | `''` | Internal URL of imbi-workflows, for the status dashboard |
 | `IMBI_AI_PROVIDER_API` | str | `''` | The Anthropic AI provider (workload identity) of the imbi-api client, as `<org-slug>/<provider-slug>`. Empty: `ANTHROPIC_API_KEY`. |
 | `IMBI_AI_PROVIDER_ASSISTANT` | str | `''` | The AI provider of the environment level of imbi-assistant model calls, as `<org-slug>/<provider-slug>`. Empty: `ANTHROPIC_API_KEY`. |
@@ -364,7 +362,7 @@ unset.
 | `IMBI_SLACKBOT_FOLLOWUP_MODEL` | str | `''` | Slug or id of the TypeSafe decision model that decides if a thread reply without a mention is for the bot. Unset: in a channel thread, the bot answers only mentions |
 | `IMBI_SLACKBOT_FOLLOWUP_MIN_CONFIDENCE` | float | `0.9` | Lowest probability of a "for the bot" decision that gets an answer |
 | `IMBI_SLACKBOT_API_TOKEN` | str | `''` | API key of the `imbi-slackbot` service account. The bot calls its models through imbi-api with it. Required. |
-| `SLACK_BOT_TOKEN` | str | `''` | Slack bot token (`xoxb-`). imbi-api posts the messages of workflow `slack` steps with it; without it those steps fail with `slack_not_configured`. |
+| `SLACK_BOT_TOKEN` | str | `''` | Slack bot token (`xoxb-`). imbi-slackbot also posts the messages of workflow `slack` steps with it. |
 | `SLACK_APP_TOKEN` | str | `''` | Slack app-level token for Socket Mode (`xapp-`) |
 | `IMBI_UI_URL` | str | `''` | Public UI URL, no path. Used for deep links. |
 | `IMBI_INTERNAL_UI_URL` | str | `''` | In-cluster UI URL for `llms.txt`. Unset: `IMBI_UI_URL`. |

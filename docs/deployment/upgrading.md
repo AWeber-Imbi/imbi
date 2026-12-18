@@ -106,6 +106,15 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    **Approval Team**, so nothing changes until you do. Set it only after
    every imbi-api replica runs this release: an older replica does not
    check the approval.
+8. Workflow `slack` steps now post through imbi-slackbot. Before you
+   deploy, set `IMBI_INTERNAL_SLACKBOT_URL` on imbi-api to the in-cluster
+   URL of imbi-slackbot (Helm: `service.internalSlackbotUrl`). imbi-slackbot
+   must have the same `IMBI_AUTH_JWT_SECRET` as imbi-api. Without the URL,
+   a slack step fails with `slack_not_configured`. imbi-api no longer reads
+   `SLACK_BOT_TOKEN`: remove it from imbi-api. The messages are now
+   Markdown, and each one starts with a line that names the workflow and
+   links to the run. Text written in Slack mrkdwn renders differently:
+   `*bold*` is now italic, so change it to `**bold**`.
 
 ## 2.87.0
 

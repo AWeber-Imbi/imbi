@@ -7,6 +7,7 @@ engine is not running: a started run stays ``queued``.
 import asyncio
 import collections.abc
 import datetime
+import json
 import typing
 import unittest
 import uuid
@@ -14,8 +15,7 @@ from unittest import mock
 
 import fastapi
 import httpx
-from slack_sdk import errors as slack_errors
-from valkey import asyncio as valkey_asyncio
+import respx
 
 from apps.api.tests import secret_support, support
 from imbi.api import (
@@ -33,8 +33,8 @@ from imbi.api.endpoints import agents, project_deployments, workflow_runs
 from imbi.api.endpoints.initiatives import InitiativeWrite
 from imbi.api.workflows import manual, sweeper
 from imbi.api.workflows import tickets as workflow_tickets
-from imbi.common import graph, slack_threads
-from imbi.common import settings as imbi_settings
+from imbi.common import graph, slack_messages
+from imbi.common.auth import core
 from imbi.common.plugins import base as plugin_base
 from imbi.common.workflows import graph as wf
 from imbi.common.workflows import runtime
@@ -1087,9 +1087,35 @@ class EngineEmailTestCase(WorkflowRunTestCase):
 #: The first line of each message of the slack step in these tests.
 SENT = '_Sent by workflow Deploy guard_\n'
 
+SLACKBOT = 'http://slackbot.test'
+
+#: The answer of imbi-slackbot to a post that Slack accepted.
+POSTED = {
+    'channel': 'C0123456789',
+    'ts': '1700000000.000100',
+    'permalink': 'https://example.slack.com/archives/x',
+    'error': None,
+}
+
+
+def _resolved(request: httpx.Request) -> httpx.Response:
+    """Answer a resolve as imbi-slackbot does when every lookup finds
+    nothing to change: the text as it is, and a direct message channel
+    for a ``user``."""
+    body = json.loads(request.content)
+    return httpx.Response(
+        200,
+        json={
+            'text': body['text'],
+            'channel': 'D0123456789' if body.get('user') else None,
+            'thread_ts': None,
+        },
+    )
+
 
 class EngineSlackTestCase(WorkflowRunTestCase):
-    """The engine-only Slack route."""
+    """The engine-only Slack route. imbi-slackbot talks to Slack: these
+    tests answer its routes (:mod:`imbi.common.slack_messages`)."""
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
@@ -1113,7 +1139,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
                     self.run_id,
                 ),
             )
-        self.token = 'xoxb-test'
+        self.slackbot_url = SLACKBOT
         engine = permissions.AuthContext(
             service_account=models.ServiceAccount(
                 slug='imbi-workflows', display_name='Imbi Workflows'
@@ -1124,28 +1150,16 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.user_auth = overrides[permissions.get_current_user]
         overrides[permissions.get_current_user] = lambda: engine
         overrides[organizations.member_org_id] = lambda: self.org
-        overrides[workflow_runs._slack_token] = lambda: self.token
-        self.slack = mock.Mock()
-        self.slack.chat_postMessage = mock.AsyncMock(
-            return_value={
-                'ok': True,
-                'channel': 'C0123456789',
-                'ts': '1700000000.000100',
-            }
+        overrides[workflow_runs._slackbot_url] = lambda: self.slackbot_url
+        router = respx.mock(assert_all_called=False)
+        router.start()
+        self.addCleanup(router.stop)
+        self.resolve = router.post(
+            f'{SLACKBOT}{slack_messages.RESOLVE_PATH}'
+        ).mock(side_effect=_resolved)
+        self.post = router.post(f'{SLACKBOT}{slack_messages.POST_PATH}').mock(
+            return_value=httpx.Response(200, json=POSTED)
         )
-        self.slack.chat_getPermalink = mock.AsyncMock(
-            return_value={
-                'ok': True,
-                'permalink': 'https://example.slack.com/archives/x',
-            }
-        )
-        patcher = mock.patch.object(
-            workflow_runs.slack_client,
-            'AsyncWebClient',
-            return_value=self.slack,
-        )
-        self.client_class = patcher.start()
-        self.addCleanup(patcher.stop)
         self.addAsyncCleanup(self._forget, str(self.run_id))
         self.post_url = f'{self.url}/runs/{self.run_id}/steps/post/slack'
         self.headers = {'Idempotency-Key': f'{self.run_id}:post'}
@@ -1157,42 +1171,6 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.other_org = f'{self.org}-other'
         self.addAsyncCleanup(self._cleanup_tasks)
         overrides[tickets._inject_store] = lambda: self.tasks
-
-    def _linked(self, ticket: str = '') -> str:
-        """Return the first line of a message when ``IMBI_UI_URL`` is
-        set: the workflow links to the run, ``ticket`` to the ticket."""
-        base = 'https://imbi.example.com'
-        line = (
-            f'Sent by workflow [Deploy guard]({base}/agents/workflows/'
-            f'deploy-guard/runs/{self.run_id})'
-        )
-        if ticket:
-            line += f' for [{ticket}]({base}/tickets/{self.org}/{ticket})'
-        return f'_{line}_\n'
-
-    async def test_ticket_run_links_the_ticket(self) -> None:
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                'UPDATE workflow_runtime.runs SET origin_kind = %s,'
-                ' origin = %s WHERE id = %s',
-                (
-                    'ticket_state_changed',
-                    workflows.runs.pg_json.Jsonb({'task_id': 'T-7'}),
-                    self.run_id,
-                ),
-            )
-        config = mock.Mock(ui_url='https://imbi.example.com')
-        with mock.patch.object(
-            workflow_tickets.settings, 'get_server_config', return_value=config
-        ):
-            response = await self.client.post(
-                self.post_url, headers=self.headers
-            )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            self.slack.chat_postMessage.await_args.kwargs['markdown_text'],
-            self._linked('T-7') + '*Shipped* 1',
-        )
 
     async def _cleanup_tasks(self) -> None:
         async with self.task_pool.connection() as conn:
@@ -1207,6 +1185,22 @@ class EngineSlackTestCase(WorkflowRunTestCase):
                     ([self.org, self.other_org],),
                 )
         await self.task_pool.close()
+
+    def _posted(self) -> dict[str, typing.Any]:
+        """Return the body of the last post to imbi-slackbot."""
+        return json.loads(self.post.calls.last.request.content)
+
+    def _linked(self, ticket: str = '') -> str:
+        """Return the first line of a message when ``IMBI_UI_URL`` is
+        set: the workflow links to the run, ``ticket`` to the ticket."""
+        base = 'https://imbi.example.com'
+        line = (
+            f'Sent by workflow [Deploy guard]({base}/agents/workflows/'
+            f'deploy-guard/runs/{self.run_id})'
+        )
+        if ticket:
+            line += f' for [{ticket}]({base}/tickets/{self.org}/{ticket})'
+        return f'_{line}_\n'
 
     async def _make_task(self, org: str, title: str) -> str:
         task, _ = await self.tasks.create(
@@ -1231,57 +1225,44 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         )
         return str(task['short_id'])
 
-    async def _post_with_ticket(self, ticket: str) -> httpx.Response:
+    async def _set_input(self, **params: typing.Any) -> None:
         async with self.pool.connection() as conn:
             await conn.execute(
                 'UPDATE workflow_runtime.step_runs SET input = %s'
                 " WHERE run_id = %s AND node_id = 'post'",
-                (
-                    workflows.runs.pg_json.Jsonb(
-                        {
-                            'channel': 'C0123456789',
-                            'text': '*Done*',
-                            'ticket': ticket,
-                        }
-                    ),
-                    self.run_id,
-                ),
+                (workflows.runs.pg_json.Jsonb(params), self.run_id),
             )
+
+    async def _run_step(self, key: str = 'post') -> httpx.Response:
+        """Run the step with ``IMBI_UI_URL`` set; ``key`` makes the
+        idempotency key of another call."""
         config = mock.Mock(ui_url='https://imbi.example.com')
         with mock.patch.object(
             workflow_tickets.settings, 'get_server_config', return_value=config
         ):
-            return await self.client.post(self.post_url, headers=self.headers)
+            return await self.client.post(
+                self.post_url,
+                headers={'Idempotency-Key': f'{self.run_id}:{key}'},
+            )
 
-    async def test_ticket_block_escapes_the_task(self) -> None:
-        short_id = await self._make_task(self.org, '<!channel> & fix')
-        response = await self._post_with_ticket(short_id)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.slack.chat_postMessage.assert_awaited_once_with(
-            channel='C0123456789',
-            markdown_text=self._linked()
-            + f'*Done*\n\n**[{short_id}: &lt;!channel&gt; &amp; fix]'
-            f'(https://imbi.example.com/tickets/{self.org}/{short_id})**'
-            f'\nStatus: queued | Outcome: none | Project: {self.project}',
-            thread_ts=None,
+    async def _post_to_channel(
+        self, key: str = 'post', **params: typing.Any
+    ) -> httpx.Response:
+        await self._set_input(
+            **{'channel': 'C0123456789', 'text': 'Hi', **params}
+        )
+        return await self.client.post(
+            self.post_url,
+            headers={'Idempotency-Key': f'{self.run_id}:{key}'},
         )
 
-    async def test_missing_ticket_fails(self) -> None:
-        response = await self._post_with_ticket('T-999')
-        self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(
-            response.json()['detail'], {'error': 'ticket_not_found'}
+    async def _post_to_user(
+        self, key: str = 'post', **params: typing.Any
+    ) -> httpx.Response:
+        await self._set_input(
+            **{'user': 'ada@example.com', 'text': 'Hi', **params}
         )
-        self.slack.chat_postMessage.assert_not_awaited()
-
-    async def test_ticket_of_another_org_fails(self) -> None:
-        short_id = await self._make_task(self.other_org, 'Other')
-        response = await self._post_with_ticket(short_id)
-        self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(
-            response.json()['detail'], {'error': 'ticket_not_found'}
-        )
-        self.slack.chat_postMessage.assert_not_awaited()
+        return await self._run_step(key)
 
     async def test_posts_once(self) -> None:
         for _ in range(2):
@@ -1289,113 +1270,107 @@ class EngineSlackTestCase(WorkflowRunTestCase):
                 self.post_url, headers=self.headers
             )
             self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(
-                response.json(),
-                {
-                    'channel': 'C0123456789',
-                    'ts': '1700000000.000100',
-                    'permalink': 'https://example.slack.com/archives/x',
-                    'error': None,
-                },
-            )
-        self.client_class.assert_called_once_with(
-            token='xoxb-test', timeout=20, retry_handlers=[]
+            self.assertEqual(response.json(), POSTED)
+        # A repeat returns the first result before the lookups.
+        self.assertEqual(self.resolve.call_count, 1)
+        self.assertEqual(self.post.call_count, 1)
+        self.assertEqual(
+            json.loads(self.resolve.calls.last.request.content),
+            {'text': '*Shipped* 1', 'user': None, 'ticket': None},
         )
-        self.slack.chat_postMessage.assert_awaited_once_with(
-            channel='C0123456789',
-            markdown_text=SENT + '*Shipped* 1',
-            thread_ts=None,
-        )
-        self.slack.chat_getPermalink.assert_awaited_once_with(
-            channel='C0123456789', message_ts='1700000000.000100'
+        self.assertEqual(
+            self._posted(),
+            {
+                'channel': 'C0123456789',
+                'text': SENT + '*Shipped* 1',
+                'thread_ts': None,
+                'ticket': None,
+                'user': None,
+            },
         )
 
-    async def test_permalink_failure_is_not_fatal(self) -> None:
-        self.slack.chat_getPermalink.side_effect = slack_errors.SlackApiError(
-            'refused', {'ok': False, 'error': 'ratelimited'}
-        )
+    async def test_calls_with_a_slackbot_token(self) -> None:
         response = await self.client.post(self.post_url, headers=self.headers)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()['ts'], '1700000000.000100')
-        self.assertIsNone(response.json()['permalink'])
+        for route in (self.resolve, self.post):
+            header = route.calls.last.request.headers['Authorization']
+            claims = core.verify_slackbot_token(header.removeprefix('Bearer '))
+            self.assertEqual(claims['aud'], core.SLACKBOT_AUDIENCE)
+
+    async def test_ticket_run_links_the_ticket(self) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET origin_kind = %s,'
+                ' origin = %s WHERE id = %s',
+                (
+                    'ticket_state_changed',
+                    workflows.runs.pg_json.Jsonb({'task_id': 'T-7'}),
+                    self.run_id,
+                ),
+            )
+        response = await self._run_step()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            self._posted()['text'], self._linked('T-7') + '*Shipped* 1'
+        )
+
+    async def test_ticket_block_escapes_the_task(self) -> None:
+        short_id = await self._make_task(self.org, '<!channel> & fix')
+        await self._set_input(
+            channel='C0123456789', text='*Done*', ticket=short_id
+        )
+        response = await self._run_step()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            self._posted()['text'],
+            self._linked()
+            + f'*Done*\n\n**[{short_id}: &lt;!channel&gt; &amp; fix]'
+            f'(https://imbi.example.com/tickets/{self.org}/{short_id})**'
+            f'\nStatus: queued | Outcome: none | Project: {self.project}',
+        )
+        # A channel message keeps no thread of a person.
+        self.assertIsNone(self._posted()['ticket'])
+
+    async def test_missing_ticket_fails(self) -> None:
+        await self._set_input(channel='C0123456789', text='x', ticket='T-999')
+        response = await self._run_step()
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail'], {'error': 'ticket_not_found'}
+        )
+        self.assertFalse(self.resolve.called)
+
+    async def test_ticket_of_another_org_fails(self) -> None:
+        short_id = await self._make_task(self.other_org, 'Other')
+        await self._set_input(channel='C0123456789', text='x', ticket=short_id)
+        response = await self._run_step()
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail'], {'error': 'ticket_not_found'}
+        )
+        self.assertFalse(self.resolve.called)
 
     async def test_slack_error_is_the_result(self) -> None:
-        self.slack.chat_postMessage.side_effect = slack_errors.SlackApiError(
-            'refused', {'ok': False, 'error': 'not_in_channel'}
-        )
+        refused = {**POSTED, 'ts': None, 'permalink': None}
+        refused['error'] = 'not_in_channel'
+        self.post.mock(return_value=httpx.Response(200, json=refused))
         for _ in range(2):
             response = await self.client.post(
                 self.post_url, headers=self.headers
             )
             self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(
-                response.json(),
-                {
-                    'channel': 'C0123456789',
-                    'ts': None,
-                    'permalink': None,
-                    'error': 'not_in_channel',
-                },
-            )
-        self.slack.chat_postMessage.assert_awaited_once()
-
-    async def test_transport_error_keeps_the_key(self) -> None:
-        self.slack.chat_postMessage.side_effect = TimeoutError()
-        response = await self.client.post(self.post_url, headers=self.headers)
-        self.assertEqual(response.status_code, 502, response.text)
-        self.assertEqual(
-            response.json()['detail'], {'error': 'slack_unreachable'}
-        )
-        response = await self.client.post(self.post_url, headers=self.headers)
-        self.assertEqual(response.status_code, 409, response.text)
-        self.assertEqual(response.json()['detail']['error'], 'outcome_unknown')
-        self.slack.chat_postMessage.assert_awaited_once()
-
-    async def test_ambiguous_slack_error_keeps_the_key(self) -> None:
-        """``internal_error`` can come after Slack posted."""
-        self.slack.chat_postMessage.side_effect = slack_errors.SlackApiError(
-            'failed', {'ok': False, 'error': 'internal_error'}
-        )
-        response = await self.client.post(self.post_url, headers=self.headers)
-        self.assertEqual(response.status_code, 502, response.text)
-        self.assertEqual(
-            response.json()['detail'], {'error': 'slack_unreachable'}
-        )
-        response = await self.client.post(self.post_url, headers=self.headers)
-        self.assertEqual(response.status_code, 409, response.text)
-        self.assertEqual(response.json()['detail']['error'], 'outcome_unknown')
-        self.slack.chat_postMessage.assert_awaited_once()
-
-    async def test_slack_5xx_keeps_the_key(self) -> None:
-        """slack_sdk gives a 5xx with an HTML body no error code."""
-        response = mock.Mock(status_code=503)
-        response.get.return_value = None
-        self.slack.chat_postMessage.side_effect = slack_errors.SlackApiError(
-            'failed', response
-        )
-        response = await self.client.post(self.post_url, headers=self.headers)
-        self.assertEqual(response.status_code, 502, response.text)
-        self.assertEqual(
-            response.json()['detail'], {'error': 'slack_unreachable'}
-        )
-        response = await self.client.post(self.post_url, headers=self.headers)
-        self.assertEqual(response.status_code, 409, response.text)
-
-    async def test_slack_raw_response_keeps_the_key(self) -> None:
-        """A body that is not JSON comes with the raw HTTP response."""
-        self.slack.chat_postMessage.side_effect = slack_errors.SlackApiError(
-            'failed', object()
-        )
-        response = await self.client.post(self.post_url, headers=self.headers)
-        self.assertEqual(response.status_code, 502, response.text)
+            self.assertEqual(response.json(), refused)
+        self.assertEqual(self.post.call_count, 1)
 
     async def test_rate_limit_releases_the_key(self) -> None:
-        self.slack.chat_postMessage.side_effect = [
-            slack_errors.SlackApiError(
-                'limited', {'ok': False, 'error': 'ratelimited'}
-            ),
-            {'ok': True, 'channel': 'C0123456789', 'ts': '1.2'},
-        ]
+        self.post.mock(
+            side_effect=[
+                httpx.Response(
+                    429, json={'detail': {'error': 'slack_ratelimited'}}
+                ),
+                httpx.Response(200, json=POSTED),
+            ]
+        )
         response = await self.client.post(self.post_url, headers=self.headers)
         self.assertEqual(response.status_code, 429, response.text)
         self.assertEqual(
@@ -1403,112 +1378,100 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         )
         response = await self.client.post(self.post_url, headers=self.headers)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()['ts'], '1.2')
-        self.assertEqual(self.slack.chat_postMessage.await_count, 2)
+        self.assertEqual(self.post.call_count, 2)
 
-    async def test_failed_later_part_keeps_the_key(self) -> None:
-        """A failure after the first part was posted is a 502: a retry
-        would post the first part again."""
-        self.slack.chat_postMessage.side_effect = [
-            {'ok': True, 'channel': 'C0123456789', 'ts': '1.1'},
-            slack_errors.SlackApiError(
-                'limited', {'ok': False, 'error': 'ratelimited'}
-            ),
-        ]
-        paragraph = 'x' * 7000
-        response = await self._post_to_channel(
-            text=f'{paragraph}\n\n{paragraph}'
+    async def test_unreachable_slack_keeps_the_key(self) -> None:
+        self.post.mock(
+            return_value=httpx.Response(
+                502, json={'detail': {'error': 'slack_unreachable'}}
+            )
         )
+        response = await self.client.post(self.post_url, headers=self.headers)
         self.assertEqual(response.status_code, 502, response.text)
         self.assertEqual(
             response.json()['detail'], {'error': 'slack_unreachable'}
         )
-        self.assertEqual(self.slack.chat_postMessage.await_count, 2)
+        response = await self.client.post(self.post_url, headers=self.headers)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(self.post.call_count, 1)
 
-    async def test_429_without_a_code_releases_the_key(self) -> None:
-        response = mock.Mock(status_code=429)
-        response.get.return_value = None
-        self.slack.chat_postMessage.side_effect = slack_errors.SlackApiError(
-            'limited', response
+    async def test_slackbot_failure_on_post_keeps_the_key(self) -> None:
+        """imbi-slackbot may have posted before its answer was lost."""
+        for answer in (
+            httpx.ReadTimeout('lost'),
+            httpx.Response(502, text='<html>Bad gateway</html>'),
+        ):
+            with self.subTest(answer=answer):
+                self.post.mock(side_effect=[answer])
+                response = await self._post_to_channel(key=repr(answer))
+                self.assertEqual(response.status_code, 502, response.text)
+                self.assertEqual(
+                    response.json()['detail'], {'error': 'slack_unreachable'}
+                )
+
+    async def test_slackbot_failure_on_resolve_is_retried(self) -> None:
+        """Nothing was posted, so the key is not taken."""
+        self.resolve.mock(
+            side_effect=[httpx.ConnectError('refused'), _resolved]
         )
         response = await self.client.post(self.post_url, headers=self.headers)
-        self.assertEqual(response.status_code, 429, response.text)
+        self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(
-            response.json()['detail'], {'error': 'slack_ratelimited'}
+            response.json()['detail'],
+            {'error': 'slackbot_unavailable', 'retry': True},
         )
+        self.assertFalse(self.post.called)
+        response = await self.client.post(self.post_url, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_lookup_failure_is_retried(self) -> None:
+        detail = {'error': 'slack_lookup_failed', 'retry': True}
+        self.resolve.mock(
+            side_effect=[
+                httpx.Response(503, json={'detail': detail}),
+                _resolved,
+            ]
+        )
+        response = await self.client.post(self.post_url, headers=self.headers)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.json()['detail'], detail)
+        self.assertFalse(self.post.called)
+        response = await self.client.post(self.post_url, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
 
     async def test_not_configured(self) -> None:
-        self.token = ''
+        self.slackbot_url = ''
         response = await self.client.post(self.post_url, headers=self.headers)
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(
             response.json()['detail'], {'error': 'slack_not_configured'}
         )
-        self.slack.chat_postMessage.assert_not_awaited()
+        self.assertFalse(self.resolve.called)
 
-        # The key was not taken, so the step posts once a token is set.
-        self.token = 'xoxb-test'
+        # The key was not taken, so the step posts once a URL is set.
+        self.slackbot_url = SLACKBOT
         response = await self.client.post(self.post_url, headers=self.headers)
         self.assertEqual(response.status_code, 200, response.text)
-        self.slack.chat_postMessage.assert_awaited_once()
+        self.assertEqual(self.post.call_count, 1)
 
     async def test_invalid_channel(self) -> None:
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                'UPDATE workflow_runtime.step_runs SET input = %s'
-                " WHERE run_id = %s AND node_id = 'post'",
-                (
-                    workflows.runs.pg_json.Jsonb(
-                        {'channel': '{{ trigger.channel }}', 'text': 'Hi'}
-                    ),
-                    self.run_id,
-                ),
-            )
+        await self._set_input(channel='{{ trigger.channel }}', text='Hi')
         response = await self.client.post(self.post_url, headers=self.headers)
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(
             response.json()['detail'], {'error': 'invalid_channel'}
         )
-        self.slack.chat_postMessage.assert_not_awaited()
-
-    async def _post_to_channel(
-        self, key: str = 'post', **params: typing.Any
-    ) -> httpx.Response:
-        """Run the step with ``params``; ``key`` makes the idempotency key
-        of another call."""
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                'UPDATE workflow_runtime.step_runs SET input = %s'
-                " WHERE run_id = %s AND node_id = 'post'",
-                (
-                    workflows.runs.pg_json.Jsonb(
-                        {'channel': 'C0123456789', 'text': 'Hi', **params}
-                    ),
-                    self.run_id,
-                ),
-            )
-        return await self.client.post(
-            self.post_url,
-            headers={'Idempotency-Key': f'{self.run_id}:{key}'},
-        )
+        self.assertFalse(self.resolve.called)
 
     async def test_thread_ts_posts_a_reply(self) -> None:
         response = await self._post_to_channel(thread_ts='1699999999.000200')
         self.assertEqual(response.status_code, 200, response.text)
-        self.slack.chat_postMessage.assert_awaited_once_with(
-            channel='C0123456789',
-            markdown_text=SENT + 'Hi',
-            thread_ts='1699999999.000200',
-        )
+        self.assertEqual(self._posted()['thread_ts'], '1699999999.000200')
 
     async def test_null_thread_ts_posts_to_the_channel(self) -> None:
         response = await self._post_to_channel(thread_ts=None)
         self.assertEqual(response.status_code, 200, response.text)
-        self.slack.chat_postMessage.assert_awaited_once_with(
-            channel='C0123456789',
-            markdown_text=SENT + 'Hi',
-            thread_ts=None,
-        )
+        self.assertIsNone(self._posted()['thread_ts'])
 
     async def test_invalid_thread_ts(self) -> None:
         response = await self._post_to_channel(
@@ -1518,7 +1481,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.assertEqual(
             response.json()['detail'], {'error': 'invalid_thread_ts'}
         )
-        self.slack.chat_postMessage.assert_not_awaited()
+        self.assertFalse(self.resolve.called)
 
     async def test_only_a_running_slack_step(self) -> None:
         response = await self.client.post(
@@ -1539,7 +1502,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
             )
         response = await self.client.post(self.post_url, headers=self.headers)
         self.assertEqual(response.status_code, 409)
-        self.slack.chat_postMessage.assert_not_awaited()
+        self.assertFalse(self.resolve.called)
 
     async def test_only_the_engine(self) -> None:
         overrides = self.test_app.dependency_overrides
@@ -1548,7 +1511,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
             self.post_url, headers={'Idempotency-Key': 'x'}
         )
         self.assertEqual(response.status_code, 403)
-        self.slack.chat_postMessage.assert_not_awaited()
+        self.assertFalse(self.resolve.called)
 
     def test_mark_done_response(self) -> None:
         self.assertEqual(
@@ -1578,329 +1541,101 @@ class EngineSlackTestCase(WorkflowRunTestCase):
             {'recipients': [], 'failed': []},
         )
 
-    async def _post_to_user(
-        self, key: str = 'post', **params: typing.Any
-    ) -> httpx.Response:
-        """Run the step with ``user`` and ``params``; ``key`` makes the
-        idempotency key of another call."""
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                'UPDATE workflow_runtime.step_runs SET input = %s'
-                " WHERE run_id = %s AND node_id = 'post'",
-                (
-                    workflows.runs.pg_json.Jsonb(
-                        {'user': 'ada@example.com', 'text': 'Hi', **params}
-                    ),
-                    self.run_id,
-                ),
-            )
-        config = mock.Mock(ui_url='https://imbi.example.com')
-        with mock.patch.object(
-            workflow_tickets.settings, 'get_server_config', return_value=config
-        ):
-            return await self.client.post(
-                self.post_url,
-                headers={'Idempotency-Key': f'{self.run_id}:{key}'},
-            )
-
-    def _slack_user(self, **user: typing.Any) -> None:
-        self.slack.users_lookupByEmail = mock.AsyncMock(
-            return_value={'ok': True, 'user': {'id': 'U1', **user}}
-        )
-        self.slack.conversations_open = mock.AsyncMock(
-            return_value={'ok': True, 'channel': {'id': 'D0123456789'}}
-        )
-        self.slack.chat_postMessage.return_value = {
-            'ok': True,
-            'channel': 'D0123456789',
-            'ts': '1700000000.000100',
-        }
-
-    async def _real_valkey(self) -> typing.Any:
-        client = valkey_asyncio.Valkey.from_url(
-            str(imbi_settings.Valkey().url)
-        )
-        self.addAsyncCleanup(client.aclose)
-        patcher = mock.patch.object(
-            workflow_runs.valkey, 'get_client', return_value=client
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        return client
-
     async def test_user_gets_a_direct_message(self) -> None:
-        self._slack_user()
         response = await self._post_to_user()
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()['channel'], 'D0123456789')
-        self.assertIsNone(response.json()['error'])
-        self.slack.users_lookupByEmail.assert_awaited_once_with(
-            email='ada@example.com'
-        )
-        self.slack.conversations_open.assert_awaited_once_with(users='U1')
-        self.slack.chat_postMessage.assert_awaited_once_with(
-            channel='D0123456789',
-            markdown_text=self._linked() + 'Hi',
-            thread_ts=None,
-        )
-
-    async def test_user_with_a_ticket_posts_in_its_thread(self) -> None:
-        client = await self._real_valkey()
-        self._slack_user()
-        short_id = await self._make_task(self.org, 'Fix it')
-        task = await self.tasks.get(self.org, short_id)
-        assert task is not None
-        key = f'{slack_threads.PREFIX}:{task["id"]}:ada@example.com'
-        thread_key = f'{slack_threads.PREFIX}:dm:D0123456789:1700000000.000100'
-
-        async def forget() -> None:
-            await client.delete(key, thread_key)
-
-        self.addAsyncCleanup(forget)
-        response = await self._post_to_user(ticket=short_id)
-        self.assertEqual(response.status_code, 200, response.text)
-        # The first message starts the thread, with the ticket block.
-        first = self.slack.chat_postMessage.await_args.kwargs
-        self.assertIsNone(first['thread_ts'])
-        self.assertIn(f'{short_id}: Fix it', first['markdown_text'])
         self.assertEqual(
-            await slack_threads.get(
-                client, str(task['id']), 'Ada@example.com'
-            ),
-            slack_threads.Thread('D0123456789', '1700000000.000100'),
+            json.loads(self.resolve.calls.last.request.content),
+            {'text': 'Hi', 'user': 'ada@example.com', 'ticket': None},
         )
         self.assertEqual(
-            await slack_threads.find(
-                client, 'D0123456789', '1700000000.000100'
-            ),
-            slack_threads.TicketThread(
-                str(task['id']), short_id, 'ada@example.com', self.org
-            ),
-        )
-        # The next message of the ticket is a reply in that thread.
-        response = await self._post_to_user('post:2', ticket=short_id)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            self.slack.chat_postMessage.await_args.kwargs,
+            self._posted(),
             {
                 'channel': 'D0123456789',
-                'markdown_text': self._linked() + 'Hi',
-                'thread_ts': '1700000000.000100',
+                'text': self._linked() + 'Hi',
+                'thread_ts': None,
+                'ticket': None,
+                'user': 'ada@example.com',
             },
         )
 
-    async def test_user_repeat_returns_the_first_result(self) -> None:
-        """A repeat after a crash does not look the person up again: they
-        can have left Slack since the message was sent."""
-        self._slack_user()
-        first = await self._post_to_user()
-        self.assertEqual(first.status_code, 200, first.text)
-        self.slack.users_lookupByEmail.side_effect = TimeoutError()
-        again = await self._post_to_user()
-        self.assertEqual(again.status_code, 200, again.text)
-        self.assertEqual(again.json(), first.json())
-        self.slack.users_lookupByEmail.assert_awaited_once()
-        self.slack.chat_postMessage.assert_awaited_once()
+    async def test_user_with_a_ticket(self) -> None:
+        """A new thread shows the ticket; a reply in the thread of the
+        person for the ticket does not."""
+        short_id = await self._make_task(self.org, 'Fix it')
+        task = await self.tasks.get(self.org, short_id)
+        ticket = {
+            'ticket_id': str(task['id']),
+            'short_id': short_id,
+            'org_id': self.org,
+        }
+        response = await self._post_to_user(ticket=short_id)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            json.loads(self.resolve.calls.last.request.content)['ticket'],
+            ticket,
+        )
+        self.assertEqual(self._posted()['ticket'], ticket)
+        self.assertIn(f'{short_id}: Fix it', self._posted()['text'])
+
+        self.resolve.mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    'text': 'Hi',
+                    'channel': 'D0123456789',
+                    'thread_ts': '1700000000.000100',
+                },
+            )
+        )
+        response = await self._post_to_user('post:2', ticket=short_id)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self._posted()['thread_ts'], '1700000000.000100')
+        self.assertEqual(self._posted()['text'], self._linked() + 'Hi')
 
     async def test_no_slack_user(self) -> None:
-        self._slack_user()
-        self.slack.users_lookupByEmail.side_effect = (
-            slack_errors.SlackApiError(
-                'users_not_found', {'ok': False, 'error': 'users_not_found'}
+        self.resolve.mock(
+            return_value=httpx.Response(
+                200, json={'text': 'Hi', 'channel': None, 'thread_ts': None}
             )
         )
+        expected = {
+            'channel': '',
+            'ts': None,
+            'permalink': None,
+            'error': 'no_slack_user',
+        }
         response = await self._post_to_user()
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            response.json(),
-            {
-                'channel': '',
-                'ts': None,
-                'permalink': None,
-                'error': 'no_slack_user',
-            },
-        )
-        self.slack.chat_postMessage.assert_not_awaited()
-        # A repeat takes the same port, also when the person joined
-        # Slack since.
-        self._slack_user()
+        self.assertEqual(response.json(), expected)
+        self.assertFalse(self.post.called)
+        # Recorded with the key: a repeat takes the same port.
+        self.resolve.mock(side_effect=_resolved)
         again = await self._post_to_user()
-        self.assertEqual(again.json()['error'], 'no_slack_user')
-        self.slack.users_lookupByEmail.assert_not_awaited()
-        self.slack.chat_postMessage.assert_not_awaited()
-
-    async def test_bot_user_gets_no_message(self) -> None:
-        for flags in ({'is_bot': True}, {'deleted': True}):
-            self._slack_user(**flags)
-            response = await self._post_to_user(f'post:{flags}')
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()['error'], 'no_slack_user')
-            self.slack.conversations_open.assert_not_awaited()
-            self.slack.chat_postMessage.assert_not_awaited()
+        self.assertEqual(again.json(), expected)
+        self.assertFalse(self.post.called)
 
     async def test_invalid_user(self) -> None:
-        self._slack_user()
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                'UPDATE workflow_runtime.step_runs SET input = %s'
-                " WHERE run_id = %s AND node_id = 'post'",
-                (
-                    workflows.runs.pg_json.Jsonb(
-                        {'user': 'nobody@example', 'text': 'Hi'}
-                    ),
-                    self.run_id,
-                ),
-            )
-        response = await self.client.post(self.post_url, headers=self.headers)
+        response = await self._post_to_user(user='nobody@example')
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(response.json()['detail'], {'error': 'invalid_user'})
-        self.slack.users_lookupByEmail.assert_not_awaited()
+        self.assertFalse(self.resolve.called)
 
-    async def test_failed_user_lookup_is_retried(self) -> None:
-        self._slack_user()
-        self.slack.users_lookupByEmail.side_effect = [
-            TimeoutError(),
-            {'ok': True, 'user': {'id': 'U1'}},
-        ]
-        response = await self._post_to_user()
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertEqual(
-            response.json()['detail'],
-            {'error': 'slack_lookup_failed', 'retry': True},
-        )
-        self.slack.chat_postMessage.assert_not_awaited()
-        response = await self._post_to_user()
-        self.assertEqual(response.status_code, 200, response.text)
-        self.slack.chat_postMessage.assert_awaited_once()
-
-    async def test_user_message_mentions_become_slack_mentions(self) -> None:
-        self._slack_user()
-        user_ids = {'ada@example.com': 'U1', 'bob@example.com': 'U2'}
-        self.slack.users_lookupByEmail.side_effect = lambda email: {
-            'ok': True,
-            'user': {'id': user_ids[email]},
-        }
-        response = await self._post_to_user(text='Review <@bob@example.com>')
-        self.assertEqual(response.status_code, 200, response.text)
-        self.slack.conversations_open.assert_awaited_once_with(users='U1')
-        self.slack.chat_postMessage.assert_awaited_once_with(
-            channel='D0123456789',
-            markdown_text=self._linked() + 'Review <@U2>',
-            thread_ts=None,
-        )
-
-    def _mentioned(self, **users: typing.Any) -> None:
-        """Look up each email of ``users``: a user, or the code of a Slack
-        refusal. Any other email has no Slack user."""
-
-        async def lookup(email: str) -> dict[str, typing.Any]:
-            user = users.get(email, 'users_not_found')
-            if isinstance(user, str):
-                raise slack_errors.SlackApiError(
-                    user, {'ok': False, 'error': user}
-                )
-            return {'ok': True, 'user': user}
-
-        self.slack.users_lookupByEmail = mock.AsyncMock(side_effect=lookup)
-
-    async def test_email_mentions_become_slack_mentions(self) -> None:
-        self._mentioned(
-            **{
-                'ada@example.com': {'id': 'U1'},
-                'bot@example.com': {'id': 'U2', 'is_bot': True},
-                'gone@example.com': {'id': 'U3', 'deleted': True},
-                'scope@example.com': 'missing_scope',
-            }
+    async def test_resolved_mentions_are_posted(self) -> None:
+        self.resolve.mock(
+            return_value=httpx.Response(
+                200, json={'text': 'Review <@U2>', 'thread_ts': None}
+            )
         )
         response = await self._post_to_channel(
-            text='<@ada@example.com> <@bot@example.com> <@gone@example.com>'
-            ' <@scope@example.com> <@nobody@example.com> <@ada@example.com>'
+            text='Review <@bob@example.com>'
         )
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(self.slack.users_lookupByEmail.await_count, 5)
-        self.slack.chat_postMessage.assert_awaited_once_with(
-            channel='C0123456789',
-            markdown_text=SENT
-            + '<@U1> bot@example.com gone@example.com scope@example.com'
-            ' nobody@example.com <@U1>',
-            thread_ts=None,
-        )
-
-    async def test_mention_repeat_returns_the_first_result(self) -> None:
-        self._mentioned(**{'ada@example.com': {'id': 'U1'}})
-        first = await self._post_to_channel(text='<@ada@example.com>')
-        self.assertEqual(first.status_code, 200, first.text)
-        self.slack.users_lookupByEmail.side_effect = TimeoutError()
-        again = await self._post_to_channel(text='<@ada@example.com>')
-        self.assertEqual(again.status_code, 200, again.text)
-        self.assertEqual(again.json(), first.json())
-        self.slack.users_lookupByEmail.assert_awaited_once()
-        self.slack.chat_postMessage.assert_awaited_once()
-
-    async def test_mention_after_an_unknown_outcome(self) -> None:
-        self._mentioned(**{'ada@example.com': {'id': 'U1'}})
-        self.slack.chat_postMessage.side_effect = TimeoutError()
-        response = await self._post_to_channel(text='<@ada@example.com>')
-        self.assertEqual(response.status_code, 502, response.text)
-        self.slack.users_lookupByEmail.side_effect = TimeoutError()
-        response = await self._post_to_channel(text='<@ada@example.com>')
-        self.assertEqual(response.status_code, 409, response.text)
-        self.assertEqual(response.json()['detail']['error'], 'outcome_unknown')
-        self.slack.users_lookupByEmail.assert_awaited_once()
-
-    async def test_failed_mention_lookup_is_retried(self) -> None:
-        for error in (
-            TimeoutError(),
-            slack_errors.SlackApiError(
-                'internal_error', {'ok': False, 'error': 'internal_error'}
-            ),
-        ):
-            with self.subTest(error=error):
-                self.slack.chat_postMessage.reset_mock()
-                self.slack.users_lookupByEmail = mock.AsyncMock(
-                    side_effect=[error, {'ok': True, 'user': {'id': 'U1'}}]
-                )
-                key = f'post:{type(error).__name__}'
-                response = await self._post_to_channel(
-                    key, text='<@ada@example.com>'
-                )
-                self.assertEqual(response.status_code, 503, response.text)
-                self.assertEqual(
-                    response.json()['detail'],
-                    {'error': 'slack_lookup_failed', 'retry': True},
-                )
-                self.slack.chat_postMessage.assert_not_awaited()
-                response = await self._post_to_channel(
-                    key, text='<@ada@example.com>'
-                )
-                self.assertEqual(response.status_code, 200, response.text)
-                self.slack.chat_postMessage.assert_awaited_once_with(
-                    channel='C0123456789',
-                    markdown_text=SENT + '<@U1>',
-                    thread_ts=None,
-                )
-
-    async def test_rate_limited_mention_lookup_is_retried(self) -> None:
-        self.slack.users_lookupByEmail = mock.AsyncMock(
-            side_effect=[
-                slack_errors.SlackApiError(
-                    'limited', {'ok': False, 'error': 'ratelimited'}
-                ),
-                {'ok': True, 'user': {'id': 'U1'}},
-            ]
-        )
-        response = await self._post_to_channel(text='<@ada@example.com>')
-        self.assertEqual(response.status_code, 429, response.text)
         self.assertEqual(
-            response.json()['detail'], {'error': 'slack_ratelimited'}
+            json.loads(self.resolve.calls.last.request.content)['text'],
+            'Review <@bob@example.com>',
         )
-        self.slack.chat_postMessage.assert_not_awaited()
-        response = await self._post_to_channel(text='<@ada@example.com>')
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            self.slack.chat_postMessage.await_args.kwargs['markdown_text'],
-            SENT + '<@U1>',
-        )
+        self.assertEqual(self._posted()['text'], SENT + 'Review <@U2>')
 
 
 class EngineAgentTaskTestCase(WorkflowRunTestCase):
