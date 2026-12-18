@@ -103,6 +103,23 @@ class ParseTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(files.Invalid):
                 files.parse(text)
 
+    def test_refuses_aliases(self) -> None:
+        bomb = '\n'.join(
+            [
+                '---',
+                'type: A',
+                'description: B',
+                'a: &a [x, x, x, x, x, x, x, x, x, x]',
+                *(
+                    f'{c}: &{c} [{", ".join([f"*{p}"] * 10)}]'
+                    for p, c in zip('abcdefgh', 'bcdefghi', strict=True)
+                ),
+                '---',
+            ]
+        )
+        with self.assertRaisesRegex(files.Invalid, 'aliases'):
+            files.parse(bomb)
+
     def test_export_can_be_parsed_again(self) -> None:
         text = files.export(HEAD + 'Text\n', 'agent', 'agent:triage', NOW)
         self.assertIn('x-imbi-trust: agent', text)

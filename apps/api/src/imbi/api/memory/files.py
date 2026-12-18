@@ -155,6 +155,18 @@ def _without_owned(head: list[str]) -> list[str]:
     return kept
 
 
+class _NoAliases(yaml.SafeLoader):
+    """A safe loader that refuses aliases. An alias can expand to a
+    very large value, or make a cycle."""
+
+    def compose_node(
+        self, parent: typing.Any, index: typing.Any
+    ) -> typing.Any:
+        if self.check_event(yaml.AliasEvent):
+            raise Invalid('The frontmatter cannot use YAML aliases')
+        return super().compose_node(parent, index)
+
+
 def parse(content: str) -> tuple[str, Meta]:
     """Return the content as Imbi stores it, and its frontmatter.
 
@@ -176,7 +188,12 @@ def parse(content: str) -> tuple[str, Meta]:
     end = lines.index('---', 1)
     head = _without_owned(lines[1:end])
     try:
-        values: dict[str, typing.Any] = yaml.safe_load('\n'.join(head))
+        values: dict[str, typing.Any] = yaml.load(
+            '\n'.join(head),
+            Loader=_NoAliases,  # noqa: S506 - a SafeLoader
+        )
+    except Invalid:
+        raise
     except (yaml.YAMLError, ValueError, RecursionError) as err:
         # A date that does not exist is a ValueError.
         raise Invalid(f'The frontmatter is not valid YAML: {err}') from err
