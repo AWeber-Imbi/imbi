@@ -172,24 +172,8 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
         self.assertIn('preferences.md', await self.ok('view'))
 
     async def test_block_skips_a_slug_like_a_deleted_project_id(self) -> None:
-        other = f'px-{uuid.uuid4().hex[:8]}'
         gone = f'gone-{uuid.uuid4().hex[:8]}'
-        await self.graph.execute(
-            """
-            MATCH (t:Team {{id: {team}}})
-            CREATE (p:Project {{id: {id}, slug: {slug}, name: 'B'}})
-            CREATE (p)-[:OWNED_BY]->(t)
-            RETURN p.id AS id
-            """,
-            {'team': self.team_id, 'id': other, 'slug': gone},
-            ['id'],
-        )
-        self.addAsyncCleanup(
-            self.graph.execute,
-            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
-            {'id': other},
-            ['ok'],
-        )
+        other = await self.new_project(gone)
         await self.person(
             f'projects/{other}/b.md', text(description='Other project.')
         )
