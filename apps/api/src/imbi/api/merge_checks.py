@@ -130,6 +130,7 @@ async def reconcile(db: graph.Graph, store: tickets.TicketStore) -> None:
     if not gated and not known:
         return
     found: list[Project] = []
+    failed: list[str] = []
     for slug, org_id in await clickhouse_orgs.org_slug_ids(db):
         if org_id not in gated and org_id not in known:
             continue
@@ -143,17 +144,9 @@ async def reconcile(db: graph.Graph, store: tickets.TicketStore) -> None:
                 known.get(org_id, {}),
             )
         except Exception:  # the next round tries again
+            failed.append(org_id)
             LOGGER.exception('No merge checks for organization %s', org_id)
-    # GitHub keeps one status for each commit of a repository, also when
-    # two pull requests, projects, or organizations have it: one that waits
-    # is enough. A fork is a different repository.
-    waiting: dict[tuple[str, str], tuple[str, Status]] = {}
-    for project in found:
-        for link, status in project.statuses.items():
-            if status.state == 'pending':
-                waiting.setdefault(
-                    (_repository(link), status.sha), (project.org_id, status)
-                )
+    waiting = _holds(found, failed, known)
     writes = iter(range(MAX_WRITES))
     for project in found:
         statuses = {
@@ -170,6 +163,32 @@ async def reconcile(db: graph.Graph, store: tickets.TicketStore) -> None:
             LOGGER.exception(
                 'No merge checks for project %s', project.project_id
             )
+
+
+def _holds(
+    found: list[Project], failed: list[str], known: dict[str, dict[str, Row]]
+) -> dict[tuple[str, str], tuple[str, Status]]:
+    """The organization and status that hold each commit of a repository."""
+    # GitHub keeps one status for each commit of a repository, also when
+    # two pull requests, projects, or organizations have it: one that waits
+    # is enough. A fork is a different repository.
+    waiting: dict[tuple[str, str], tuple[str, Status]] = {}
+    for project in found:
+        for link, status in project.statuses.items():
+            if status.state == 'pending':
+                waiting.setdefault(
+                    (_repository(link), status.sha), (project.org_id, status)
+                )
+    # An organization that Imbi could not read still waits where it waited.
+    for org_id in failed:
+        for row in known.get(org_id, {}).values():
+            for link, value in row['sent'].items():
+                status = Status(*value)
+                if status.state == 'pending':
+                    waiting.setdefault(
+                        (_repository(link), status.sha), (org_id, status)
+                    )
+    return waiting
 
 
 def _repository(link: str) -> str:
@@ -310,9 +329,12 @@ async def _project(
         now - checked_at
         > (RECHECK_DONE if problem in (None, 'unsupported') else RECHECK)
     )
-    # A recheck sends each check again: GitHub can have lost one, for
-    # example when the project changes its GitHub App.
-    changed = [k for k, v in wanted.items() if due or old.get(k) != v]
+    # A recheck of a repository that requires the check sends each check
+    # again, each 6 hours: GitHub can have lost one, for example when the
+    # project changes its GitHub App. GitHub keeps at most 1000 statuses of
+    # a commit, so a repository with a problem does not get them again.
+    resend = due and problem is None
+    changed = [k for k, v in wanted.items() if resend or old.get(k) != v]
 
     async def save() -> None:
         async with db.pool.connection() as conn:

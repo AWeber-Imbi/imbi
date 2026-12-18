@@ -180,10 +180,8 @@ class MergeCheckTestCase(ProcessTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.open[PR.format(3)] = 'd' * 40
         # GitHub gets success, and Imbi asks once more before it forgets.
-        # A recheck sends each check again.
         self.assertEqual(
-            await self.sent(),
-            {OLD: 'success', NEW: 'success', 'd' * 40: 'success'},
+            await self.sent(), {NEW: 'success', 'd' * 40: 'success'}
         )
         self.handler.requires_status.assert_awaited()
         self.handler.requires_status.reset_mock()
@@ -198,6 +196,31 @@ class MergeCheckTestCase(ProcessTestCase):
         await self.sent()
         self.open[PR.format(3)] = 'd' * 40
         self.assertEqual(await self.sent(), {'d' * 40: 'success'})
+
+    async def test_a_required_check_is_sent_again(self) -> None:
+        self.handler.requires_status.return_value = 'required'
+        self.assertEqual(len(await self.sent()), 2)
+        self.assertEqual(await self.sent(), {})
+        async with self.graph.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.merge_checks SET checked_at = %s',
+                (
+                    datetime.datetime.now(datetime.UTC)
+                    - 2 * merge_checks.RECHECK_DONE,
+                ),
+            )
+        # GitHub can have lost a check, for example after an App change.
+        self.assertEqual(len(await self.sent()), 2)
+
+    def test_an_organization_that_failed_still_holds(self) -> None:
+        link = 'https://github.com/acme/web/pull/1'
+        sent = {link: [NEW, 'pending', 'LEADS-1 waits', None]}
+        holds = merge_checks._holds(
+            [], ['org-a'], {'org-a': {'p1': {'sent': sent}}}
+        )
+        self.assertEqual(
+            holds[('https://github.com/acme/web', NEW)][0], 'org-a'
+        )
 
     async def test_a_pull_request_that_did_not_sync_waits(self) -> None:
         await self.decide(self.lead, 'review')

@@ -792,7 +792,9 @@ also one that no ticket links. Then GitHub can require it:
 The **Process** tab shows a warning for each repository of the initiative where
 the default branch does not require the check, where the check has no source,
 and where the GitHub App of Imbi cannot set commit statuses. Imbi looks again
-each 10 minutes while a repository has a problem, and each 6 hours after.
+each 10 minutes while a repository has a problem, and each 6 hours after. A
+repository whose plugin cannot set commit statuses shows `unsupported`; Imbi
+looks at it again each 6 hours.
 
 Imbi checks only the default branch. A pull request to a different branch gets
 the status, but GitHub waits for it only when a rule of that branch requires it.
