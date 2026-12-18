@@ -4678,17 +4678,32 @@ class RunForTestCase(unittest.TestCase):
         )
 
     def test_memory_step_content_needs_memory_read(self) -> None:
-        steps = [{**self.STEPS[1], 'node_type': 'memory_read'}]
+        steps = [
+            {**self.STEPS[1], 'node_type': 'memory_read'},
+            # A later step that rendered the memory text.
+            {**self.STEPS[1], 'input': {'text': 'm'}, 'output': {'t': 'm'}},
+        ]
         auth = mock.Mock(is_admin=False, permissions={'ticket:read'})
         found = workflow_runs._run_for(auth, self.RUN, steps)
         self.assertIsNone(found['dedupe_key'])
-        self.assertIsNone(found['steps'][0]['output'])
+        for step in found['steps']:
+            self.assertIsNone(step['input'])
+            self.assertIsNone(step['output'])
         self.assertEqual(found['payload'], self.RUN['payload'])
         auth.permissions.add('memory:read')
         self.assertEqual(
             workflow_runs._run_for(auth, self.RUN, steps),
             {**self.RUN, 'steps': steps},
         )
+
+    def test_list_error_needs_memory_read(self) -> None:
+        run = {**self.RUN, 'error': self.QUOTED}
+        auth = mock.Mock(is_admin=False, permissions={'ticket:read'})
+        self.assertEqual(
+            workflow_runs._run_for(auth, run)['error'], 'invalid_params'
+        )
+        auth.permissions.add('memory:read')
+        self.assertEqual(workflow_runs._run_for(auth, run), run)
 
 
 class CheckInputsTestCase(unittest.TestCase):

@@ -1185,7 +1185,9 @@ def _run_for(
 
     A run with a ``memory_read`` or ``memory_edit`` step holds memory
     content: for a caller without ``memory:read``, remove the same
-    values. The payload stays, because it comes from the trigger.
+    values. The payload stays, because it comes from the trigger. A
+    list cannot see the memory steps, so for such a caller a list
+    keeps only the code of the run error of each run.
     """
     found = list(steps or [])
     from_task = run['origin_kind'] in (
@@ -1210,7 +1212,13 @@ def _run_for(
     if not memory_content and (
         can_read_tasks or (steps is not None and not task_content)
     ):
-        return run if steps is None else {**run, 'steps': found}
+        if steps is not None:
+            return {**run, 'steps': found}
+        # A list cannot see the memory steps: keep only the code of the
+        # run error for a caller without memory:read.
+        if _can_read_memory(auth):
+            return run
+        return {**run, 'error': _error_code(run['error'])}
     hidden = {**run, 'error': _error_code(run['error'])}
     if not task_content and not memory_content:
         return hidden
@@ -1694,7 +1702,8 @@ async def count_org_runs(
             )
         except Exception:
             LOGGER.exception('Could not read archived failed steps')
-    task_content = _can_read_tasks(auth)
+    # The counts cannot see the memory steps of a run.
+    task_content = _can_read_tasks(auth) and _can_read_memory(auth)
     groups: dict[tuple[typing.Any, ...], dict[str, typing.Any]] = {}
     for row in found:
         archived_id = row.pop('archived_id')
@@ -1811,7 +1820,8 @@ async def _with_failures(
     steps |= {
         str(r['id']): r['failed_step'] for r in found if r['failed_step']
     }
-    task_content = _can_read_tasks(auth)
+    # A list cannot see the memory steps of a run.
+    task_content = _can_read_tasks(auth) and _can_read_memory(auth)
     return [
         {
             **_run_for(auth, r),
