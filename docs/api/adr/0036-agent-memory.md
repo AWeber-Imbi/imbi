@@ -169,7 +169,9 @@ takes effect. The agent decides whether to merge the two.
   person started writes with trust `member`; a webhook run writes with
   `external`.
 - A tool for the Slack bot's assistant. "Remember that I am out
-  Friday" edits the speaker's own folder with trust `person`.
+  Friday" edits the speaker's own folder with trust `person`. The bot
+  and the assistant already get a tool for each imbi-api operation, as
+  the person who asks, so the memory API is this tool.
 - A Memory tab on every person, project, team, and organization page:
   the files, edit in place, the history with the author and trust of
   each revision, and revert.

@@ -73,6 +73,8 @@ from imbi.common.workflows.registry import (
     get_ticket,
     http,
     llm_call,
+    memory_edit,
+    memory_read,
     model_decision,
     release,
     rollback,
@@ -451,6 +453,8 @@ class Executors:
                 return await self._llm_call(call)
             case 'search_logs':
                 return await self._search_logs(call)
+            case 'memory_read' | 'memory_edit':
+                return await self._memory(call)
             case 'http':
                 return await self._http(call)
             case other:
@@ -751,6 +755,35 @@ class Executors:
         else:
             port = 0
         return Outcome(output=result, port=port, reached_api=True)
+
+    async def _memory(self, call: Call) -> Outcome:
+        """Read or edit memory. What imbi-api does not find, or refuses,
+        takes the second port."""
+        reads = call.node.type == 'memory_read'
+        path = (
+            _params(memory_read.Params, call).path
+            if reads
+            else _params(memory_edit.Params, call).path
+        )
+        try:
+            result = await self._ticket_step(
+                call,
+                'memory-read' if reads else 'memory-edit',
+                **(
+                    {}
+                    if reads
+                    else {'headers': {'Idempotency-Key': call.idempotency_key}}
+                ),
+            )
+        except StepError as e:
+            if e.code not in ('memory_not_found', 'memory_refused'):
+                raise
+            output: dict[str, typing.Any] = {'path': path}
+            if isinstance(e.detail, dict) and not reads:
+                detail = typing.cast('dict[str, typing.Any]', e.detail)
+                output['message'] = detail.get('message')
+            return Outcome(output=output, port=1, reached_api=True)
+        return Outcome(output=result or {}, reached_api=True)
 
     async def _create_ticket(self, call: Call) -> Outcome:
         _params(create_ticket.Params, call)

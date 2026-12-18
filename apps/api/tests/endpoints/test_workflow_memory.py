@@ -1,0 +1,208 @@
+"""Tests for the routes of the memory_read and memory_edit steps."""
+
+import typing
+import uuid
+from unittest import mock
+
+import httpx
+from psycopg.types import json as pg_json
+
+from apps.api.tests.endpoints import test_workflow_runs
+from imbi.api import memory, models, workflows
+from imbi.api.auth import organizations, permissions
+from imbi.common.graph import embeddings
+
+TEXT = '---\ntype: Reference\ndescription: Sample.\n---\n\nOne\n'
+
+
+class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
+    """A run of a workflow whose step ``make`` the tests write."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        await memory.initialize()
+        self.addAsyncCleanup(self._purge)
+        patcher = mock.patch.object(
+            embeddings,
+            'embed',
+            lambda texts, _=None: [[1.0] + [0.0] * 383] * len(texts),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        engine = permissions.AuthContext(
+            service_account=models.ServiceAccount(
+                slug='imbi-workflows', display_name='Imbi Workflows'
+            ),
+            auth_method='client_credentials',
+        )
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = lambda: engine
+        overrides[organizations.member_org_id] = lambda: self.org
+        self.slug = f'mem-{uuid.uuid4().hex[:8]}'
+        self.agent = 'triage'
+        await self.store.create(
+            self.org,
+            self.slug,
+            workflows.Definition(
+                name='Notes',
+                description='',
+                owner_team_id=self.team,
+                graph={
+                    'nodes': [
+                        test_workflow_runs._node('start', 'manual'),
+                        test_workflow_runs._node('make', 'memory_read'),
+                    ],
+                    'edges': [
+                        {'source': 'start', 'port': 0, 'target': 'make'}
+                    ],
+                },
+                settings={},
+                validation={'issues': []},
+                author=self.email,
+            ),
+        )
+        await self.store.activate(self.org, self.slug, 1, self.email, [])
+        await self.new_run()
+
+    async def new_run(
+        self,
+        origin_kind: str = 'human',
+        origin: dict[str, typing.Any] | None = None,
+    ) -> None:
+        workflow = await self.store.get(self.org, self.slug)
+        assert workflow is not None
+        run, _ = await self.runs.create(
+            workflows.NewRun(
+                organization_id=self.org,
+                workflow_id=workflow['id'],
+                version=1,
+                trigger_node_id='start',
+                origin_kind=origin_kind,
+                origin_id=self.email,
+                origin=origin or {'kind': 'human', 'user': self.email},
+                idempotency_key=None,
+                payload={},
+                concurrency_key=None,
+                activated_by=self.email,
+            )
+        )
+        self.run_id = str(run['id'])
+        self.step_url = (
+            f'{self.base}/{self.slug}/runs/{self.run_id}/steps/make/'
+        )
+
+    async def _purge(self) -> None:
+        async with self.pool.connection() as conn:
+            await memory.purge(conn, self.org, '')
+
+    async def call(
+        self,
+        node_type: str,
+        key: str | None = None,
+        route: str | None = None,
+        **params: typing.Any,
+    ) -> httpx.Response:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM workflow_runtime.step_runs WHERE run_id = %s',
+                (self.run_id,),
+            )
+            await conn.execute(
+                'INSERT INTO workflow_runtime.step_runs (run_id, node_id,'
+                ' node_key, node_type, title, status, input)'
+                " VALUES (%s, 'make', 'make', %s, 'Make', 'running', %s)",
+                (self.run_id, node_type, pg_json.Jsonb(params)),
+            )
+        return await self.client.post(
+            self.step_url + (route or node_type.replace('_', '-')),
+            headers={'Idempotency-Key': key or uuid.uuid4().hex},
+        )
+
+    async def edit(self, **params: typing.Any) -> dict[str, typing.Any]:
+        response = await self.call('memory_edit', **params)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    async def refused(self, node_type: str, **params: typing.Any) -> str:
+        response = await self.call(node_type, **params)
+        self.assertEqual(response.status_code, 422, response.text)
+        detail = response.json()['detail']
+        self.assertIn(detail['error'], ('memory_refused', 'memory_not_found'))
+        return detail['message']
+
+    async def trust(self, path: str) -> str:
+        row = await memory.read(self.graph, self.org, path)
+        assert row is not None
+        self.assertEqual(row['source']['run'], self.run_id)
+        return row['trust']
+
+    async def test_edits(self) -> None:
+        path = 'org/a.md'
+        done = await self.edit(command='create', path=path, file_text=TEXT)
+        self.assertEqual((done['path'], done['version']), (path, 1))
+        self.assertEqual(await self.trust(path), 'member')
+        # A repeat of the call changes nothing.
+        for _ in range(2):
+            response = await self.call(
+                'memory_edit',
+                key=f'{self.run_id}:insert',
+                command='insert',
+                path=path,
+                insert_line=6,
+                insert_text='Two',
+            )
+            self.assertEqual(response.json()['version'], 2, response.text)
+        await self.edit(
+            command='str_replace', path=path, old_str='One', new_str='1'
+        )
+        found = (await self.call('memory_read', path=path)).json()
+        self.assertTrue(found['content'].endswith('\n1\nTwo\n'))
+        self.assertEqual(found['version'], 3)
+        await self.edit(command='delete', path=path)
+        self.assertIn('no file', await self.refused('memory_read', path=path))
+
+    async def test_reads(self) -> None:
+        await self.edit(command='create', path='org/a.md', file_text=TEXT)
+        listed = (await self.call('memory_read', path='org/')).json()
+        self.assertEqual(listed['files'][0]['description'], 'Sample.')
+        self.assertIsNone(listed['files'][0]['text'])
+        found = (await self.call('memory_read', query='one')).json()
+        self.assertIn('One', found['files'][0]['text'])
+        await self.refused('memory_read', path='projects/none/')
+        await self.refused('memory_read', path='people/')
+
+    async def test_only_the_run_of_a_person_is_not_external(self) -> None:
+        for n, kind in enumerate(('webhook', 'workflow', 'schedule')):
+            await self.new_run(kind, {'kind': kind})
+            path = f'org/{n}.md'
+            await self.edit(command='create', path=path, file_text=TEXT)
+            self.assertEqual(await self.trust(path), 'external')
+
+    async def test_refusals(self) -> None:
+        for path in (
+            f'people/{self.email}/preferences.md',
+            f'agents/{self.agent}/a.md',
+        ):
+            await self.refused(
+                'memory_edit', command='create', path=path, file_text=TEXT
+            )
+        self.assertIn(
+            'credential',
+            await self.refused(
+                'memory_edit',
+                command='create',
+                path='org/a.md',
+                file_text=TEXT + 'password=hunter2',
+            ),
+        )
+        await self.refused('memory_edit', command='delete', path='org/a.md')
+        await self.edit(command='create', path='org/a.md', file_text=TEXT)
+        await self.refused(
+            'memory_edit', command='create', path='org/a.md', file_text=TEXT
+        )
+
+    async def test_another_step_type(self) -> None:
+        response = await self.call(
+            'memory_read', route='memory-edit', path='org/'
+        )
+        self.assertEqual(response.status_code, 409)

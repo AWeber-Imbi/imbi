@@ -70,6 +70,7 @@ from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import (
     http_calls,
     manual,
+    memory_steps,
     ticket_steps,
     ticket_trigger,
 )
@@ -86,6 +87,8 @@ from imbi.common.workflows.registry import create_ticket as create_step
 from imbi.common.workflows.registry import email as email_step
 from imbi.common.workflows.registry import get_ticket as get_step
 from imbi.common.workflows.registry import http as http_step
+from imbi.common.workflows.registry import memory_edit as edit_memory_step
+from imbi.common.workflows.registry import memory_read as read_memory_step
 from imbi.common.workflows.registry import run_swarm as run_swarm_step
 from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import slack as slack_step
@@ -2538,6 +2541,83 @@ async def get_step_ticket(
         )
     params = get_step.Params.model_validate(step['input'])
     return await ticket_steps.read(db, tasks, org_id, params.ticket)
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/memory-read',
+    response_model=read_memory_step.Output,
+)
+async def read_step_memory(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    _auth: EngineAuth,
+) -> dict[str, typing.Any]:
+    """Read memory for a running memory_read step. Engine only.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a running memory_read step.
+        422: ``memory_not_found``: no such file or folder, or the search
+            found nothing.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != read_memory_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running memory_read step',
+        )
+    params = read_memory_step.Params.model_validate(step['input'])
+    return await memory_steps.read(db, org_id, params)
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/memory-edit',
+    response_model=edit_memory_step.Output,
+)
+async def edit_step_memory(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    auth: EngineAuth,
+    idempotency_key: IdempotencyKey,
+) -> dict[str, typing.Any]:
+    """Edit memory for a running memory_edit step. Engine only.
+
+    A repeat with the same ``Idempotency-Key`` returns the first result
+    and changes nothing.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a running memory_edit step, or a call with
+            this key did not finish (``outcome_unknown``).
+        422: ``memory_refused``: the edit is not valid.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != edit_memory_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running memory_edit step',
+        )
+    params = edit_memory_step.Params.model_validate(step['input'])
+    run = await _run(runs, await _workflow(store, org_id, slug), run_id)
+
+    async def call() -> dict[str, typing.Any]:
+        return await memory_steps.edit(db, org_id, slug, run, params)
+
+    return await runs.once(
+        auth.principal_name, 'step-memory-edit', idempotency_key, call
+    )
 
 
 @workflow_runs_router.post(

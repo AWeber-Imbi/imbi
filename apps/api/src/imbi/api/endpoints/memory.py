@@ -227,7 +227,12 @@ def _not_found(path: str) -> fastapi.HTTPException:
 async def list_memory(
     org_id: OrgId, db: graph.Pool, auth: Auth, folder: Folder = ''
 ) -> dict[str, typing.Any]:
-    """List the memory files of a folder, with its index."""
+    """List the memory files of a folder, with its index.
+
+    Memory is what Imbi remembers about people (``people/<email>/``),
+    projects (``projects/<slug>/``), teams (``teams/<slug>/``), and the
+    organization (``org/``).
+    """
     with _http_errors():
         folder = _readable(auth, files.check_folder(folder))
         found = await memory.listing(db, org_id, [folder])
@@ -260,6 +265,17 @@ async def write_memory_file(
     data: MemoryFileWrite,
 ) -> dict[str, typing.Any]:
     """Create a memory file, or replace its content.
+
+    Use this when a person asks you to remember something, for example
+    "remember that I am out Friday". What is about that person goes in
+    ``people/<email>/``, and how to contact them goes in
+    ``people/<email>/preferences.md``. List the folder first, and add to
+    the file for the topic before you make a new one.
+
+    The content starts with YAML frontmatter between ``---`` lines, with
+    ``type`` (such as ``Reference``, ``Playbook``, or ``Preference``) and
+    ``description`` (one sentence). A line that ends with
+    ``(until 2027-01-31)`` is removed after that date.
 
     Do not write secrets: an edit with text that looks like a credential
     is refused.

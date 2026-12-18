@@ -216,7 +216,9 @@ class FakeApi:
             return self.plugin_step
         if path.endswith('/http'):
             return self.http_step
-        if path.endswith(('/get-ticket', '/update-ticket')):
+        if path.endswith(
+            ('/get-ticket', '/update-ticket', '/memory-read', '/memory-edit')
+        ):
             return self.ticket_step
         if path.endswith('/create-ticket'):
             return self.create_ticket
@@ -1565,6 +1567,31 @@ class CrashTestCase(EngineTestCase):
         )
         self.assertEqual(step['port'], 1)
         self.assertEqual(step['output'], {'task_id': 'T-9'})
+
+    async def test_memory_steps(self) -> None:
+        edit = {'command': 'delete', 'path': 'org/a.md'}
+        for kind, params, error in (
+            ('memory_read', {'path': 'org/a.md'}, 'memory_not_found'),
+            ('memory_edit', edit, 'memory_refused'),
+        ):
+            with self.subTest(kind):
+                output = {'path': 'org/a.md', 'version': 1}
+                step = await self._ticket_run(
+                    kind, params, httpx.Response(200, json=output)
+                )
+                self.assertEqual((step['port'], step['output']), (0, output))
+                step = await self._ticket_run(
+                    kind,
+                    params,
+                    httpx.Response(
+                        422,
+                        json={'detail': {'error': error, 'message': 'No.'}},
+                    ),
+                )
+                self.assertEqual(step['port'], 1)
+        self.assertEqual(
+            step['output'], {'path': 'org/a.md', 'message': 'No.'}
+        )
 
     async def test_update_ticket_ports(self) -> None:
         for handed_off, port in ((None, 0), (True, 0), (False, 1)):

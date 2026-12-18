@@ -1,0 +1,97 @@
+"""The reads and the edits of the ``memory_read`` and ``memory_edit``
+workflow steps (ADR 0036)."""
+
+import typing
+
+import fastapi
+
+from imbi.api import memory
+from imbi.api.memory import commands, files
+from imbi.common import graph
+from imbi.common.workflows.registry import memory_edit, memory_read
+
+_SEARCH_LIMIT = 10
+
+#: Not ``agents/``: these are the working files of one agent.
+_WRITE = ('people/', 'projects/', 'teams/', 'org/')
+
+
+def _refused(error: str, message: str) -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=422, detail={'error': error, 'message': message}
+    )
+
+
+async def read(
+    db: graph.Graph, org_id: str, params: memory_read.Params
+) -> dict[str, typing.Any]:
+    """Return the output of a ``memory_read`` step.
+
+    Raises:
+        422: ``memory_not_found``.
+
+    """
+    try:
+        path = files.check_folder(params.path)
+        if params.query:
+            found = await memory.search(
+                db, org_id, [path], params.query, _SEARCH_LIMIT
+            )
+            found = [row | {'text': row['chunk_text']} for row in found]
+        elif path.endswith('.md'):
+            row = await memory.read(db, org_id, path)
+            if row is None:
+                raise files.Invalid(f'There is no file {path}')
+            return row
+        else:
+            found = await memory.listing(db, org_id, [path])
+    except files.Invalid as err:
+        raise _refused('memory_not_found', str(err)) from err
+    if not found:
+        raise _refused('memory_not_found', 'Nothing found')
+    return {'path': path, 'files': found}
+
+
+async def edit(
+    db: graph.Graph,
+    org_id: str,
+    slug: str,
+    run: dict[str, typing.Any],
+    params: memory_edit.Params,
+) -> dict[str, typing.Any]:
+    """Make the edit of a ``memory_edit`` step and return its output.
+
+    Raises:
+        422: ``memory_refused``.
+
+    """
+    access = commands.Access(
+        org_id,
+        memory.Author(
+            slug,
+            # A child run and a run that a ticket started can have text
+            # from a webhook, so only a run of a person is not external.
+            'member' if run['origin_kind'] == 'human' else 'external',
+            {'kind': 'workflow', 'workflow': slug, 'run': str(run['id'])},
+        ),
+        read=('',),
+        write=_WRITE,
+    )
+    command = commands.Command.model_validate(params.model_dump())
+    if params.command != 'create':
+        # A step has no view before it, so it edits the file as it is.
+        try:
+            row = await memory.read(db, org_id, params.path)
+        except files.Invalid as err:
+            raise _refused('memory_refused', str(err)) from err
+        if row is None:
+            raise _refused('memory_refused', f'There is no file {params.path}')
+        command.version = row['version']
+    result = await commands.run(db, access, command)
+    if result.error:
+        raise _refused('memory_refused', result.text)
+    return {
+        'path': result.path,
+        'version': result.version,
+        'message': result.text,
+    }
