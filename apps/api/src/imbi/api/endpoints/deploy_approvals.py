@@ -101,5 +101,5 @@ async def approve_deploy(
         override=override,
     )
     return await deploy_approvals.approve(
-        db, org_id, project_id, approval, team.since
+        db, org_slug, org_id, project_id, approval, team.since
     )

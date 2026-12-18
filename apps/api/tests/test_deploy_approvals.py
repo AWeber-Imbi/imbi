@@ -37,6 +37,7 @@ class DeployApprovalTestCase(ProcessTestCase):
             {'email': self.email},
             ['id'],
         )
+        await deploy_approvals.stamp_join_times(self.graph)
         for name in ('resolve_sha', 'one_commit'):
             patcher = mock.patch.object(
                 release_periods, name, mock.AsyncMock(return_value=SHA)
@@ -331,3 +332,271 @@ class DeployApprovalTestCase(ProcessTestCase):
         )
         self.assertEqual(response.status_code, 403, response.text)
         self.assertIn('person', response.text)
+
+    async def test_a_team_that_approves_stays(self) -> None:
+        self.permissions |= {'team:update', 'team:delete'}
+        url = f'/organizations/{self.org}/teams/ops'
+        response = await self.client.patch(
+            url, json=[{'op': 'replace', 'path': '/slug', 'value': 'ops2'}]
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('production', response.text)
+        response = await self.client.delete(url)
+        self.assertEqual(response.status_code, 409, response.text)
+        response = await self.client.delete(
+            f'/organizations/{self.org}/teams/security'
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+
+    async def test_only_a_person_changes_the_approvers(self) -> None:
+        self.as_account('team:update')
+        teams = f'/organizations/{self.org}/teams'
+        response = await self.client.post(
+            f'{teams}/ops/members', json={'email': self.email}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('person', response.text)
+        response = await self.client.delete(
+            f'{teams}/ops/members/{self.email}'
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('person', response.text)
+        response = await self.client.post(
+            f'{teams}/security/members', json={'email': self.email}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+
+    async def test_a_member_who_leaves_voids_the_approval(self) -> None:
+        self.permissions |= {'team:update'}
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.check(), SHA)
+        response = await self.client.delete(
+            f'/organizations/{self.org}/teams/ops/members/{self.email}'
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+
+    async def test_a_deleted_user_approves_nothing(self) -> None:
+        self.assertEqual(await self.approve(), 201)
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) DETACH DELETE u'
+            ' RETURN 1 AS done',
+            {'email': self.email},
+            ['done'],
+        )
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+
+    async def test_an_approval_that_stopped_counting_is_replaced(
+        self,
+    ) -> None:
+        self.assertEqual(await self.approve(), 201)
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            ' DELETE m RETURN 1 AS done',
+            {'email': self.email},
+            ['done'],
+        )
+        self.permissions |= {'initiative:override'}
+        response = await self.client.post(
+            self.approvals_url(),
+            json={
+                'environment': 'production',
+                'committish': SHA,
+                'reason': 'The approver left',
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertTrue(response.json()['override'])
+        self.assertEqual(await self.check(), SHA)
+
+    async def test_a_member_who_joins_again_approves_again(self) -> None:
+        self.permissions |= {'team:update'}
+        self.assertEqual(await self.approve(), 201)
+        teams = f'/organizations/{self.org}/teams/ops/members'
+        response = await self.client.delete(f'{teams}/{self.email}')
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.client.post(teams, json={'email': self.email})
+        self.assertEqual(response.status_code, 201, response.text)
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.check(), SHA)
+
+    async def test_a_later_write_keeps_an_override(self) -> None:
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            ' DELETE m RETURN 1 AS done',
+            {'email': self.email},
+            ['done'],
+        )
+        self.permissions |= {'initiative:override'}
+        self.assertEqual(await self.approve(reason='Urgent'), 201)
+        # A member's write that read no row before the override stored.
+        with mock.patch.object(
+            deploy_approvals, '_counting', mock.AsyncMock(return_value=[])
+        ):
+            response = await self.client.post(
+                self.approvals_url(),
+                json={
+                    'environment': 'production',
+                    'committish': SHA,
+                    'reason': 'Again',
+                },
+            )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['reason'], 'Urgent')
+
+    async def test_a_locked_team_refuses_at_once(self) -> None:
+        self.permissions |= {'team:delete'}
+        async with deploy_approvals.team_lock(
+            self.graph, self.org, 'security'
+        ):
+            response = await self.client.delete(
+                f'/organizations/{self.org}/teams/security'
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('in progress', response.text)
+
+    async def test_a_repeated_add_keeps_the_membership(self) -> None:
+        self.permissions |= {'team:update'}
+        self.assertEqual(await self.approve(), 201)
+        response = await self.client.post(
+            f'/organizations/{self.org}/teams/ops/members',
+            json={'email': self.email},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(await self.check(), SHA)
+
+    async def test_an_unchanged_team_is_not_checked(self) -> None:
+        await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            " SET e.approval_team = 'gone' RETURN e.slug AS slug",
+            {},
+            ['slug'],
+        )
+        async with deploy_approvals.team_lock(self.graph, self.org, 'gone'):
+            response = await self.client.patch(
+                f'/organizations/{self.org}/environments/production',
+                json=[{'op': 'add', 'path': '/description', 'value': 'Live'}],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_an_approval_saved_while_absent_does_not_count(
+        self,
+    ) -> None:
+        self.permissions |= {'team:update'}
+        members = f'/organizations/{self.org}/teams/ops/members'
+        response = await self.client.delete(f'{members}/{self.email}')
+        self.assertEqual(response.status_code, 204, response.text)
+        # An approval that passed the member check before the removal.
+        team = await deploy_approvals.team_of(
+            self.graph, self.org, 'production'
+        )
+        assert team is not None
+        await deploy_approvals.approve(
+            self.graph,
+            self.org,
+            self.org,
+            self.project_id,
+            deploy_approvals.DeployApproval(
+                environment='production',
+                sha=SHA,
+                team='ops',
+                approved_by=self.email,
+                reason=None,
+                override=False,
+            ),
+            team.since,
+        )
+        response = await self.client.post(members, json={'email': self.email})
+        self.assertEqual(response.status_code, 201, response.text)
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+
+    async def test_a_repeated_add_finishes_the_join_time(self) -> None:
+        self.permissions |= {'team:update'}
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            " SET m.since = '9999-12-31T00:00:00+00:00'"
+            ' RETURN m.since AS since',
+            {'email': self.email},
+            ['since'],
+        )
+        response = await self.client.post(
+            f'/organizations/{self.org}/teams/ops/members',
+            json={'email': self.email},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.check(), SHA)
+
+    async def test_a_stale_add_keeps_the_new_join_time(self) -> None:
+        self.permissions |= {'team:update'}
+        members = f'/organizations/{self.org}/teams/ops/members'
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            " SET m.since = '9999-12-31T00:00:00+00:00'"
+            ' RETURN m.since AS since',
+            {'email': self.email},
+            ['since'],
+        )
+        real_now = deploy_approvals.database_now
+        early = await real_now(self.graph)
+
+        async def replaced(*_: object) -> object:
+            # The person leaves and joins again after the stale add
+            # marked the membership, and approves while away.
+            await self.graph.execute(
+                'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+                ' DELETE m RETURN 1 AS done',
+                {'email': self.email},
+                ['done'],
+            )
+            await self.graph.execute(
+                "MATCH (u:User {{email: {email}}}), (t:Team {{id: 'ops'}})"
+                " CREATE (u)-[:MEMBER_OF {{since: '9999-12-31T00:00:00"
+                "+00:00'}}]->(t) RETURN 1 AS done",
+                {'email': self.email},
+                ['done'],
+            )
+            return early
+
+        with mock.patch.object(deploy_approvals, 'database_now', replaced):
+            response = await self.client.post(
+                members, json={'email': self.email}
+            )
+        self.assertEqual(response.status_code, 201, response.text)
+        found = await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            ' RETURN m.since AS since',
+            {'email': self.email},
+            ['since'],
+        )
+        self.assertEqual(
+            graph.parse_agtype(found[0]['since']),
+            '9999-12-31T00:00:00+00:00',
+        )
+
+    async def test_a_membership_with_no_time_gets_one(self) -> None:
+        self.assertEqual(await self.approve(), 201)
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            ' REMOVE m.since RETURN m AS m',
+            {'email': self.email},
+            ['m'],
+        )
+        # Fails closed before the stamp: no time approves nothing.
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+        self.assertGreaterEqual(
+            await deploy_approvals.stamp_join_times(self.graph), 1
+        )
+        # The approval from before the stamp still does not count.
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+        self.assertEqual(await self.approve(), 201)
+        # A second run does not change a membership that has a time.
+        await deploy_approvals.stamp_join_times(self.graph)
+        self.assertEqual(await self.check(), SHA)

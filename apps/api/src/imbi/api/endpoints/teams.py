@@ -4,12 +4,14 @@ import contextlib
 import datetime
 import logging
 import typing
+import uuid
 from collections import abc
 
 import fastapi
+import psycopg
 import pydantic
 
-from imbi.api import teams
+from imbi.api import deploy_approvals, teams
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import props_template, set_clause
@@ -253,6 +255,7 @@ async def _persist_team(
     existing_created_at: str | None,
     request: fastapi.Request,
     db: graph.Pool,
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> dict[str, typing.Any]:
     """Validate, stamp timestamps, and persist a team to the graph.
 
@@ -317,6 +320,7 @@ async def _persist_team(
             update_query,
             params,
             columns=['t', 'o', 'project_count', 'member_count'],
+            conn=conn,
         )
 
     if not updated:
@@ -335,6 +339,91 @@ async def _persist_team(
         request, org_slug, slug, pc or 0, mc or 0
     )
     return team_data
+
+
+async def _assert_approves_nothing(
+    db: graph.Pool,
+    org_slug: str,
+    slug: str,
+    action: str,
+    conn: psycopg.AsyncConnection[typing.Any] | None,
+) -> None:
+    """Refuse to rename or delete a team that approves deploys: a team
+    made later with the old slug would get the right to approve."""
+    environments = await deploy_approvals.environments_of(
+        db, org_slug, slug, conn
+    )
+    if environments:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=(
+                f'Cannot {action} the team {slug!r}: it approves each '
+                f'deploy to {", ".join(environments)}. Set another '
+                'Approval Team on these environments first.'
+            ),
+        )
+
+
+_NOT_YET = '9999-12-31T00:00:00+00:00'
+
+_MEMBERSHIP: typing.LiteralString = (
+    'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team {{slug: {slug}}})'
+    '-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
+)
+
+
+async def _set_join_time(db: graph.Pool, params: dict[str, str]) -> None:
+    """Set the join time of a membership that does not have one yet.
+
+    The request first marks the membership with its own token, and then
+    reads the time, after the mark commits. An approval that started
+    before then, while the person was not a member, was made before the
+    join time and does not count. The time goes only to the membership
+    with the token: a membership made again after this request marked
+    the old one keeps its own time. A retry finishes a membership that a
+    request before it did not finish."""
+    token = uuid.uuid4().hex
+    marked = await db.execute(
+        _MEMBERSHIP + ' WHERE m.since = {not_yet} SET m.pending = {token}'
+        ' RETURN m.pending AS pending',
+        params | {'not_yet': _NOT_YET, 'token': token},
+        ['pending'],
+    )
+    if not marked:
+        return
+    since = await deploy_approvals.database_now(db)
+    await db.execute(
+        _MEMBERSHIP + ' WHERE m.pending = {token}'
+        ' SET m.since = {since} REMOVE m.pending RETURN m.since AS since',
+        params | {'token': token, 'since': since.isoformat()},
+        ['since'],
+    )
+
+
+@contextlib.asynccontextmanager
+async def _member_change(
+    db: graph.Pool,
+    org_slug: str,
+    slug: str,
+    auth: permissions.AuthContext,
+) -> abc.AsyncGenerator[psycopg.AsyncConnection[typing.Any] | None]:
+    """Only a person can change the members of a team that approves
+    deploys, because its members can approve. Only a service account can
+    be refused, so only it takes the lock of the team. Yields the
+    connection for the change."""
+    person = deploy_approvals.is_person(auth)
+    async with deploy_approvals.team_lock(
+        db, org_slug, None if person else slug
+    ) as conn:
+        if not person and await deploy_approvals.environments_of(
+            db, org_slug, slug, conn
+        ):
+            deploy_approvals.assert_person(
+                auth,
+                f'Only a person can change the members of {slug!r}: it '
+                'approves deploys',
+            )
+        yield conn
 
 
 @teams_router.patch('/{slug}')
@@ -362,7 +451,8 @@ async def patch_team(
     Raises:
         400: Invalid patch, read-only path, or validation error.
         404: Team not found.
-        409: Slug conflict.
+        409: Slug conflict, or a rename of a team that approves
+            deploys.
         422: Patch test operation failed.
 
     """
@@ -396,17 +486,23 @@ async def patch_team(
     patched.pop('organization', None)
     if 'slug' not in patched:
         patched['slug'] = slug
-
-    return await _persist_team(
-        slug,
-        org_slug,
-        dynamic_model,
-        existing_org,
-        patched,
-        existing.get('created_at'),
-        request,
-        db,
-    )
+    renamed = patched['slug'] != slug
+    async with deploy_approvals.team_lock(
+        db, org_slug, slug if renamed else None
+    ) as conn:
+        if renamed:
+            await _assert_approves_nothing(db, org_slug, slug, 'rename', conn)
+        return await _persist_team(
+            slug,
+            org_slug,
+            dynamic_model,
+            existing_org,
+            patched,
+            existing.get('created_at'),
+            request,
+            db,
+            conn,
+        )
 
 
 @teams_router.delete('/{slug}', status_code=204)
@@ -427,6 +523,7 @@ async def delete_team(
 
     Raises:
         404: Team not found
+        409: The team approves deploys.
 
     """
     query = """
@@ -436,11 +533,14 @@ async def delete_team(
     DETACH DELETE t
     RETURN id, o.id AS org_id
     """
-    records = await db.execute(
-        query,
-        {'slug': slug, 'org_slug': org_slug},
-        ['id', 'org_id'],
-    )
+    async with deploy_approvals.team_lock(db, org_slug, slug) as conn:
+        await _assert_approves_nothing(db, org_slug, slug, 'delete', conn)
+        records = await db.execute(
+            query,
+            {'slug': slug, 'org_slug': org_slug},
+            ['id', 'org_id'],
+            conn=conn,
+        )
 
     if not records:
         raise fastapi.HTTPException(
@@ -630,6 +730,7 @@ async def add_team_member(
 
     Raises:
         400: Missing email
+        403: A service account changes a team that approves deploys.
         404: User or team not found
 
     """
@@ -639,19 +740,29 @@ async def add_team_member(
             status_code=400,
             detail='email is required',
         )
-
-    query = """
+    match = """
     MATCH (u:User {{email: {email}}}),
           (t:Team {{slug: {slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
-    MERGE (u)-[:MEMBER_OF]->(t)
-    RETURN u, t
     """
-    records = await db.execute(
-        query,
-        {'email': email, 'slug': slug, 'org_slug': org_slug},
-        columns=['u', 't'],
-    )
+    params = {'email': email, 'slug': slug, 'org_slug': org_slug}
+    async with _member_change(db, org_slug, slug, auth) as conn:
+        # A new membership first gets a join time in the future, so no
+        # approval of the person counts. A membership that is there
+        # does not change.
+        await db.execute(
+            match + ' WHERE NOT EXISTS((u)-[:MEMBER_OF]->(t))'
+            ' CREATE (u)-[:MEMBER_OF {{since: {since}}}]->(t)'
+            ' RETURN u.email AS email',
+            params | {'since': _NOT_YET},
+            ['email'],
+            conn=conn,
+        )
+        records = await db.execute(
+            match + ' RETURN u, t', params, columns=['u', 't'], conn=conn
+        )
+    if records:
+        await _set_join_time(db, params)
 
     if not records:
         raise fastapi.HTTPException(
@@ -683,6 +794,7 @@ async def remove_team_member(
         email: Email of the user to remove.
 
     Raises:
+        403: A service account changes a team that approves deploys.
         404: Membership not found
 
     """
@@ -693,11 +805,13 @@ async def remove_team_member(
     DELETE m
     RETURN m
     """
-    records = await db.execute(
-        query,
-        {'email': email, 'slug': slug, 'org_slug': org_slug},
-        columns=['m'],
-    )
+    async with _member_change(db, org_slug, slug, auth) as conn:
+        records = await db.execute(
+            query,
+            {'email': email, 'slug': slug, 'org_slug': org_slug},
+            columns=['m'],
+            conn=conn,
+        )
 
     if not records:
         raise fastapi.HTTPException(

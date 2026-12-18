@@ -128,6 +128,10 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    with a line that names the workflow and links to the run. Text written
    in Slack mrkdwn renders differently: `*bold*` is now italic, so change
    it to `**bold**`.
+9. At each start, imbi-api gives each team membership that has no join time
+   the time of the start. After the deploy, the approvals of team members
+   from before the upgrade do not count: the members must approve the
+   pending commits again.
 
 8. After you deploy, run `imbi-api setup-permissions`. It adds the
    permissions of agent memory (ADR 0036). Each person role can view

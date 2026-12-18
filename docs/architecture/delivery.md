@@ -128,6 +128,16 @@ The approval applies to all work, also a deploy with no ticket.
 - An approval is for one commit and one team. Only approvals made
   since a person last set the team count, so a commit needs a new
   approval after each change of the team, also back to a team before.
+- A team that approves deploys cannot be renamed or deleted (409).
+  Set another Approval Team on its environments first.
+- Only a person can add or remove a member of a team that approves
+  deploys. The approval of a member counts only while that person is
+  still a member, and only when it was made after the person joined:
+  after a person leaves the team, joins it again or is deleted, the
+  commits that the person approved need a new approval. An override
+  of an administrator counts also after a later approval of a member.
+  A membership with no join time approves nothing; at each start,
+  imbi-api gives it the time of the start.
 - A promote whose build adds one commit (the version bump) on top of
   the approved commit ships. A build with more commits is refused.
 - The Deployments tab opens the approval from

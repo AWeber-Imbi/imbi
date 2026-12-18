@@ -5,6 +5,7 @@ import logging
 import typing
 
 import fastapi
+import psycopg
 import pydantic
 
 from imbi.api import deploy_approvals, release_periods
@@ -36,21 +37,26 @@ def _environment_relationships(
     }
 
 
-async def _assert_team(db: graph.Pool, org_slug: str, team: str) -> None:
-    """The Approval Team must be a team of the organization."""
-    if not await deploy_approvals.team_exists(db, org_slug, team):
+async def _assert_team(
+    db: graph.Pool,
+    org_slug: str,
+    team: str | None,
+    conn: psycopg.AsyncConnection[typing.Any] | None,
+) -> None:
+    """The Approval Team, when set, must be a team of the
+    organization."""
+    if team and not await deploy_approvals.team_exists(
+        db, org_slug, team, conn
+    ):
         raise fastapi.HTTPException(
             status_code=400, detail=f'No team {team!r} in this organization'
         )
 
 
 def _person_sets_approval(auth: permissions.AuthContext) -> None:
-    """Only a person can change who approves each deploy (J24)."""
-    if auth.user is None or auth.user.is_service_account:
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Only a person can change the approval team',
-        )
+    deploy_approvals.assert_person(
+        auth, 'Only a person can change the approval team'
+    )
 
 
 @environments_router.post('/', status_code=201)
@@ -85,12 +91,9 @@ async def create_environment(
     payload.pop('organization_slug', None)
     payload.pop('organization', None)
     payload.pop('approval_team_since', None)  # Only Imbi sets it.
-    if payload.get('approval_team'):
+    team = payload.get('approval_team')
+    if team:
         _person_sets_approval(auth)
-        await _assert_team(db, org_slug, payload['approval_team'])
-        payload['approval_team_since'] = await deploy_approvals.database_now(
-            db
-        )
 
     dynamic_model = await blueprints.get_model(
         db,
@@ -135,11 +138,15 @@ async def create_environment(
     with conflict_on_unique_violation(
         f'Environment with slug {props["slug"]!r} already exists',
     ):
-        records = await db.execute(
-            query,
-            params,
-            columns=['e', 'o'],
-        )
+        async with deploy_approvals.team_lock(db, org_slug, team) as conn:
+            await _assert_team(db, org_slug, team, conn)
+            if team:
+                params['approval_team_since'] = (
+                    await deploy_approvals.database_now(db, conn)
+                ).isoformat()
+            records = await db.execute(
+                query, params, columns=['e', 'o'], conn=conn
+            )
 
     if not records:
         raise fastapi.HTTPException(
@@ -280,6 +287,7 @@ async def _persist_environment(
     *,
     expected_team: str | None = None,
     expected_since: str | None = None,
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> dict[str, typing.Any]:
     """Validate, stamp timestamps, and persist an environment to the graph.
 
@@ -358,6 +366,7 @@ async def _persist_environment(
             update_query,
             params,
             columns=['e', 'o', 'project_count'],
+            conn=conn,
         )
 
     if not updated:
@@ -450,15 +459,13 @@ async def patch_environment(
     # Only Imbi sets the time. A new team, or a new slug for an
     # environment with a team, needs a person and new approvals.
     patched['approval_team_since'] = existing.get('approval_team_since')
-    if patched.get('approval_team') != existing.get('approval_team') or (
+    changed = patched.get('approval_team') != existing.get(
+        'approval_team'
+    ) or bool(
         existing.get('approval_team') and patched.get('slug', slug) != slug
-    ):
+    )
+    if changed:
         _person_sets_approval(auth)
-        if patched.get('approval_team'):
-            await _assert_team(db, org_slug, patched['approval_team'])
-        patched['approval_team_since'] = (
-            await deploy_approvals.database_now(db)
-        ).isoformat()
     patched.pop('organization_slug', None)
     patched.pop('organization', None)
     if 'slug' not in patched:
@@ -480,18 +487,28 @@ async def patch_environment(
                 ),
             )
 
-    return await _persist_environment(
-        slug,
-        org_slug,
-        dynamic_model,
-        existing_org,
-        patched,
-        existing.get('created_at'),
-        request,
-        db,
-        expected_team=existing.get('approval_team'),
-        expected_since=existing.get('approval_team_since'),
-    )
+    # Only a new team, or a new slug, is checked, under the lock of the
+    # team. An unchanged team needs no lock.
+    team = patched.get('approval_team') if changed else None
+    async with deploy_approvals.team_lock(db, org_slug, team) as conn:
+        await _assert_team(db, org_slug, team, conn)
+        if changed:
+            patched['approval_team_since'] = (
+                await deploy_approvals.database_now(db, conn)
+            ).isoformat()
+        return await _persist_environment(
+            slug,
+            org_slug,
+            dynamic_model,
+            existing_org,
+            patched,
+            existing.get('created_at'),
+            request,
+            db,
+            expected_team=existing.get('approval_team'),
+            expected_since=existing.get('approval_team_since'),
+            conn=conn,
+        )
 
 
 @environments_router.delete('/{slug}', status_code=204)

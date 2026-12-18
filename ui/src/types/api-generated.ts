@@ -2354,6 +2354,7 @@ export interface paths {
          *
          *     Raises:
          *         404: Team not found
+         *         409: The team approves deploys.
          */
         delete: operations["delete_team_api_organizations__org_slug__teams__slug__delete"];
         options?: never;
@@ -2373,7 +2374,8 @@ export interface paths {
          *     Raises:
          *         400: Invalid patch, read-only path, or validation error.
          *         404: Team not found.
-         *         409: Slug conflict.
+         *         409: Slug conflict, or a rename of a team that approves
+         *             deploys.
          *         422: Patch test operation failed.
          */
         patch: operations["patch_team_api_organizations__org_slug__teams__slug__patch"];
@@ -2448,6 +2450,7 @@ export interface paths {
          *
          *     Raises:
          *         400: Missing email
+         *         403: A service account changes a team that approves deploys.
          *         404: User or team not found
          */
         post: operations["add_team_member_api_organizations__org_slug__teams__slug__members_post"];
@@ -2477,6 +2480,7 @@ export interface paths {
          *         email: Email of the user to remove.
          *
          *     Raises:
+         *         403: A service account changes a team that approves deploys.
          *         404: Membership not found
          */
         delete: operations["remove_team_member_api_organizations__org_slug__teams__slug__members__email__delete"];
