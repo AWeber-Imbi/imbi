@@ -196,7 +196,10 @@ def parse(content: str) -> tuple[str, Meta]:
     if '\\u0000' in meta.model_dump_json():
         raise Invalid('The frontmatter has a NUL character')
     content = '\n'.join(['---', *head, *lines[end:]]) + '\n'
-    if found := redact.find_credential(content):
+    # The decoded frontmatter too: YAML escapes can hide a credential.
+    if found := redact.find_credential(content) or redact.find_credential(
+        meta.model_dump_json()
+    ):
         raise Invalid(
             f'{found!r} looks like a credential, so nothing was saved. Do '
             'not write secrets to memory. If it is not a secret, write it '

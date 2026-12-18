@@ -90,6 +90,7 @@ class ParseTests(unittest.TestCase):
             '---\n{type: A, description: B, "verified": x}\n---\n',
             '---\ntype: A\ndescription: B\nstale_after: soon\n---\n',
             HEAD + 'password: hunter2\n',
+            '---\ntype: A\ndescription: "\\x67hp_' + 'A' * 36 + '"\n---\n',
             HEAD + '\x00',
             HEAD + 'x' * 300_000,
             '---\ntype: A\ndescription: B\nstale_after: 2027-02-30\n---\n',
