@@ -88,7 +88,7 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
         return [c for c in self.fake.calls if c[1].endswith('/done')]
 
     async def test_claim_runs_the_prompt_and_marks_done(self) -> None:
-        await self.planner.run_round()
+        self.assertTrue(await self.planner.run_round())
 
         self.assertEqual(
             self._done(),
@@ -105,16 +105,13 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
         assert isinstance(variables, dict)
         # The guidance goes in as quoted data, never as the prompt.
         self.assertEqual(json.loads(variables['facts']), CLAIM)
-        # The round asks again after the claim, and gets 204.
-        self.assertEqual(
-            self.fake.calls[-1],
-            ('POST', '/api/organizations/acme/pm-agent/claims'),
-        )
+        # One claim for each organization each round; the next is empty.
+        self.assertFalse(await self.planner.run_round())
 
     async def test_no_work_does_nothing(self) -> None:
         self.fake.claims = []
 
-        await self.planner.run_round()
+        self.assertFalse(await self.planner.run_round())
 
         self.assertNotIn(
             '/api/organizations/acme/prompts/run',

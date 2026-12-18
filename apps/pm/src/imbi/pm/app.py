@@ -21,7 +21,8 @@ async def planner_lifespan() -> abc.AsyncGenerator[planner.Planner]:
     """Run the work loop for the life of the process."""
     config = settings.PM()
     stop = asyncio.Event()
-    async with httpx.AsyncClient(timeout=60) as client:
+    # The model call is slow.
+    async with httpx.AsyncClient(timeout=180) as client:
         work = planner.Planner(planner.Api(client, config), config)
         loop = asyncio.create_task(work.run_forever(stop))
         try:

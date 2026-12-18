@@ -61,7 +61,6 @@ OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
 ]
 
 #: Seconds to wait for a model call: imbi-api stops one after 165.
-RUN_TIMEOUT = 180.0
 
 HTTP_NO_CONTENT = 204
 HTTP_UNAUTHORIZED = 401
@@ -109,7 +108,7 @@ class Api:
         method: str,
         path: str,
         json_body: dict[str, typing.Any] | None = None,
-        wait_seconds: float | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Call imbi-api. Raise :class:`httpx.HTTPStatusError` for a
         4xx or 5xx response."""
@@ -117,10 +116,10 @@ class Api:
             method,
             self._config.api_base_url + path,
             json=json_body,
-            headers={'Authorization': f'Bearer {await self._bearer()}'},
-            timeout=httpx.USE_CLIENT_DEFAULT
-            if wait_seconds is None
-            else wait_seconds,
+            headers={
+                **(headers or {}),
+                'Authorization': f'Bearer {await self._bearer()}',
+            },
         )
         if response.status_code == HTTP_UNAUTHORIZED:
             # A rotated secret or a revoked token: get a new one next time.
@@ -166,7 +165,8 @@ class Planner:
                     'variables': {'facts': json.dumps(claim, indent=2)},
                     'output_fields': OUTPUT_FIELDS,
                 },
-                wait_seconds=RUN_TIMEOUT,
+                # A retry of the same claim does not pay for a second call.
+                {'Idempotency-Key': str(claim['id'])},
             )
         except httpx.HTTPError:
             LOGGER.warning(
@@ -180,33 +180,45 @@ class Planner:
         answer = typing.cast('dict[str, typing.Any]', run.json())
         # ponytail: the proposal is only logged. Slice 3.2 sends it to
         # imbi-api with the done call, to store and apply it.
+        result = typing.cast(
+            'dict[str, list[object]]', answer.get('result') or {}
+        )
         LOGGER.info(
-            'PM agent proposal for %s claim %s in %s (cost %s USD): %s',
+            'PM agent proposal for %s claim %s in %s (cost %s USD): '
+            '%d actions',
             claim['kind'],
             claim['id'],
             org,
             answer.get('cost_usd'),
-            json.dumps(answer.get('result')),
+            len(result.get('actions') or []),
         )
+        # The proposal has the text of the organization: not at info.
+        LOGGER.debug('PM agent proposal %s: %s', claim['id'], result)
         await self.api.request('POST', f'{base}/{claim["id"]}/done')
         return True
 
-    async def run_round(self) -> None:
-        """Do the work of each organization until it has none."""
+    async def run_round(self) -> bool:
+        """Do one unit of work in each organization, so that one busy
+        organization does not stop the others. Returns ``True`` when
+        some work was done."""
+        # ponytail: one claim request for each organization each round;
+        # a claim route across organizations if the count grows large.
+        busy = False
         for org in await self.organizations():
             try:
-                while await self.work_once(org):
-                    pass
+                busy = await self.work_once(org) or busy
             except httpx.HTTPError:
                 LOGGER.warning(
                     'PM agent work in %s failed', org, exc_info=True
                 )
+        return busy
 
     async def run_forever(self, stop: asyncio.Event) -> None:
         """Do a round, then sleep, until ``stop`` is set."""
         while not stop.is_set():
             try:
-                await self.run_round()
+                if await self.run_round():
+                    continue  # there can be more work: no sleep
             except Exception:
                 LOGGER.exception('PM agent round failed')
             with contextlib.suppress(TimeoutError):
