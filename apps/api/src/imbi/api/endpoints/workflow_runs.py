@@ -1133,6 +1133,18 @@ _TICKET_STEPS = frozenset(
 )
 
 
+#: The step types whose input or output holds memory content.
+_MEMORY_STEPS = frozenset(
+    {read_memory_step.STEP.type, edit_memory_step.STEP.type}
+)
+
+
+def _can_read_memory(auth: permissions.AuthContext) -> bool:
+    return auth.is_admin or common_permissions.holds(
+        'memory:read', auth.permissions
+    )
+
+
 def _without_ticket(output: dict[str, typing.Any]) -> dict[str, typing.Any]:
     return {k: v for k, v in output.items() if k in _TICKET_PAYLOAD_PUBLIC}
 
@@ -1170,6 +1182,10 @@ def _run_for(
     without ``steps`` cannot show the content of an agent step. The
     run error can, and a list cannot see the agent steps, so a list
     keeps only the code of the run error of each run.
+
+    A run with a ``memory_read`` or ``memory_edit`` step holds memory
+    content: for a caller without ``memory:read``, remove the same
+    values. The payload stays, because it comes from the trigger.
     """
     found = list(steps or [])
     from_task = run['origin_kind'] in (
@@ -1187,15 +1203,21 @@ def _run_for(
         or child
         or any(s['node_type'] in _TICKET_STEPS for s in found)
     )
-    if _can_read_tasks(auth) or (steps is not None and not task_content):
+    can_read_tasks = _can_read_tasks(auth)
+    memory_content = not _can_read_memory(auth) and any(
+        s['node_type'] in _MEMORY_STEPS for s in found
+    )
+    if not memory_content and (
+        can_read_tasks or (steps is not None and not task_content)
+    ):
         return run if steps is None else {**run, 'steps': found}
     hidden = {**run, 'error': _error_code(run['error'])}
-    if not task_content:
+    if not task_content and not memory_content:
         return hidden
     hidden |= {'dedupe_key': None, 'concurrency_key': None}
-    if from_task:
+    if from_task and not can_read_tasks:
         hidden['payload'] = _without_ticket(run['payload'])
-    elif child:
+    elif child and not can_read_tasks:
         hidden['payload'] = {}
     if steps is not None:
         hidden['steps'] = [
@@ -1484,7 +1506,8 @@ async def get_run(
     ``output``. For a run that a closed task started or that has an
     agent step, only a caller who can read agent tasks
     (``ticket:read``) gets the step ``input`` and ``output``, the
-    dedupe key, and the ticket attributes of the payload.
+    dedupe key, and the ticket attributes of the payload. For a run
+    with a memory step, the caller also needs ``memory:read``.
 
     Raises:
         404: No such workflow or run.

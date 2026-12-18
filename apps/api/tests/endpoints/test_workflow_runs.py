@@ -4677,6 +4677,19 @@ class RunForTestCase(unittest.TestCase):
             {**self.RUN, 'steps': self.STEPS},
         )
 
+    def test_memory_step_content_needs_memory_read(self) -> None:
+        steps = [{**self.STEPS[1], 'node_type': 'memory_read'}]
+        auth = mock.Mock(is_admin=False, permissions={'ticket:read'})
+        found = workflow_runs._run_for(auth, self.RUN, steps)
+        self.assertIsNone(found['dedupe_key'])
+        self.assertIsNone(found['steps'][0]['output'])
+        self.assertEqual(found['payload'], self.RUN['payload'])
+        auth.permissions.add('memory:read')
+        self.assertEqual(
+            workflow_runs._run_for(auth, self.RUN, steps),
+            {**self.RUN, 'steps': steps},
+        )
+
 
 class CheckInputsTestCase(unittest.TestCase):
     def test_text_input_takes_a_string(self) -> None:
