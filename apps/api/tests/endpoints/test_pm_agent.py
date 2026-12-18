@@ -41,6 +41,20 @@ class SettingTests(PMAgentTestCase):
         response = await self.client.put(self.pm(), json={'agent': 'nobody'})
         self.assertEqual(response.status_code, 422, response.text)
 
+    async def test_a_deleted_agent_stays_for_the_pause(self) -> None:
+        await self.client.put(self.pm(), json={'agent': 'triage'})
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.pm_agents SET agent_id = 'gone'"
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+        body = {'agent': 'gone', 'paused': True}
+        response = await self.client.put(self.pm(), json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.client.put(self.pm(), json={'agent': 'other'})
+        self.assertEqual(response.status_code, 422, response.text)
+
     async def test_only_a_person_with_the_permission(self) -> None:
         self.permissions -= {'initiative:weights'}
         response = await self.client.put(self.pm(), json={'paused': True})

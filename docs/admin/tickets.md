@@ -879,8 +879,9 @@ owner), **Delete** deletes the document, also when an initiative links it.
 
 ### The PM agent
 
-One agent of the organization can be its PM agent. It plans the
-initiatives: it wakes when their tickets change, and on a schedule.
+One agent of the organization can be its PM agent. It will plan the
+initiatives. This version stores the setting; the PM agent does not wake
+yet.
 
 - Set it, and pause it, in **Settings** > **Order of work**, or with
   `PUT /organizations/{org}/pm-agent` and the body
@@ -889,7 +890,9 @@ initiatives: it wakes when their tickets change, and on a schedule.
   `initiative:weights` can change them. Agents can read them.
 - When paused, the PM agent does not wake. Tickets keep moving by the order
   of work and their processes.
-- The tickets of the PM agent are hidden. The ticket list, its counts and
+- A ticket can be hidden; Imbi will hide the tickets that it makes for the
+  PM agent. A ticket is not hidden because the PM agent is its assignee.
+  The ticket list, its counts and
   labels, To do, Waiting on Me, and the subtickets of a ticket do not show
   them. A direct link opens one. The ticket numbers of an initiative do not
   count them, and an initiative can be done while one is open. Their cost

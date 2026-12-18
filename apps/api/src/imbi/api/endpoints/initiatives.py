@@ -1183,9 +1183,14 @@ async def set_pm_agent(
     agent_id = None
     if data.agent is not None:
         ids = await agent_refs.ids_by_slug(db, org_id, {data.agent})
-        if data.agent not in ids:
-            raise _unprocessable(f'Agent {data.agent!r} is not in the org')
-        agent_id = ids[data.agent]
+        agent_id = ids.get(data.agent)
+        if agent_id is None:
+            # A deleted agent shows as its id: keep it for a change of
+            # the pause only.
+            current = await initiatives.pm_agent(db, org_id)
+            if current is None or current['agent_id'] != data.agent:
+                raise _unprocessable(f'Agent {data.agent!r} is not in the org')
+            agent_id = data.agent
     await initiatives.set_pm_agent(
         db, org_id, agent_id, data.paused, auth.principal_name
     )

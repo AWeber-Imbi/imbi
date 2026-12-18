@@ -17,11 +17,21 @@ const pmAgentKey = (orgSlug: string) => ['pm-agent', orgSlug]
 
 /** The PM agent of the organization and its pause (ADR 0040). */
 export function PMAgentSettings({ orgSlug }: { orgSlug: string }) {
-  const { data } = useQuery({
+  const { data, error, isPending, refetch } = useQuery({
     queryFn: ({ signal }) => getPmAgent(orgSlug, signal),
     queryKey: pmAgentKey(orgSlug),
   })
-  if (!data) return null
+  if (isPending)
+    return <p className="text-secondary text-sm">Loading the PM agent…</p>
+  if (error || !data)
+    return (
+      <Alert variant="danger">
+        The PM agent setting did not load. {extractApiErrorDetail(error)}{' '}
+        <Button onClick={() => void refetch()} size="sm" variant="outline">
+          Retry
+        </Button>
+      </Alert>
+    )
   // Keyed on the saved value, so that the form starts again from it.
   return <Form key={JSON.stringify(data)} orgSlug={orgSlug} saved={data} />
 }
@@ -57,6 +67,10 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
         options={[
           { label: 'No PM agent', value: '' },
           ...agents.map((a) => ({ label: a.name, value: a.slug })),
+          // A deleted agent shows as its id.
+          ...(saved.agent && !agents.some((a) => a.slug === saved.agent)
+            ? [{ label: `${saved.agent} (deleted)`, value: saved.agent }]
+            : []),
         ]}
         value={value.agent ?? ''}
       />

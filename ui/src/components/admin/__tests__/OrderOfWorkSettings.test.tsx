@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { setPmAgent, updateOrganization } from '@/api/endpoints'
+import { getPmAgent, setPmAgent, updateOrganization } from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
 import type { Organization } from '@/types'
 
@@ -75,6 +75,27 @@ describe('OrderOfWorkSettings', () => {
     await waitFor(() =>
       expect(setPmAgent).toHaveBeenCalledWith('acme', {
         agent: null,
+        paused: true,
+      }),
+    )
+  })
+
+  it('keeps a deleted PM agent when the pause changes', async () => {
+    vi.mocked(getPmAgent).mockResolvedValueOnce({
+      agent: 'agent-id',
+      paused: false,
+    })
+    vi.mocked(setPmAgent).mockResolvedValue({
+      agent: 'agent-id',
+      paused: true,
+    })
+    render(<OrderOfWorkSettings />)
+    expect(await screen.findByText('agent-id (deleted)')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Paused'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
+    await waitFor(() =>
+      expect(setPmAgent).toHaveBeenCalledWith('acme', {
+        agent: 'agent-id',
         paused: true,
       }),
     )
