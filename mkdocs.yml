@@ -116,6 +116,7 @@ nav:
           - Overview: gateway/index.md
           - Webhook Filter Expressions: gateway/webhook-filter-expressions.md
       - MCP Server: mcp/index.md
+      - PM Agent Service: pm/index.md
       - Scheduler:
           - Overview: scheduler/index.md
           - Configuration: scheduler/configuration.md
@@ -236,6 +237,7 @@ plugins:
             - apps/gateway/src
             - apps/harness/src
             - apps/mcp/src
+            - apps/pm/src
             - apps/scheduler/src
             - apps/slackbot/src
             - apps/workflows/src

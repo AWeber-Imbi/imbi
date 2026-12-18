@@ -22,8 +22,8 @@ extraEnvFrom: []
 
 # Service mode:
 # - "all": run all services in one pod (uses replicaCount above)
-# - "api" | "assistant" | "gateway" | "mcp" | "scheduler" | "slackbot" |
-#   "workflows":
+# - "api" | "assistant" | "gateway" | "mcp" | "pm" | "scheduler" |
+#   "slackbot" | "workflows":
 #   run a single service
 # - "ui": run only the bundled Caddy, serving the UI and reverse-proxying to
 #   the other services through .service.ui.upstreams
@@ -66,6 +66,10 @@ service:
     # lock does a different job -- enforcing execution.max_running_instances
     # and ordering a lease against a task delete -- and is not what arbitrates
     # firing. See docs/scheduler/adr/0001-trigger-engine-on-psycopg.md.
+    replicas: 1
+  pm:
+    # Keep one replica. More are safe, because imbi-api gives each claim to
+    # one caller, but they only add model calls in parallel.
     replicas: 1
   workflows:
     # More than one replica is safe: a replica claims a run with FOR UPDATE
@@ -135,6 +139,17 @@ workflows:
   # (e.g. http://imbi-scheduler:8080/api for a separate release).
   schedulerUrl: ""
 
+# PM agent service configuration (ADR 0040)
+pm:
+  # imbi-pm calls imbi-api as this service account. It is not seeded: create
+  # the account, make it a member of each organization with a role that has
+  # organization:read, initiative:plan, and prompt:run, and add a client
+  # credential. Both or neither. Required in "pm" mode. In "all" mode
+  # imbi-pm starts only when both are set.
+  serviceAccount:
+    clientId: ""
+    clientSecret: ""
+
 # Gateway configuration
 gateway:
   # The gateway calls back into imbi-api to patch projects and record releases,
@@ -175,6 +190,8 @@ gateway:
 #   - service.mode "scheduler": require_scheduler_vars() demands both scheduler
 #     keys, so the container exits at startup and the pod CrashLoopBackOffs.
 #   - service.mode "workflows": the same, for the two workflows keys.
+#   - service.mode "pm": the same, for pm-sa-client-id and
+#     pm-sa-client-secret. In "all" mode imbi-pm does not start without them.
 #   - service.mode "gateway": the same, for gateway-sa-token.
 #   - service.mode "all": neither is required. The entrypoint seeds a credential
 #     for each service itself when the environment does not supply one.

@@ -33,6 +33,7 @@ class SeedDefaultPromptsTestCase(unittest.IsolatedAsyncioTestCase):
                     'imbi-api/workflow-description', created=False
                 ),
                 seed.SeedResult('imbi-api/agent-description', created=False),
+                seed.SeedResult('imbi-pm/plan', created=False),
             ],
         )
         insert.assert_awaited_once()
@@ -48,3 +49,25 @@ class SeedDefaultPromptsTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             set(data.version.variable_schema), set(system.ASSISTANT.variables)
         )
+
+    async def test_seeds_the_user_message(self) -> None:
+        async def fetch(
+            _db: object, namespace: str, slug: str, *, org_id: None
+        ) -> object:
+            if namespace != 'imbi-pm':
+                return object(), 3
+            raise resolve.PromptNotFound(f'{namespace}/{slug}')
+
+        insert = mock.AsyncMock()
+        with (
+            mock.patch.object(resolve, 'fetch_prompt', side_effect=fetch),
+            mock.patch.object(seed.prompt_endpoints, 'insert_prompt', insert),
+        ):
+            await seed.seed_default_prompts(mock.AsyncMock())
+
+        data = insert.await_args.args[1]
+        self.assertEqual(
+            [(m.role, m.content) for m in data.version.messages],
+            [('user', system.PM_PLAN.user_text())],
+        )
+        self.assertEqual(set(data.version.variable_schema), {'facts'})

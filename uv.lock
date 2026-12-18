@@ -39,6 +39,7 @@ members = [
     "imbi-plugin-posthog",
     "imbi-plugin-sentry",
     "imbi-plugin-sonarqube",
+    "imbi-pm",
     "imbi-scheduler",
     "imbi-slackbot",
     "imbi-swarm",
@@ -1399,6 +1400,7 @@ dependencies = [
     { name = "imbi-plugin-posthog" },
     { name = "imbi-plugin-sentry" },
     { name = "imbi-plugin-sonarqube" },
+    { name = "imbi-pm" },
     { name = "imbi-scheduler" },
     { name = "imbi-slackbot" },
     { name = "imbi-workflows" },
@@ -1460,6 +1462,7 @@ requires-dist = [
     { name = "imbi-plugin-posthog", editable = "plugins/posthog" },
     { name = "imbi-plugin-sentry", editable = "plugins/sentry" },
     { name = "imbi-plugin-sonarqube", editable = "plugins/sonarqube" },
+    { name = "imbi-pm", editable = "apps/pm" },
     { name = "imbi-scheduler", editable = "apps/scheduler" },
     { name = "imbi-slackbot", editable = "apps/slackbot" },
     { name = "imbi-workflows", editable = "apps/workflows" },
@@ -2026,6 +2029,25 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "imbi-common", editable = "libraries/common" },
     { name = "pydantic", specifier = ">=2" },
+]
+
+[[package]]
+name = "imbi-pm"
+version = "2.86.0"
+source = { editable = "apps/pm" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "imbi-common", extra = ["sentry", "server"] },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.135.1,<0.137" },
+    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "imbi-common", extras = ["sentry", "server"], editable = "libraries/common" },
+    { name = "pydantic", specifier = "~=2.12" },
 ]
 
 [[package]]

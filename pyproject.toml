@@ -38,6 +38,7 @@ dependencies = [
   "imbi-plugin-posthog==2.86.0",
   "imbi-plugin-sentry==2.86.0",
   "imbi-plugin-sonarqube==2.86.0",
+  "imbi-pm==2.86.0",
   "imbi-scheduler==2.86.0",
   "imbi-slackbot==2.86.0",
   "imbi-workflows==2.86.0",
@@ -116,6 +117,7 @@ files = [
   "apps/gateway/src",
   "apps/harness/src",
   "apps/mcp/src",
+  "apps/pm/src",
   "apps/scheduler/src",
   "apps/slackbot/src",
   "apps/workflows/src",
@@ -132,7 +134,7 @@ files = [
   "plugins/sentry/src",
   "plugins/sonarqube/src",
 ]
-mypy_path = "typings:libraries/common/src:apps/api/src:apps/assistant/src:apps/gateway/src:apps/harness/src:apps/mcp/src:apps/scheduler/src:apps/slackbot/src:apps/workflows/src:plugins/anthropic/src:plugins/aws/src:plugins/github/src:plugins/google/src:plugins/grafana/src:plugins/logzio/src:plugins/oidc/src:plugins/openai/src:plugins/pagerduty/src:plugins/posthog/src:plugins/sentry/src:plugins/sonarqube/src"
+mypy_path = "typings:libraries/common/src:apps/api/src:apps/assistant/src:apps/gateway/src:apps/harness/src:apps/mcp/src:apps/pm/src:apps/scheduler/src:apps/slackbot/src:apps/workflows/src:plugins/anthropic/src:plugins/aws/src:plugins/github/src:plugins/google/src:plugins/grafana/src:plugins/logzio/src:plugins/oidc/src:plugins/openai/src:plugins/pagerduty/src:plugins/posthog/src:plugins/sentry/src:plugins/sonarqube/src"
 
 [[tool.mypy.overrides]]
 module = ["clickhouse_connect.*", "jsonpointer", "nanoid", "pgvector.*"]
@@ -168,6 +170,7 @@ extraPaths = [
   "apps/gateway/src",
   "apps/harness/src",
   "apps/mcp/src",
+  "apps/pm/src",
   "apps/scheduler/src",
   "apps/slackbot/src",
   "apps/workflows/src",
@@ -320,6 +323,31 @@ reportUnusedFunction = "none"
 
 [[tool.pyright.executionEnvironments]]
 root = "apps/mcp/tests"
+extraPaths = ["."]
+reportUnnecessaryIsInstance = "none"
+reportTypedDictNotRequiredAccess = "none"
+reportGeneralTypeIssues = "none"
+reportUnusedVariable = "none"
+reportUnusedClass = "none"
+reportIncompatibleMethodOverride = "none"
+reportArgumentType = "none"
+reportAttributeAccessIssue = "none"
+reportCallIssue = "none"
+reportMissingParameterType = "none"
+reportMissingTypeArgument = "none"
+reportMissingTypeStubs = "none"
+reportOptionalMemberAccess = "none"
+reportOptionalSubscript = "none"
+reportPrivateUsage = "none"
+reportUnknownArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportUnusedFunction = "none"
+
+[[tool.pyright.executionEnvironments]]
+root = "apps/pm/tests"
 extraPaths = ["."]
 reportUnnecessaryIsInstance = "none"
 reportTypedDictNotRequiredAccess = "none"
@@ -883,6 +911,7 @@ max-complexity = 15
 # they catch the inverse mistake, using a type-checking-only import at runtime.
 # UP037: annotations referring to type-checking-only imports must stay quoted
 # without `from __future__ import annotations`.
+"apps/pm/**" = ["TC001", "TC002", "TC003", "UP037"]
 "apps/scheduler/**" = ["TC001", "TC002", "TC003", "UP037"]
 "apps/slackbot/**" = ["ARG002", "PLR0913", "PLR2004", "PLW0603", "TC", "UP"]
 # TC001-TC003: as for the scheduler.
@@ -940,6 +969,7 @@ imbi-gateway = { workspace = true }
 imbi-harness = { workspace = true }
 imbi-swarm = { workspace = true }
 imbi-mcp = { workspace = true }
+imbi-pm = { workspace = true }
 imbi-scheduler = { workspace = true }
 imbi-slackbot = { workspace = true }
 imbi-workflows = { workspace = true }

@@ -44,6 +44,9 @@ class DefaultPrompt:
     template: str
     variables: tuple[str, ...]
     type: str = 'core_system'
+    #: A packaged template for one user message, for a prompt that a
+    #: service runs through ``POST .../prompts/run``.
+    user_template: str | None = None
 
     @property
     def ref(self) -> str:
@@ -57,6 +60,11 @@ class DefaultPrompt:
 
     def text(self) -> str:
         return default_template(self.template)
+
+    def user_text(self) -> str:
+        if self.user_template is None:
+            return ''
+        return default_template(self.user_template)
 
 
 ASSISTANT = DefaultPrompt(
@@ -117,12 +125,25 @@ AGENT_DESCRIPTION = DefaultPrompt(
     variables=(),
 )
 
+PM_PLAN = DefaultPrompt(
+    namespace='imbi-pm',
+    slug='plan',
+    name='PM agent plan',
+    description=(
+        'Makes the proposal of the PM agent for one wake or pass (ADR 0040).'
+    ),
+    template='imbi-pm-plan.md',
+    variables=('facts',),
+    user_template='imbi-pm-plan-user.md',
+)
+
 DEFAULT_PROMPTS: tuple[DefaultPrompt, ...] = (
     ASSISTANT,
     SLACKBOT,
     TICKET_SUBJECT,
     WORKFLOW_DESCRIPTION,
     AGENT_DESCRIPTION,
+    PM_PLAN,
 )
 
 

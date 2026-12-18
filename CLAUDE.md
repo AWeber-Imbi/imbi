@@ -23,6 +23,7 @@ UI).
 | `apps/assistant/` | `imbi-assistant` (:8002) | `imbi.assistant` |
 | `apps/gateway/` | `imbi-gateway` (:8003) | `imbi.gateway` |
 | `apps/mcp/` | `imbi-mcp` (:8001) | `imbi.mcp` |
+| `apps/pm/` | `imbi-pm` (:8007) | `imbi.pm` |
 | `apps/scheduler/` | `imbi-scheduler` (:8005) | `imbi.scheduler` |
 | `apps/slackbot/` | `imbi-slackbot` (:8004) | `imbi.slackbot` |
 | `apps/workflows/` | `imbi-workflows` (:8006) | `imbi.workflows` |

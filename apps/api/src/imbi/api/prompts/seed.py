@@ -7,7 +7,7 @@ that already exists is never changed, so a seed run cannot undo edits.
 import typing
 
 from imbi.api.endpoints import prompts as prompt_endpoints
-from imbi.common import graph
+from imbi.common import graph, models
 from imbi.common.prompts import resolve, system
 
 #: Recorded as the author of each seeded version and label.
@@ -47,6 +47,13 @@ async def seed_default_prompts(db: graph.Graph) -> list[SeedResult]:
                 type=default.type,
                 version=prompt_endpoints.PromptVersionCreate(
                     system=default.text(),
+                    messages=[
+                        models.PromptMessage(
+                            role='user', content=default.user_text()
+                        )
+                    ]
+                    if default.user_template
+                    else [],
                     variable_schema=default.variable_schema(),
                     summary='Packaged default',
                 ),

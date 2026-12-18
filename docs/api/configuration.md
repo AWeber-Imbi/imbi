@@ -326,6 +326,16 @@ unset.
 | `IMBI_MCP_MODE` | str | `code` | The tools of a request that asks for no mode (`--mode`): `code` (search and execute Python) or `tools` (one tool for each operation). A client asks with `?mode=` or the `X-Imbi-MCP-Mode` header. See [MCP Server](../mcp/index.md#code-mode) |
 | `IMBI_MCP_EVENTS` | bool | `false` | Let clients subscribe to ticket and operations log changes (`--events`). Beta. See [MCP Server](../mcp/index.md#events) |
 
+### imbi-pm
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `IMBI_INTERNAL_API_URL` | str | `http://localhost:8000` | In-cluster origin of imbi-api |
+| `IMBI_API_URL` | str | `''` | Public imbi-api URL with its path prefix, for example `https://imbi.example.com/api`. The path is the API route prefix. |
+| `IMBI_PM_SA_CLIENT_ID` | str | none | Client ID of the service account of imbi-pm. Each round fails without it. See [PM Agent Service](../pm/index.md). |
+| `IMBI_PM_SA_CLIENT_SECRET` | SecretStr | none | Its client secret |
+| `IMBI_PM_POLL_INTERVAL` | float | `60.0` | Seconds between two rounds over the organizations |
+
 ### imbi-scheduler
 
 | Variable | Type | Default | Description |
@@ -412,7 +422,7 @@ unset.
 
 | Variable | Type | Default | Description |
 |---|---|---|---|
-| `IMBI_SERVICE` | str | `all` | Service the image runs: `all`, `api`, `assistant`, `gateway`, `mcp`, `scheduler`, `slackbot`, `ui`, `workflows` |
+| `IMBI_SERVICE` | str | `all` | Service the image runs: `all`, `api`, `assistant`, `gateway`, `mcp`, `pm`, `scheduler`, `slackbot`, `ui`, `workflows` |
 | `SENTRY_AUTH_TOKEN` | str | none | With `SENTRY_ORG` and `SENTRY_PROJECT`, the `all` and `ui` modes upload the UI source maps to Sentry at start |
 | `SENTRY_ORG` | str | none | Sentry organization for the upload |
 | `SENTRY_PROJECT` | str | none | Sentry project for the upload |

@@ -94,6 +94,17 @@ require_workflows_vars() {
     require_var IMBI_INTERNAL_API_URL "In-cluster origin of imbi-api (e.g. http://imbi-api:8000)"
 }
 
+require_pm_vars() {
+    # imbi-pm calls imbi-api only, as its own service account (ADR 0040).
+    # Without the credential every round fails.
+    require_var IMBI_PM_SA_CLIENT_ID "Client id of the imbi-pm service account"
+    require_var IMBI_PM_SA_CLIENT_SECRET "Client secret of the imbi-pm service account"
+    # Same reasons as for the scheduler: the route prefix comes from
+    # IMBI_API_URL, and there is no imbi-api on localhost in this mode.
+    require_var IMBI_API_URL "imbi-api's public URL, whose path is its route prefix"
+    require_var IMBI_INTERNAL_API_URL "In-cluster origin of imbi-api (e.g. http://imbi-api:8000)"
+}
+
 check_errors() {
     if [ -n "$errors" ]; then
         echo "ERROR: Missing required environment variables for $1:" >&2
@@ -155,6 +166,9 @@ case "$IMBI_SERVICE" in
     workflows)
         require_workflows_vars
         ;;
+    pm)
+        require_pm_vars
+        ;;
     slackbot)
         require_slackbot_vars
         ;;
@@ -166,7 +180,7 @@ case "$IMBI_SERVICE" in
         ;;
     *)
         echo "ERROR: Unknown service '$IMBI_SERVICE'" >&2
-        echo "Valid values: all, api, assistant, gateway, mcp, scheduler, slackbot, ui, workflows" >&2
+        echo "Valid values: all, api, assistant, gateway, mcp, pm, scheduler, slackbot, ui, workflows" >&2
         exit 1
         ;;
 esac
@@ -339,6 +353,11 @@ start_scheduler() {
 start_workflows() {
     echo "Starting imbi-workflows on :8006..."
     run_service imbi-workflows serve --host 0.0.0.0 --port 8006 &
+}
+
+start_pm() {
+    echo "Starting imbi-pm on :8007..."
+    run_service imbi-pm serve --host 0.0.0.0 --port 8007 &
 }
 
 start_caddy() {
@@ -516,6 +535,14 @@ case "$IMBI_SERVICE" in
         else
             echo "imbi-scheduler and imbi-workflows disabled (internal service account seeding failed; see the error above)"
         fi
+        # imbi-pm is optional: its service account is not seeded, so it
+        # starts only when the operator gives its credential.
+        if [ -n "${IMBI_PM_SA_CLIENT_ID:-}" ] && \
+           [ -n "${IMBI_PM_SA_CLIENT_SECRET:-}" ]; then
+            start_pm
+        else
+            echo "imbi-pm disabled (needs IMBI_PM_SA_CLIENT_ID and IMBI_PM_SA_CLIENT_SECRET)"
+        fi
         start_caddy
         ;;
     api)
@@ -536,6 +563,9 @@ case "$IMBI_SERVICE" in
     workflows)
         run_service imbi-workflows serve --host 0.0.0.0 --port 8006
         ;;
+    pm)
+        run_service imbi-pm serve --host 0.0.0.0 --port 8007
+        ;;
     slackbot)
         run_service imbi-slackbot serve --host 0.0.0.0 --port 8004
         ;;
@@ -544,7 +574,7 @@ case "$IMBI_SERVICE" in
         ;;
     *)
         echo "ERROR: Unknown service '$IMBI_SERVICE'" >&2
-        echo "Valid values: all, api, assistant, gateway, mcp, scheduler, slackbot, ui, workflows" >&2
+        echo "Valid values: all, api, assistant, gateway, mcp, pm, scheduler, slackbot, ui, workflows" >&2
         exit 1
         ;;
 esac
