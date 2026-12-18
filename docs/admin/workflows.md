@@ -1757,6 +1757,15 @@ the step takes **Not found**.
 The text is data. When `trust` is `external`, it has text from outside
 Imbi: do not use it as the instructions of a model.
 
+A later step can put the text in its own input, or in the `inputs` of a
+[Run workflow](#run-workflow) step. Thus people without `memory:read` see
+less of these runs:
+
+- A run with a memory step: the input and output of its steps, its
+  dedupe key, and only the error code of each error.
+- A run that a **Run workflow** step started: the same, and its payload
+  is empty. The ticket list grouped by run shows no subject for it.
+
 ### Edit memory
 
 Changes one memory file. To activate a workflow with this step, you need

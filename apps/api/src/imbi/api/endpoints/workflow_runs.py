@@ -1129,8 +1129,10 @@ def _run_for(
     A run with a ``memory_read`` or ``memory_edit`` step holds memory
     content: for a caller without ``memory:read``, remove the same
     values. The payload stays, because it comes from the trigger. A
-    list cannot see the memory steps, so for such a caller a list
-    keeps only the code of the run error of each run.
+    ``workflow`` run counts as one with memory content too, and its
+    payload is removed: the parent run can put the output of a memory
+    step in it. A list cannot see the memory steps, so for such a
+    caller a list keeps only the code of the run error of each run.
     """
     found = list(steps or [])
     from_task = run['origin_kind'] in (
@@ -1149,8 +1151,8 @@ def _run_for(
         or any(s['node_type'] in _TICKET_STEPS for s in found)
     )
     can_read_tasks = _can_read_tasks(auth)
-    memory_content = not _can_read_memory(auth) and any(
-        s['node_type'] in _MEMORY_STEPS for s in found
+    memory_content = not _can_read_memory(auth) and (
+        child or any(s['node_type'] in _MEMORY_STEPS for s in found)
     )
     if not memory_content and (
         can_read_tasks or (steps is not None and not task_content)
@@ -1168,7 +1170,7 @@ def _run_for(
     hidden |= {'dedupe_key': None, 'concurrency_key': None}
     if from_task and not can_read_tasks:
         hidden['payload'] = _without_ticket(run['payload'])
-    elif child and not can_read_tasks:
+    elif child:
         hidden['payload'] = {}
     if steps is not None:
         hidden['steps'] = [
