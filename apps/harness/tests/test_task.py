@@ -3838,14 +3838,20 @@ class MemoryTestCase(TaskTestCase):
         self.assertIn(
             '<untrusted source="memory">', result['content'][0]['text']
         )
-        self.reply(text='Deleted.', path='projects/web/a.md', version=None)
         for path in ('projects/web/a.md', 'projects/p1/a.md'):
             self.assertEqual(self.run_task.memory_seen[path], 4)
+        # A write through one name changes the version of each name.
+        self.reply(text='Saved.', path='projects/web/a.md', version=5)
         await self.run_task.use_memory(
-            {'command': 'delete', 'path': 'projects/web/a.md'}
+            {'command': 'str_replace', 'path': 'projects/web/a.md'}
         )
         self.assertEqual(self.sent()['version'], 4)
-        self.assertNotIn('projects/web/a.md', self.run_task.memory_seen)
+        self.reply(text='Deleted.', path='projects/p1/a.md', version=None)
+        await self.run_task.use_memory(
+            {'command': 'delete', 'path': 'projects/p1/a.md'}
+        )
+        self.assertEqual(self.sent()['version'], 5)
+        self.assertEqual(self.run_task.memory_seen, {})
 
     async def test_errors(self) -> None:
         self.reply(text='View the file', error=True)

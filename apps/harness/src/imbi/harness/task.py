@@ -1200,6 +1200,9 @@ class TaskRun:
         #: The version of each memory file that the model saw last, by
         #: path: an edit of a later version is refused.
         self.memory_seen: dict[str, int] = {}
+        #: The file of each memory path that the model used, by the path
+        #: that Imbi showed first for it.
+        self.memory_files: dict[str, str] = {}
         #: Request outcomes read by any wait, by request id, so a wait
         #: running beside another still sees its own.
         self.outcomes: dict[str, Body] = {}
@@ -3515,8 +3518,13 @@ class TaskRun:
         if result.get('error'):
             return _tool_error(str(result['text']))
         if result.get('path'):
-            # The path that the model used, and the one that Imbi shows.
-            for name in (path, str(result['path'])):
+            # The path that the model used and the one that Imbi shows are
+            # names of one file: change the version of all its names.
+            file = self.memory_files.setdefault(path, str(result['path']))
+            self.memory_files.setdefault(str(result['path']), file)
+            for name, other in self.memory_files.items():
+                if other != file:
+                    continue
                 if result.get('version') is None:
                     self.memory_seen.pop(name, None)
                 else:
