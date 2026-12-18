@@ -88,7 +88,9 @@ async def create_environment(
     if payload.get('approval_team'):
         _person_sets_approval(auth)
         await _assert_team(db, org_slug, payload['approval_team'])
-        payload['approval_team_since'] = datetime.datetime.now(datetime.UTC)
+        payload['approval_team_since'] = await deploy_approvals.database_now(
+            db
+        )
 
     dynamic_model = await blueprints.get_model(
         db,
@@ -454,8 +456,8 @@ async def patch_environment(
         _person_sets_approval(auth)
         if patched.get('approval_team'):
             await _assert_team(db, org_slug, patched['approval_team'])
-        patched['approval_team_since'] = datetime.datetime.now(
-            datetime.UTC
+        patched['approval_team_since'] = (
+            await deploy_approvals.database_now(db)
         ).isoformat()
     patched.pop('organization_slug', None)
     patched.pop('organization', None)

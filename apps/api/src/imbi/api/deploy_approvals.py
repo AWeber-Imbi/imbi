@@ -60,6 +60,17 @@ class Team(typing.NamedTuple):
     since: datetime.datetime
 
 
+async def database_now(db: graph.Graph) -> datetime.datetime:
+    """The time on the clock of the database. The team time and the time
+    of each approval both use it, so a difference between the clocks of
+    the API instances cannot change their order."""
+    async with db.pool.connection() as conn:
+        cursor = await conn.execute('SELECT now()')
+        row = await cursor.fetchone()
+    assert row is not None  # noqa: S101 - SELECT now() has one row
+    return typing.cast('datetime.datetime', row[0])
+
+
 async def team_exists(db: graph.Graph, org_slug: str, team: str) -> bool:
     """Whether ``team`` is a team of the organization."""
     return bool(
@@ -150,17 +161,13 @@ async def approve(
         conn.cursor(row_factory=rows.class_row(DeployApproval)) as cursor,
     ):
         await cursor.execute(
-            # The team time is from the clock of the API: an approval
-            # after it is never earlier, also when the clocks differ.
             'INSERT INTO tickets.deploy_approvals AS a (organization_id,'
             ' project_id, environment, sha, team, approved_by, reason,'
-            ' override, created_at) VALUES (%(org)s, %(project)s,'
-            ' %(environment)s, %(sha)s, %(team)s, %(approved_by)s,'
-            ' %(reason)s, %(override)s, greatest(now(), %(since)s))'
+            ' override) VALUES (%(org)s, %(project)s, %(environment)s,'
+            ' %(sha)s, %(team)s, %(approved_by)s, %(reason)s, %(override)s)'
             ' ON CONFLICT (project_id, environment, sha, team) DO UPDATE SET'
             ' approved_by = excluded.approved_by, reason = excluded.reason,'
-            ' override = excluded.override,'
-            ' created_at = excluded.created_at'
+            ' override = excluded.override, created_at = now()'
             ' WHERE a.created_at < %(since)s'
             ' RETURNING environment, sha, team, approved_by, reason,'
             ' override',

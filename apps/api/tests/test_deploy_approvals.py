@@ -1,6 +1,5 @@
 """Tests for the approval of each deploy to an environment (J24)."""
 
-import datetime
 from unittest import mock
 
 import fastapi
@@ -98,18 +97,29 @@ class DeployApprovalTestCase(ProcessTestCase):
         response = await self.client.get(self.approvals_url())
         self.assertEqual(response.json()[0]['override'], False)
 
-    async def test_an_api_clock_ahead_still_counts(self) -> None:
-        ahead = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
-            minutes=5
+    async def test_the_team_time_is_from_the_database(self) -> None:
+        url = f'/organizations/{self.org}/environments/production'
+        before = await deploy_approvals.database_now(self.graph)
+        response = await self.client.patch(
+            url,
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/approval_team',
+                    'value': 'security',
+                }
+            ],
         )
-        await self.graph.execute(
-            "MATCH (e:Environment {{slug: 'production'}})"
-            ' SET e.approval_team_since = {ahead} RETURN e.slug AS slug',
-            {'ahead': ahead.isoformat()},
-            ['slug'],
+        self.assertEqual(response.status_code, 200, response.text)
+        team = await deploy_approvals.team_of(
+            self.graph, self.org, 'production'
         )
-        self.assertEqual(await self.approve(), 201)
-        self.assertEqual(await self.check(), SHA)
+        self.assertIsNotNone(team)
+        self.assertGreaterEqual(team.since, before)  # type: ignore[union-attr]
+        self.assertLessEqual(
+            team.since,  # type: ignore[union-attr]
+            await deploy_approvals.database_now(self.graph),
+        )
 
     async def test_a_new_team_needs_a_new_approval(self) -> None:
         self.assertEqual(await self.approve(), 201)
