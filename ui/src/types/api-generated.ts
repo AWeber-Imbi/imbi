@@ -10040,7 +10040,8 @@ export interface paths {
          *             URL, or imbi-slackbot is not connected to Slack, or
          *             ``slack_lookup_failed``: the lookup of the user or of a
          *             mentioned person failed, or ``slackbot_unavailable``:
-         *             imbi-slackbot did not answer the lookup. Nothing was posted.
+         *             imbi-slackbot did not answer the lookup. Nothing was posted,
+         *             and the key is released.
          *
          *     A refusal from Slack is not an error here: the response has its
          *     code in ``error``, and the engine fails the step. ``no_slack_user``
