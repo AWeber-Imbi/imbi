@@ -131,12 +131,16 @@ RETURN own + linked AS documents
 """
 
 
+def _title(title: str) -> str:
+    """A title is text that a person wrote: it gets one line, no
+    backticks, and at most 120 characters, so it cannot add its own
+    instructions to a prompt."""
+    return ' '.join(title.split()).replace('`', "'")[:120]
+
+
 def _line(document: dict[str, str]) -> str:
-    """One line of the documents list. A title is text that a person
-    wrote: it gets one line, no backticks, and at most 120 characters, so
-    it cannot add its own instructions to the prompt."""
-    title = ' '.join(document['title'].split()).replace('`', "'")[:120]
-    return f'- {title} (`{document["id"]}`)'
+    """One line of the documents list."""
+    return f'- {_title(document["title"])} (`{document["id"]}`)'
 
 
 async def documents(
@@ -148,6 +152,45 @@ async def documents(
         _DOCUMENTS, {'id': str(initiative_id)}, ['documents']
     )
     return graph.parse_agtype(found[0]['documents']) if found else []
+
+
+_DOCUMENT_INITIATIVES: typing.LiteralString = """
+MATCH (d:Document {{id: {id}}})
+OPTIONAL MATCH (d)-[:ATTACHED_TO]->(a:Initiative)
+WITH d, collect(CASE WHEN a IS NOT NULL THEN a.id END) AS own
+OPTIONAL MATCH (d)-[:LINKED_TO]->(l:Initiative)
+WITH own, collect(CASE WHEN l IS NOT NULL THEN l.id END) AS linked
+RETURN own + linked AS ids
+"""
+
+
+async def wake_for_document(
+    db: graph.Graph, document_id: str, title: str, version: int
+) -> None:
+    """Wake the PM agent for each initiative that the document is
+    attached or linked to: a new version of a spec (plan 3.3).
+
+    ponytail: the wake commits after the graph write of the version, not
+    with it. A crash between the two loses one wake; the daily pass
+    still sees the initiative.
+    """
+    found = await db.execute(
+        _DOCUMENT_INITIATIVES, {'id': document_id}, ['ids']
+    )
+    ids = (
+        [i for i in graph.parse_agtype(found[0]['ids']) if i] if found else []
+    )
+    if not ids:
+        return
+    reason = f'document.changed {_title(title)} v{version}'
+    async with db.pool.connection() as conn:
+        cursor = await conn.execute(
+            'SELECT organization_id, id FROM tickets.initiatives'
+            ' WHERE id::text = ANY(%s)',
+            (ids,),
+        )
+        for org_id, initiative_id in await cursor.fetchall():
+            await wakes.wake(conn, org_id, initiative_id, reason)
 
 
 async def _documents(db: graph.Graph, task: Row) -> str:

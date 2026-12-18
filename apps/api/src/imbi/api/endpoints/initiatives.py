@@ -1345,7 +1345,13 @@ async def finish_pm_work(
 
 
 ProposalState = typing.Literal[
-    'pending', 'refused', 'cleared', 'rejected', 'applied', 'failed'
+    'pending',
+    'refused',
+    'cleared',
+    'rejected',
+    'applied',
+    'failed',
+    'recommended',
 ]
 
 
@@ -1361,7 +1367,12 @@ class ProposalAction(pydantic.BaseModel):
         description='Why Imbi refused the action, or why it failed.'
     )
     ticket: str | None = pydantic.Field(
-        description='The short id of the ticket that it made.'
+        description='The short id of the ticket that it made or changed.'
+    )
+    changes: dict[str, typing.Any] | None = pydantic.Field(
+        default=None,
+        description='For a change, a close, or a rank: each field that '
+        'changed, as ``{from, to}``.',
     )
 
 

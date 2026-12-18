@@ -899,8 +899,9 @@ itself.
 - **Wakes:** when the PM agent is on, these changes wake it for an
   initiative: a ticket is created, closed, handed off, or given to another
   assignee; a reply that is not from an agent; an answered request; a
-  ticket moves into or out of the initiative; and a change to the
-  initiative. An initiative that is not active does not wake it. The first
+  ticket moves into or out of the initiative; a change to the
+  initiative; and a new version of a document that is attached or linked
+  to the initiative (`document.changed <title> v<version>`). An initiative that is not active does not wake it. The first
   change makes a wake due in 5 minutes. More changes before then only add
   their reason, up to 50.
 - **Claims:** imbi-pm calls `POST /organizations/{org}/pm-agent/claims`
@@ -920,7 +921,7 @@ itself.
 - Each initiative has `notes`: what the PM agent keeps from one wake to the
   next. Only a person can change them. They are data, not instructions.
 - **Proposals:** imbi-pm sends the actions of a claim with its done call.
-  Imbi applies two kinds of action:
+  Imbi applies these kinds of action:
     - `create_ticket`: a ticket of work for the initiative, with its
       title, description, assignee (a person or an agent), projects,
       prerequisites, and the part of a spec that it serves. With no
@@ -930,12 +931,25 @@ itself.
       and it does not follow the process of the initiative. It has no
       projects: Imbi refuses one with projects, because an analysis only
       reads.
+    - `change_ticket`: change the title, the description, the assignee
+      of a ticket, or add prerequisites, as a person can through the
+      ticket routes. The text of an agent ticket changes only before its
+      agent claims it.
+    - `close_ticket`: close a person ticket as `superseded`, with the
+      reason as its note. An agent ticket gets a cancel.
+    - `rank_ticket`: put a ticket right after another ticket (`after`),
+      or first. Imbi does not move a ticket that a person placed: the
+      action fails, with the reason. A person's place holds until a
+      person changes it.
+    - `recommend_level`: Imbi never applies it. It stays in the log as
+      `recommended`, for a person to read (PRD H1).
 
-    Imbi refuses each other kind, and each action with a field that it
-    does not know, such as an owner, and records why. The PM agent cannot
-    change an approval or a limit, pass a gate, answer a request, or act
-    as a person. Changes, closes, and ranks of tickets come in a later
-    release.
+    A change, a close, and a rank name a ticket of the initiative by its
+    id, and `after` must be a ticket of the initiative too. Imbi refuses
+    each other ticket, each other kind, and each action with a field that
+    it does not know, such as an owner, and records why. The PM agent
+    cannot change an approval or a limit, pass a gate, answer a request,
+    or act as a person.
 - **Approval:** with no approver on the initiative and propose only off,
   Imbi applies a proposal at once. Else the proposal waits. The person in
   the role that approves decides it. With no person in that role, or when
@@ -953,7 +967,9 @@ itself.
   does not wake the PM agent.
 - **The decision log:** `GET .../initiatives/{key}/proposals` lists each
   proposal, newest first, with each action, its state, why Imbi refused
-  it, the ticket that it made, who decided, and when. The rows go with
+  it, the ticket that it made or changed, each value before and after
+  (`changes`), who decided, and when. Each change also writes its own
+  event on the ticket, by the service account of imbi-pm. The rows go with
   the initiative.
 
 ## Labels

@@ -25,6 +25,7 @@ import fastapi.responses
 import nanoid
 import pydantic
 
+from imbi.api import initiatives
 from imbi.api import tags as org_tags
 from imbi.api.auth import permissions
 from imbi.api.endpoints import _document_history, _search_index
@@ -1289,6 +1290,10 @@ async def apply_document_update(
         )
 
     if content_changed:
+        # A new version of a spec wakes the PM agent of its initiatives.
+        await initiatives.wake_for_document(
+            db, document_id, title, new_version
+        )
         # Snapshot capture is best-effort and independent of the
         # response, so run it after the response instead of adding
         # ClickHouse latency (or outage stalls) to the save path.

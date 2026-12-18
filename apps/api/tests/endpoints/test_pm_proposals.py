@@ -197,7 +197,7 @@ class ApplyTests(PMProposalTestCase):
             [a['state'] for a in proposal['actions']], ['refused'] * 5
         )
         reasons = [a['reason'] for a in proposal['actions']]
-        self.assertIn('yet', reasons[0])
+        self.assertIn('ticket: Field required', reasons[0])
         self.assertIn('section H', reasons[1])
         self.assertIn('owner', reasons[2])
         self.assertIn('agent', reasons[3])

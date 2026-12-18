@@ -12,6 +12,7 @@ never as a person (PRD M5). A ticket that a proposal makes does not wake
 the PM agent.
 """
 
+import contextlib
 import datetime
 import decimal
 import hashlib
@@ -19,6 +20,7 @@ import json
 import re
 import typing
 import uuid
+from collections import abc
 
 import fastapi
 import psycopg
@@ -34,12 +36,15 @@ from imbi.common import graph, relational
 type Row = dict[str, typing.Any]
 type Conn = psycopg.AsyncConnection[typing.Any]
 
-#: The actions that Imbi applies.
-KINDS = ('create_ticket', 'create_analysis_ticket')
-
-#: Actions that a later release applies (plan slice 3.3).
-LATER = frozenset(
-    {'change_ticket', 'close_ticket', 'rank_ticket', 'recommend_level'}
+#: The actions of the PM agent. Imbi applies each one except
+#: ``recommend_level``, which it only records for a person (PRD H1).
+KINDS = (
+    'create_ticket',
+    'create_analysis_ticket',
+    'change_ticket',
+    'close_ticket',
+    'rank_ticket',
+    'recommend_level',
 )
 
 #: The role of the initiative that owns the tickets of the PM agent (PRD
@@ -104,11 +109,110 @@ class NewTicket(pydantic.BaseModel):
         return (value or '').strip() or None
 
 
-def _refusal(action: Row, initiative: Row | None) -> str | None:
-    """Why Imbi refuses the action, or None."""
+def _short_id(value: str) -> str:
+    return value.strip().upper()
+
+
+ShortId = typing.Annotated[
+    str,
+    pydantic.StringConstraints(min_length=1, max_length=50),
+    pydantic.AfterValidator(_short_id),
+]
+
+
+class _TicketAction(pydantic.BaseModel):
+    """An action on a ticket of the initiative. Other fields are
+    refused."""
+
+    model_config = pydantic.ConfigDict(extra='forbid')
+
+    ticket: ShortId
+    reason: str = pydantic.Field(min_length=1, max_length=4000)
+
+
+class TicketChange(_TicketAction):
+    """A ``change_ticket`` action (PRD F7): only the fields that a person
+    changes through the ticket routes."""
+
+    action: typing.Literal['change_ticket']
+    title: str | None = pydantic.Field(
+        default=None, min_length=1, max_length=200
+    )
+    description: str | None = pydantic.Field(
+        default=None, min_length=1, max_length=tickets_api.MAX_TEXT_LENGTH
+    )
+    #: The email of a person, or the slug of an agent.
+    assignee: str | None = None
+    #: The short ids of the prerequisites to add, with commas between
+    #: them. ponytail: the PM agent only adds prerequisites; a remove
+    #: is a new field when it needs one.
+    prerequisites: str = ''
+
+    @pydantic.model_validator(mode='after')
+    def _some(self) -> typing.Self:
+        if not (
+            self.title
+            or self.description
+            or self.assignee
+            or _split(self.prerequisites)
+        ):
+            raise ValueError('a change needs a field to change')
+        return self
+
+
+class TicketClose(_TicketAction):
+    """A ``close_ticket`` action."""
+
+    action: typing.Literal['close_ticket']
+
+
+class TicketRank(_TicketAction):
+    """A ``rank_ticket`` action (PRD H2): the ticket goes right after
+    ``after``, or first."""
+
+    action: typing.Literal['rank_ticket']
+    after: ShortId | None = None
+
+    @pydantic.field_validator('after', mode='before')
+    @classmethod
+    def _blank(cls, value: object) -> object:
+        return value or None
+
+
+class LevelRecommendation(pydantic.BaseModel):
+    """A ``recommend_level`` action (PRD H1). Imbi never applies it."""
+
+    model_config = pydantic.ConfigDict(extra='forbid')
+
+    action: typing.Literal['recommend_level']
+    level: typing.Literal['low', 'medium', 'high']
+    reason: str = pydantic.Field(min_length=1, max_length=4000)
+
+
+type Action = (
+    NewTicket | TicketChange | TicketClose | TicketRank | LevelRecommendation
+)
+
+_ACTIONS: pydantic.TypeAdapter[Action] = pydantic.TypeAdapter(
+    typing.Annotated[Action, pydantic.Field(discriminator='action')]
+)
+
+
+def _tickets_named(action: Row) -> set[str]:
+    """The short ids that an action names, to look up."""
+    return {
+        _short_id(str(action[field]))
+        for field in ('ticket', 'after')
+        if action.get(field)
+    }
+
+
+def _refusal(
+    action: Row, initiative: Row | None, in_initiative: set[str]
+) -> str | None:
+    """Why Imbi refuses the action, or None. ``in_initiative`` has the
+    short ids of the tickets of the initiative that the actions name."""
     kind = str(action.get('action'))
-    if kind in LATER:
-        return f'Imbi does not apply {kind} actions yet'
     if kind not in KINDS:
         return (
             f'{kind!r} is not an action of the PM agent. It cannot change '
@@ -116,14 +220,21 @@ def _refusal(action: Row, initiative: Row | None) -> str | None:
             'as a person (PRD section H)'
         )
     if initiative is None:
-        return 'The daily pass makes no tickets: a wake of one initiative does'
+        return 'The daily pass proposes nothing: a wake of one initiative does'
     try:
-        new = NewTicket.model_validate(action)
+        new = _ACTIONS.validate_python(action)
     except pydantic.ValidationError as e:
         return '; '.join(
             f'{".".join(map(str, error["loc"]))}: {error["msg"]}'
             for error in e.errors(include_url=False)
         )
+    if isinstance(new, LevelRecommendation):
+        return None
+    if not isinstance(new, NewTicket):
+        for short_id in (new.ticket, getattr(new, 'after', None)):
+            if short_id and short_id not in in_initiative:
+                return f'The ticket {short_id} is not in the initiative'
+        return None
     if new.action == 'create_analysis_ticket' and (
         new.assignee is None or '@' in new.assignee
     ):
@@ -158,6 +269,33 @@ async def _initiative(
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(_INITIATIVE, (org_id, initiative_id))
         return await cursor.fetchone()
+
+
+async def _in_initiative(
+    conn: Conn,
+    org_id: str,
+    initiative_id: uuid.UUID | None,
+    short_ids: set[str],
+) -> set[str]:
+    """The short ids of ``short_ids`` that are tickets of the
+    initiative."""
+    if initiative_id is None or not short_ids:
+        return set()
+    cursor = await conn.execute(
+        'SELECT short_id FROM tickets.tickets WHERE organization_id = %s'
+        ' AND initiative_id = %s AND short_id = ANY(%s)',
+        (org_id, initiative_id, sorted(short_ids)),
+    )
+    return {row[0] for row in await cursor.fetchall()}
+
+
+def _state(action: Row, refusal: str | None) -> str:
+    if refusal:
+        return 'refused'
+    # A recommendation waits for nobody: a person reads it in the log.
+    if action.get('action') == 'recommend_level':
+        return 'recommended'
+    return 'pending'
 
 
 def waits(initiative: Row) -> bool:
@@ -195,15 +333,21 @@ async def record(
         if not actions:
             return None
         initiative = await _initiative(conn, org_id, done.initiative_id)
+        named = await _in_initiative(
+            conn,
+            org_id,
+            done.initiative_id,
+            set[str]().union(*map(_tickets_named, actions)),
+        )
         checked = [
             {
                 'action': action,
-                'state': 'refused' if reason else 'pending',
+                'state': _state(action, reason),
                 'reason': reason,
                 'ticket': None,
             }
             for action in actions
-            for reason in [_refusal(action, initiative)]
+            for reason in [_refusal(action, initiative, named)]
         ]
         pending = any(item['state'] == 'pending' for item in checked)
         status = (
@@ -343,17 +487,23 @@ async def apply(
             # The initiative can start to wait after the record.
             item.update(state='refused', reason=WAITS_ON)
         else:
+            action = _ACTIONS.validate_python(item['action'])
             try:
-                made[index] = item['ticket'] = await _make(
-                    db,
-                    store,
-                    org_slug,
-                    org_id,
-                    initiative,
-                    proposal,
-                    item,
-                    made,
-                )
+                if isinstance(action, NewTicket):
+                    made[index] = item['ticket'] = await _make(
+                        db,
+                        store,
+                        org_slug,
+                        org_id,
+                        initiative,
+                        proposal,
+                        action,
+                        made,
+                    )
+                elif not isinstance(action, LevelRecommendation):
+                    await _on_ticket(
+                        db, store, org_slug, org_id, proposal, item, action
+                    )
                 item['state'] = 'applied'
             except _Failed as e:
                 item.update(state='failed', reason=str(e))
@@ -438,7 +588,7 @@ async def _make(
     org_id: str,
     initiative: Row,
     proposal: Row,
-    item: Row,
+    new: NewTicket,
     made: dict[int, str],
 ) -> str:
     """Make the ticket of an action. Return its short id, or the short
@@ -448,7 +598,6 @@ async def _make(
         _Failed: Imbi refused the ticket, with why.
 
     """
-    new = NewTicket.model_validate(item['action'])
     analysis = new.action == 'create_analysis_ticket'
     kind = (
         ticket_store.PM_ANALYSIS_ORIGIN if analysis else ticket_store.PM_ORIGIN
@@ -465,7 +614,7 @@ async def _make(
     key = idempotency_key(initiative['id'], new)
     projects = _split(new.projects)
     person = new.assignee is None or '@' in new.assignee
-    try:
+    with _failures(None):
         data = tickets_api.AgentTaskCreate(
             assignee_kind='person' if person else 'agent',
             agent_slug=None if person else new.assignee,
@@ -489,13 +638,124 @@ async def _make(
             origin,
             key,
             initiative['roles'].get(OWNER_ROLE) or initiative['created_by'],
-            tickets.Actor(
-                'system', proposal['proposed_by'], 'api', wakes_pm=False
-            ),
+            _actor(proposal),
             hidden=analysis,
         )
-    except pydantic.ValidationError as e:
-        raise _Failed(str(e.errors(include_url=False)[0]['msg'])) from e
+    return str(task['short_id'])
+
+
+def _actor(proposal: Row) -> tickets.Actor:
+    """The service account of imbi-pm (PRD M5). Its changes do not wake
+    the PM agent."""
+    return tickets.Actor(
+        'system', proposal['proposed_by'], 'api', wakes_pm=False
+    )
+
+
+@contextlib.contextmanager
+def _failures(short_id: str | None) -> abc.Generator[None]:
+    """Raise :class:`_Failed` with why, for each refusal of a ticket
+    write."""
+    try:
+        with tickets_api.write_errors(short_id or ''):
+            yield
     except fastapi.HTTPException as e:
         raise _Failed(str(e.detail)) from e
-    return str(task['short_id'])
+    except pydantic.ValidationError as e:
+        raise _Failed(str(e.errors(include_url=False)[0]['msg'])) from e
+    except (ValueError, LookupError) as e:  # the refusals of the store
+        raise _Failed(f'{type(e).__name__}: {e}') from e
+
+
+async def _on_ticket(
+    db: graph.Graph,
+    store: tickets.TicketStore,
+    org_slug: str,
+    org_id: str,
+    proposal: Row,
+    item: Row,
+    action: TicketChange | TicketClose | TicketRank,
+) -> None:
+    """Apply a change, a close, or a rank of a ticket. Record each value
+    before and after in ``item['changes']`` as it changes, so that a
+    later failure does not hide a change that was made (PRD F7)."""
+    item['ticket'] = short_id = action.ticket
+    task = await store.get(org_id, short_id)
+    if task is None:
+        raise _Failed(f'The ticket {short_id} is gone')
+    changes: Row = {}
+    item['changes'] = changes
+    actor = _actor(proposal)
+    with _failures(short_id):
+        if isinstance(action, TicketRank):
+            await store.rank(org_id, short_id, action.after, actor)
+            changes['rank'] = {
+                'from': task['backlog_rank'],
+                'to': f'after {action.after}' if action.after else 'first',
+            }
+        elif isinstance(action, TicketClose):
+            await _close(store, task, action.reason, actor)
+            changes['status'] = {'from': task['status'], 'to': 'closed'}
+        else:
+            await _change(db, store, org_slug, task, action, actor, changes)
+
+
+async def _close(
+    store: tickets.TicketStore, task: Row, reason: str, actor: tickets.Actor
+) -> None:
+    """Close a person ticket as ``superseded``, with the reason. An agent
+    ticket gets a cancel, as the cancel route gives it."""
+    if task['assignee_kind'] == 'person':
+        await store.set_person_status(
+            task['organization_id'],
+            task['short_id'],
+            'closed',
+            actor,
+            outcome='superseded',
+            reason=reason,
+        )
+    else:
+        await store.cancel_tree(task, actor)
+
+
+async def _change(
+    db: graph.Graph,
+    store: tickets.TicketStore,
+    org_slug: str,
+    task: Row,
+    action: TicketChange,
+    actor: tickets.Actor,
+    changes: Row,
+) -> None:
+    org_id, short_id = task['organization_id'], task['short_id']
+    text = {
+        field: value
+        for field in ('title', 'description')
+        if (value := getattr(action, field)) and value != task[field]
+    }
+    if text:
+        # The text of an agent ticket changes only before its agent
+        # claims it, as for a person.
+        await store.set_fields(org_id, short_id, text, actor, unclaimed=True)
+        changes.update(
+            {f: {'from': task[f], 'to': v} for f, v in text.items()}
+        )
+    if action.assignee:
+        to = (
+            await tickets_api.person_assignee(db, org_slug, action.assignee)
+            if '@' in action.assignee
+            else await tickets_api.agent_assignee(
+                db, org_slug, action.assignee
+            )
+        )
+        await store.hand_off(org_id, short_id, to, actor)
+        changes['assignee'] = {
+            'from': task['assignee'] or task['agent_id'],
+            'to': action.assignee,
+        }
+    for prerequisite in _split(action.prerequisites):
+        if await store.add_dependency(
+            org_id, short_id, _short_id(prerequisite), actor
+        ):
+            changes.setdefault('prerequisites', {'from': None, 'to': []})
+            changes['prerequisites']['to'].append(_short_id(prerequisite))

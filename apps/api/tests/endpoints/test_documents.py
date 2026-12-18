@@ -61,6 +61,8 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         for target, replacement in (
             ('imbi.common.iggy.publish', self.publish),
             ('imbi.common.clickhouse.query', self.ch_query),
+            # The wake of the PM agent reads the graph and Postgres.
+            ('imbi.api.initiatives.wake_for_document', mock.AsyncMock()),
         ):
             patcher = mock.patch(target, replacement)
             patcher.start()

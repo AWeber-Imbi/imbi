@@ -26560,7 +26560,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "pending" | "refused" | "cleared" | "rejected" | "applied" | "failed";
+            state: "pending" | "refused" | "cleared" | "rejected" | "applied" | "failed" | "recommended";
             /**
              * Reason
              * @description Why Imbi refused the action, or why it failed.
@@ -26568,9 +26568,16 @@ export interface components {
             reason: string | null;
             /**
              * Ticket
-             * @description The short id of the ticket that it made.
+             * @description The short id of the ticket that it made or changed.
              */
             ticket: string | null;
+            /**
+             * Changes
+             * @description For a change, a close, or a rank: each field that changed, as ``{from, to}``.
+             */
+            changes?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * ProviderKeyUsage
