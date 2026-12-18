@@ -256,6 +256,35 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
             await self.store.reply(self.org, 'T-1', 'A note.', actor)
             self.assertIn('words', await self.refused('delete', other))
 
+    async def test_the_last_resolver_is_the_speaker(self) -> None:
+        args = {'file_text': text('No Slack.')}
+        await self.store.reply(
+            self.org,
+            'T-1',
+            'A note.',
+            task_store.Actor('human', self.email, 'web'),
+        )
+        _task, request, _ = await self.store.open_request(
+            self.org,
+            'T-1',
+            task_store.NewRequest(
+                'feedback', 'Slack?', None, None, None, None, None, None
+            ),
+            task_store.Actor('agent', self.agent_id, 'harness'),
+        )
+        await self.store.resolve_request(
+            self.org,
+            'T-1',
+            request['id'],
+            task_store.Resolution('answered', 'No Slack.', [], None),
+            task_store.Actor('human', self.member, 'web'),
+        )
+        await self.turn_on(write=['people/'])
+        await self.ok('create', f'people/{self.member}/preferences.md', **args)
+        self.assertIn(
+            'words', await self.refused('create', self.preferences, **args)
+        )
+
     async def test_outside_text(self) -> None:
         # The ticket of a child run of a webhook run has this kind.
         await self.set_origin('workflow')

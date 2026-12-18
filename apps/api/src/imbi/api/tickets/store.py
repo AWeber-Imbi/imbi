@@ -4385,21 +4385,15 @@ class TicketStore:
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cursor,
         ):
+            # By seq, not by time: the time of an event is the start of
+            # its transaction, which is not the order of the ticket.
             await cursor.execute(
-                'SELECT * FROM ((SELECT at, actor_kind, actor_id'
+                'SELECT actor_kind, actor_id'
                 ' FROM tickets.events WHERE ticket_id = %(id)s'
                 " AND ((type = 'turn' AND actor_kind <> 'agent')"
-                " OR type IN ('handed_off', 'reopened'))"
-                ' ORDER BY seq DESC LIMIT 1)'
-                " UNION ALL (SELECT resolved_at, 'human', resolved_by"
-                ' FROM tickets.requests WHERE ticket_id = %(id)s'
-                ' AND status = ANY(%(resolved)s)'
-                ' ORDER BY resolved_at DESC LIMIT 1)) AS said'
-                ' ORDER BY at DESC LIMIT 1',
-                {
-                    'id': task['id'],
-                    'resolved': list(typing.get_args(ResolvedStatus)),
-                },
+                " OR type IN ('handed_off', 'reopened', 'request.resolved'))"
+                ' ORDER BY seq DESC LIMIT 1',
+                {'id': task['id']},
             )
             last = await cursor.fetchone()
         if last:
