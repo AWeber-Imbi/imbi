@@ -168,6 +168,9 @@ class ApprovalTestCase(ProcessTestCase):
         self.assertIsNone(await self.check())  # Another repository.
         self.repositories = {PR.format(1).lower().rsplit('/pull/', 1)[0]}
         await self.refuses('approve')
+        self.sha = self.live  # A deployment of what is there now.
+        self.assertEqual(await self.check(), LIVE)
+        self.sha = TARGET
         await self.approve()
         await self.refuses('approve')  # Imbi cannot check what it ships.
         async with self.pool.connection() as conn:

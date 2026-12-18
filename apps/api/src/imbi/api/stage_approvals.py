@@ -132,6 +132,24 @@ async def ships(
     return _ships_by_time(target, row)
 
 
+async def _ships_nothing_new(
+    target: Target, contains: Contains | None
+) -> bool:
+    """Whether the place has the commit already: the same commit, or a
+    rollback that git proves. A failed answer is no, so it fails closed."""
+    if not target.sha or not target.now:
+        return False
+    if target.sha == target.now:
+        return True
+    if contains is None:
+        return False
+    try:
+        return await contains(target.now, target.sha)
+    except Exception:  # noqa: BLE001 - fail closed
+        LOGGER.warning('No compare of %s and %s', target.now, target.sha)
+        return False
+
+
 def _ships_by_time(target: Target, row: Row) -> bool:
     """:func:`ships` with no git. Imbi stores no ancestry, so it is by the
     time of the commit."""
@@ -229,6 +247,8 @@ async def assert_approved(
         and not built
         and all(row['head_sha'] != sha for row in rows.values())
     )
+    if unsynced and await _ships_nothing_new(target, contains):
+        unsynced = []
     refused = unsynced + [
         {
             'ticket': task['short_id'],
