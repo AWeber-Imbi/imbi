@@ -3519,12 +3519,16 @@ class TaskRun:
             return _tool_error(str(result['text']))
         if result.get('path'):
             # The path that the model used and the one that Imbi shows are
-            # names of one file: change the version of all its names.
-            file = self.memory_files.setdefault(path, str(result['path']))
-            self.memory_files.setdefault(str(result['path']), file)
+            # names of one file: join their groups (a rename can make two),
+            # and change the version of all the names.
+            shown = str(result['path'])
+            file = self.memory_files.get(path, path)
+            joined = {file, self.memory_files.get(shown, shown)}
+            self.memory_files |= {path: file, shown: file}
             for name, other in self.memory_files.items():
-                if other != file:
+                if other not in joined:
                     continue
+                self.memory_files[name] = file
                 if result.get('version') is None:
                     self.memory_seen.pop(name, None)
                 else:

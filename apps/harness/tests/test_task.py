@@ -3853,6 +3853,26 @@ class MemoryTestCase(TaskTestCase):
         self.assertEqual(self.sent()['version'], 5)
         self.assertEqual(self.run_task.memory_seen, {})
 
+    async def test_rename_joins_the_names_of_a_file(self) -> None:
+        for path, shown, version in (
+            ('projects/p1/a.md', 'projects/web/a.md', 4),
+            ('projects/site/a.md', 'projects/site/a.md', 4),
+            ('projects/p1/a.md', 'projects/site/a.md', 5),
+        ):
+            self.reply(text='1\tText', path=shown, version=version)
+            await self.run_task.use_memory({'command': 'view', 'path': path})
+        self.assertEqual(
+            self.run_task.memory_seen,
+            dict.fromkeys(
+                (
+                    'projects/p1/a.md',
+                    'projects/web/a.md',
+                    'projects/site/a.md',
+                ),
+                5,
+            ),
+        )
+
     async def test_errors(self) -> None:
         self.reply(text='View the file', error=True)
         result = await self.run_task.use_memory({'command': 'delete'})
