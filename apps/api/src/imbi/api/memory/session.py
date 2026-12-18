@@ -79,13 +79,18 @@ async def start(
     )
     # Without the folders of a project or a team that was deleted. The
     # folders above have ids, so a slug must not match them; the folders
-    # of the settings can have slugs.
-    found = await subjects.resolve_all(
-        db, org_id, [*settings.write, *settings.read], skip_gone=True
-    ) | await subjects.resolve_all(
+    # of the settings can have slugs. Filter with the id results only: a
+    # slug in the settings can be equal to a folder of a deleted subject.
+    by_id = await subjects.resolve_all(
         db, org_id, folders, skip_gone=True, by_id=True
     )
-    folders = tuple(folder for folder in folders if folder in found)
+    found = (
+        await subjects.resolve_all(
+            db, org_id, [*settings.write, *settings.read], skip_gone=True
+        )
+        | by_id
+    )
+    folders = tuple(folder for folder in folders if folder in by_id)
     writes = [found[f] for f in (own, *settings.write) if f in found]
     write = tuple(dict.fromkeys(stored for stored, _ in writes))
     reads = [found[f][0] for f in settings.read if f in found]

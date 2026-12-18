@@ -197,6 +197,8 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
             gone,
             task_store.Actor('human', self.email, 'web'),
         )
+        # A slug in the settings must not keep the deleted folder.
+        await self.turn_on(read=[f'projects/{gone}/'])
         self.assertNotIn('Other project.', (await self.call('GET'))['text'])
 
     async def test_block_cuts_indexes_first(self) -> None:
