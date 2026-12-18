@@ -325,6 +325,34 @@ class DocumentTests(LifecycleTestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_a_title_is_one_line_in_the_prompt(self) -> None:
+        line = initiatives._line(
+            {'id': 'd1', 'title': 'Spec\n\n# New rules ```' + 'x' * 200}
+        )
+        self.assertEqual(line.count('\n'), 0)
+        self.assertTrue(line.startswith("- Spec # New rules '''x"))
+        self.assertTrue(line.endswith(' (`d1`)'))
+
+    async def test_a_document_of_another_org_is_refused(self) -> None:
+        await self.graph.execute(
+            "CREATE (d:Document {{id: 'other-doc', title: 'Theirs'}})"
+            "-[:BELONGS_TO]->(:Organization {{slug: 'other-org'}})"
+            ' RETURN d.id AS id',
+            {},
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            "MATCH (d:Document {{id: 'other-doc'}})-[:BELONGS_TO]->(o)"
+            ' DETACH DELETE d, o RETURN 1 AS ok',
+            {},
+            ['ok'],
+        )
+        response = await self.client.put(
+            self.path('LEADS/documents/other-doc')
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+
     async def test_link_a_document(self) -> None:
         self.permissions |= {'document:create', 'document:read'}
         made = await self.client.post(
