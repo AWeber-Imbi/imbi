@@ -154,6 +154,18 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
         # A person who is not on the ticket.
         self.assertNotIn(self.member, block['text'])
 
+    async def test_block_without_a_deleted_project(self) -> None:
+        await self.person(self.preferences, text('No Slack after 6pm.'))
+        await self.store.associate_project(
+            self.org,
+            'T-1',
+            'gone',
+            'gone',
+            task_store.Actor('human', self.email, 'web'),
+        )
+        self.assertIn('No Slack after 6pm.', (await self.call('GET'))['text'])
+        self.assertIn('preferences.md', await self.ok('view'))
+
     async def test_block_cuts_indexes_first(self) -> None:
         await self.person(self.preferences, text('Short days.'))
         for n in range(5):

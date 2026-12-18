@@ -79,8 +79,12 @@ async def start(
     )
     # Without the folders of a project or a team that was deleted.
     found = await subjects.resolve_all(
-        db, org_id, [own, *settings.write, *settings.read], skip_gone=True
+        db,
+        org_id,
+        [*folders, *settings.write, *settings.read],
+        skip_gone=True,
     )
+    folders = tuple(folder for folder in folders if folder in found)
     writes = [found[f] for f in (own, *settings.write) if f in found]
     write = tuple(dict.fromkeys(stored for stored, _ in writes))
     reads = [found[f][0] for f in settings.read if f in found]
