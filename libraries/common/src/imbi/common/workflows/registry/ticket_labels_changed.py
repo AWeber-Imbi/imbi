@@ -32,6 +32,7 @@ class Params(pydantic.BaseModel):
         description='Start a run when one of these labels was removed. '
         'With both lists empty, any label change starts a run.',
     )
+    initiatives: agent.Initiatives = []
 
     @pydantic.field_validator('added', 'removed')
     @classmethod

@@ -37,11 +37,15 @@ const OUTCOMES: { label: string; value: Outcome }[] = [
  * a reason, unblock, take over a ticket that needs review, and close
  * with an outcome. The assignee and holders
  * of `ticket:manage` see them. A held ticket opens by its gates only.
+ * With `cancelOnly`, the approver of a stage must decide: a person can
+ * only cancel the ticket.
  */
 export function PersonStatusControls({
+  cancelOnly = false,
   orgSlug,
   task,
 }: {
+  cancelOnly?: boolean
   orgSlug: string
   task: Ticket
 }) {
@@ -69,12 +73,12 @@ export function PersonStatusControls({
   const note = reason.trim() || null
   // Only an open or started ticket can block.
   const forms: ('blocked' | 'closed')[] =
-    task.status === 'open' || task.status === 'in_progress'
+    !cancelOnly && ['in_progress', 'open'].includes(task.status)
       ? ['blocked', 'closed']
       : ['closed']
   return (
     <div className="flex shrink-0 items-center gap-1">
-      {START_LABELS[task.status] && (
+      {!cancelOnly && START_LABELS[task.status] && (
         <Button
           disabled={move.isPending}
           onClick={() => submit({ status: 'in_progress' })}
@@ -98,7 +102,7 @@ export function PersonStatusControls({
               ) : (
                 <CircleCheck className="mr-1 size-3.5" />
               )}
-              {to === 'blocked' ? 'Block' : 'Close'}
+              {to === 'blocked' ? 'Block' : cancelOnly ? 'Cancel' : 'Close'}
             </Button>
           </PopoverTrigger>
           <PopoverContent align="end" className="flex flex-col gap-3">
@@ -109,11 +113,15 @@ export function PersonStatusControls({
                 submit(
                   to === 'blocked'
                     ? { reason: note, status: 'blocked' }
-                    : { outcome, reason: note, status: 'closed' },
+                    : {
+                        outcome: cancelOnly ? 'cancelled_by_human' : outcome,
+                        reason: note,
+                        status: 'closed',
+                      },
                 )
               }}
             >
-              {to === 'closed' && (
+              {to === 'closed' && !cancelOnly && (
                 <select
                   aria-label="Outcome"
                   className="border-secondary bg-primary h-8 rounded-md border px-2 text-sm"
@@ -138,7 +146,11 @@ export function PersonStatusControls({
                 value={reason}
               />
               <Button disabled={move.isPending} size="sm" type="submit">
-                {to === 'blocked' ? 'Block' : 'Close ticket'}
+                {to === 'blocked'
+                  ? 'Block'
+                  : cancelOnly
+                    ? 'Cancel ticket'
+                    : 'Close ticket'}
               </Button>
             </form>
           </PopoverContent>

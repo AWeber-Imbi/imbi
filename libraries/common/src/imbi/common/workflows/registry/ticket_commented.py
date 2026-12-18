@@ -38,6 +38,7 @@ class Params(pydantic.BaseModel):
         'these statuses. Empty means any status. Leave out "running" to '
         'let the agent of a running ticket read the comment itself.',
     )
+    initiatives: agent.Initiatives = []
 
 
 class Output(agent.TicketAttributes):

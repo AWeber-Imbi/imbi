@@ -586,8 +586,28 @@ An initiative can have a **process** (ADR 0039): guidance for agents, and a
 table of stages that Imbi moves its tickets through. With no stages, the
 tickets follow no process.
 
-`guidance` replaces the base prompt of the organization for each agent that
-works a ticket of the initiative. `stages` is the table, in order:
+To change it, open the **Process** tab of the initiative:
+
+1. Write the **Guidance**. It replaces the base prompt of the organization for
+   each agent that works a ticket of the initiative.
+2. Click **Add stage**. Give the stage a name, and select **Work** or
+   **Decision**.
+3. For **Work**, select who does it: an agent, a team, or a role. For
+   **Decision**, select the agent, the role, or both, and where a ticket goes
+   after a no.
+4. Click **Save process**. If a different person changed the process since you
+   opened it, Imbi refuses the save. Load the page again.
+
+A stage with a new name counts as a new stage: the tickets of the old one go to
+the stage before it.
+
+To start from the process of a different initiative, select it in **Copy the
+process of**. Imbi fills the form, and you can change it before you save.
+
+When nobody has a role that a stage needs, the **Process** tab and the list of
+initiatives tell you. Set the roles on the **Settings** tab.
+
+In the API, `guidance` is text, and `stages` is the table, in order:
 
 ```json
 [{"op": "replace", "path": "/stages", "value": [
@@ -638,7 +658,10 @@ workflows:
   be a person with `initiative:process`. You also need it to take a ticket out of an
   initiative before its last gate.
 
-To decide:
+To decide, click **Yes** or **No** on the ticket, or in your **To do** list. The
+button that sends the answer tells you where the ticket goes next. Only the
+person who decides has the ticket in To do. To drop the ticket, click
+**Cancel** on it. In the API:
 
 ```http
 POST /organizations/{org}/tickets/{short_id}/decision
@@ -648,8 +671,9 @@ POST /organizations/{org}/tickets/{short_id}/decision
 {"stage": "decide", "decision": "yes", "note": "Build the small version"}
 ```
 
-An administrator (`initiative:override`) can move the ticket past a gate with
-`POST .../override` and a `reason`. The activity of the ticket shows it as an
+An administrator (`initiative:override`) can move the ticket past a gate. Click
+**Override** on the ticket and give a reason, or use `POST .../override` with a
+`reason`. The activity of the ticket shows it as an
 override. `POST .../stage` moves the ticket to an earlier stage, or to a later
 one when no gate is in the way.
 

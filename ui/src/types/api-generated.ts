@@ -30820,6 +30820,10 @@ export interface components {
             return_step?: string | null;
             /** Progress Note */
             progress_note?: string | null;
+            /** Initiative */
+            initiative?: string | null;
+            /** Process Stage */
+            process_stage?: string | null;
             /** Projects */
             projects: components["schemas"]["TodoProject"][];
             /** Pull Requests */

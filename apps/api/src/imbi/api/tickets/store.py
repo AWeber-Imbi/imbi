@@ -416,15 +416,24 @@ _WAITING_COUNT: typing.LiteralString = (
     + ') AS count'
 )
 
+#: The ``initiative`` column of task ``t``; see :data:`READ_COLUMNS`.
+_INITIATIVE: typing.LiteralString = (
+    " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"
+    " 'level', i.level, 'roles', i.roles, 'status', i.status,"
+    " 'process', i.stages <> '[]'::jsonb)"
+    ' FROM tickets.initiatives AS i'
+    ' WHERE i.id = t.initiative_id) AS initiative'
+)
+
 #: The open tickets that ``%(email)s`` owns or that are assigned to
 #: them as a person, with when each To do stage started for them (see
 #: :meth:`TicketStore.todo`).
 _TODO: typing.LiteralString = (
-    'SELECT t.id, t.short_id, t.title, t.status, t.priority,'
+    'SELECT t.id, t.short_id, t.title, t.status, t.priority,'  # noqa: S608
     ' t.owner, t.assignee_kind, t.assignee, t.agent_id, t.created_at,'
     ' t.backlog_rank, t.initiative_id, t.labels, t.return_step,'
     ' t.progress_note,'
-    ' t.type, t.custom_fields,'
+    ' t.type, t.custom_fields, t.origin_kind, t.origin,'
     ' r.id AS request_id,'
     ' r.title AS request_title,'
     ' r.opened_at AS answer_since,'
@@ -451,9 +460,8 @@ _TODO: typing.LiteralString = (
     # A note to the holder (the same from and to) is no new assignment.
     " AND e.payload->'from' IS DISTINCT FROM e.payload->'to'))))"
     ' AS assigned_since,'
-    ' (SELECT i.level FROM tickets.initiatives AS i'
-    ' WHERE i.id = t.initiative_id) AS initiative_level,'
-    ' (SELECT count(*) FROM tickets.ticket_dependencies AS d'
+    + _INITIATIVE
+    + ', (SELECT count(*) FROM tickets.ticket_dependencies AS d'
     ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'
     ' AND dt.id = d.dependent_ticket_id'
     ' WHERE d.organization_id = t.organization_id'
@@ -680,17 +688,12 @@ _MIN_RANK_GAP = 1e-9
 #: ``name``, ``level``, ``roles``, and ``status`` of the initiative, and
 #: whether it has a process, or ``NULL``.
 READ_COLUMNS: typing.LiteralString = (
-    '(SELECT coalesce(jsonb_agg(jsonb_build_object('
+    '(SELECT coalesce(jsonb_agg(jsonb_build_object('  # noqa: S608
     "'project_id', p.project_id, 'project_slug', p.project_slug)"
     " ORDER BY p.added_at, p.project_id), '[]'::jsonb)"
     ' FROM tickets.ticket_projects AS p'
     ' WHERE p.organization_id = t.organization_id AND p.ticket_id = t.id)'
-    ' AS projects,'
-    " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"
-    " 'level', i.level, 'roles', i.roles, 'status', i.status,"
-    " 'process', i.stages <> '[]'::jsonb)"
-    ' FROM tickets.initiatives AS i'
-    ' WHERE i.id = t.initiative_id) AS initiative'
+    ' AS projects,' + _INITIATIVE
 )
 
 #: The seconds with no heartbeat after which a running agent shows as
@@ -2473,7 +2476,8 @@ class TicketStore:
         to them). ``dependents`` counts the open tickets that depend on
         it. ``pr_urls`` and ``projects`` are its pull request links and
         its projects. ``type`` and ``custom_fields`` give its summary
-        fields. Emails match without case.
+        fields. ``initiative`` is as in :data:`READ_COLUMNS`. Emails
+        match without case.
         """
         params = {
             'org': organization_id,
@@ -3226,7 +3230,8 @@ class TicketStore:
         owner: str,
         actor: Actor,
     ) -> Row:
-        """Give the task a new owner and write ``owner.changed``.
+        """Give the task a new owner and write ``owner.changed``. When the
+        owner decides the stage of the task, the new one gets it.
 
         Raises:
             TaskNotFound: No such task.
@@ -3241,6 +3246,15 @@ class TicketStore:
                     actor,
                 )
                 await write.update({'owner': owner})
+                found = await _at_gate(write)
+                if (
+                    found
+                    # Not while its approver agent has it.
+                    and write.task['assignee_kind'] == 'person'
+                    and write.task['assignee'] != owner
+                    and _approves(write.task, *found, owner)
+                ):
+                    await _give(write, HandOff('person', owner), actor, True)
         return write.task
 
     async def set_slack_channel(

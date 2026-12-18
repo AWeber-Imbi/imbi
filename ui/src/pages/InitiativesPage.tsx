@@ -8,6 +8,7 @@ import { formatMoney } from '@/components/agents/agentDraft'
 import { formatShare } from '@/components/agents/agentUsage'
 import { matches as textMatches } from '@/components/agents/taskSearch'
 import {
+  emptyRoles,
   initiativePath,
   labelOf,
   LEVELS,
@@ -144,6 +145,11 @@ export function InitiativesPage() {
                 <div>
                   <div className="text-primary font-medium">{i.name}</div>
                   <div className="text-tertiary font-mono text-xs">{i.key}</div>
+                  {emptyRoles(i).length > 0 && (
+                    <div className="text-warning text-xs">
+                      Nobody has the role {emptyRoles(i).join(', ')}
+                    </div>
+                  )}
                 </div>
               ),
             },

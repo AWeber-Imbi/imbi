@@ -19,13 +19,18 @@ export const RESOLVED: Record<TaskRequestView['status'], string> = {
   withdrawn: 'Withdrawn',
 }
 
-/** The event types that move a ticket to another person or agent. */
-const HAND_OFFS = new Set(['assignee.changed', 'handed_off', 'owner.changed'])
+/** The event types that can have a note of a person or an agent. */
+const NOTED = new Set([
+  'assignee.changed',
+  'handed_off',
+  'owner.changed',
+  'stage.decided',
+])
 
-/** The note a person or agent left with a hand-off, if any. */
+/** The note a person or agent left with a hand-off or a decision, if any. */
 export function noteOf(e: TicketEvent): null | string {
   const note = e.payload.note
-  return HAND_OFFS.has(e.type) && typeof note === 'string' && note.trim()
+  return NOTED.has(e.type) && typeof note === 'string' && note.trim()
     ? note.trim()
     : null
 }
@@ -112,6 +117,8 @@ export function systemText(
       return 'Session closed'
     case 'session.opened':
       return 'Session opened'
+    case 'stage.decided':
+      return `${p.override ? 'Override: ' : ''}${p.decision === 'yes' ? 'Yes' : 'No'} to ${p.stage}`
     case 'state.changed':
       return stateText(String(p.from), String(p.to), p.reason)
     case 'task.created':

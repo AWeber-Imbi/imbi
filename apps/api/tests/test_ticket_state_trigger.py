@@ -508,6 +508,25 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         [run] = await self._runs()
         self.assertEqual(run['payload']['task_id'], 'T-8')
 
+    async def test_initiatives_filter(self) -> None:
+        await self._activate(initiatives=['leads'])
+        for short_id, initiative in (
+            ('T-7', None),
+            ('T-8', {'key': 'OTHER'}),
+            ('T-9', {'key': 'LEADS'}),
+        ):
+            await self._trigger(
+                _task(
+                    organization_id=self.org,
+                    short_id=short_id,
+                    initiative=initiative,
+                ),
+                from_state=None,
+                to_state='queued',
+            )
+        [run] = await self._runs()
+        self.assertEqual(run['payload']['task_id'], 'T-9')
+
     async def test_outcomes_apply_only_to_a_close(self) -> None:
         await self._activate(outcomes=['done_acted'])
         task = _task(organization_id=self.org)

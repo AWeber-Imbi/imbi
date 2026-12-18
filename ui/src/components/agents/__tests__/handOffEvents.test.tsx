@@ -4,7 +4,7 @@ import { cleanup, render, screen, within } from '@/test/utils'
 import type { Ticket } from '@/types'
 
 import { ConversationTab } from '../ConversationTab'
-import { systemText } from '../taskText'
+import { noteOf, systemText } from '../taskText'
 import { TrajectoryTab } from '../TrajectoryTab'
 import { event, task } from './taskFixtures'
 
@@ -105,6 +105,16 @@ describe('hand-off events', () => {
         nameOf,
       ),
     ).toBe('Reminded Tom K')
+  })
+
+  it('says who decided a stage, and marks an override', () => {
+    const decided = { decision: 'yes', note: 'Ada is away', stage: 'review' }
+    const override = event(1, 'stage.decided', { ...decided, override: true })
+    expect(systemText(override, nameOf)).toBe('Override: Yes to review')
+    expect(noteOf(override)).toBe('Ada is away')
+    expect(systemText(event(2, 'stage.decided', decided), nameOf)).toBe(
+      'Yes to review',
+    )
   })
 
   it('names the new owner', () => {
