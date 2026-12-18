@@ -183,7 +183,7 @@ def _pairs(value: typing.Any) -> typing.Any:
     have the same text. The JSON keeps ``"key": value``, which the
     credential scan finds."""
     if isinstance(value, dict):
-        return [{str(k): _pairs(v)} for k, v in value.items()]  # pyright: ignore[reportUnknownVariableType]
+        return [{str(k): _pairs(v)} for k, v in value.items()]  # pyright: ignore[reportUnknownVariableType,reportUnknownArgumentType]
     if isinstance(value, list):
         return [_pairs(v) for v in value]  # pyright: ignore[reportUnknownVariableType]
     return value
