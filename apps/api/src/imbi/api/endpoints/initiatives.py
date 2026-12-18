@@ -20,7 +20,14 @@ from collections import abc
 import fastapi
 import pydantic
 
-from imbi.api import agent_refs, initiatives, swarms, teams, tickets
+from imbi.api import (
+    agent_refs,
+    initiatives,
+    merge_checks,
+    swarms,
+    teams,
+    tickets,
+)
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects
 from imbi.api.endpoints import teams as teams_api
@@ -868,6 +875,22 @@ async def get_initiative_numbers(
             'stages': stages,
         }
     )
+
+
+@initiatives_router.get('/{key}/merge-checks')
+async def list_initiative_merge_checks(
+    org_slug: str, org_id: OrgId, key: str, db: graph.Pool, _: ReadAuth
+) -> list[merge_checks.MergeCheck]:
+    """Return the projects with an open pull request of the initiative
+    that a gate before the merge covers, and what is wrong with the
+    check in each repository.
+
+    Raises:
+        404: No such initiative.
+
+    """
+    row = await _initiative(db, org_id, key)
+    return await merge_checks.of_initiative(db, org_slug, org_id, row['id'])
 
 
 @initiatives_router.get('/{key}')

@@ -5843,23 +5843,25 @@ class TicketStore:
                 if follows_process(row['origin_kind'], row['origin'])
             ]
 
-    async def gated(self, organization_id: str) -> list[Row]:
+    async def gated(self, organization_id: str | None = None) -> list[Row]:
         """Return the tickets of each process with a gate, with their pull
-        requests and their table. A ticket that closed as done has each
-        decision, so it is not here. The status of the initiative does not
-        count: its changes still need their approval."""
+        requests and their table, of one organization or of all. A ticket
+        that closed as done has each decision, so it is not here. The
+        status of the initiative does not count: its changes still need
+        their approval."""
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cursor,
         ):
             await cursor.execute(
-                'SELECT t.id, t.short_id, t.origin_kind, t.origin,'  # noqa: S608
-                ' t.status, t.custom_fields, t.skipped_gates, i.stages,'
-                + _PR_URLS
-                + ' FROM tickets.initiatives AS i'
+                'SELECT t.id, t.short_id, t.initiative_id,'  # noqa: S608
+                ' t.organization_id, t.origin_kind,'
+                ' t.origin, t.status, t.custom_fields, t.skipped_gates,'
+                ' i.stages,' + _PR_URLS + ' FROM tickets.initiatives AS i'
                 ' JOIN tickets.tickets AS t ON t.initiative_id = i.id'
                 ' AND t.organization_id = i.organization_id'
-                ' WHERE i.organization_id = %s AND NOT i.record_only'
+                ' WHERE i.organization_id = coalesce(%s, i.organization_id)'
+                ' AND NOT i.record_only'
                 ' AND i.stages @? \'$[*] ? (@.exit == "decision")\''
                 " AND (t.status <> 'closed' OR t.outcome IS NULL"
                 ' OR t.outcome <> ALL(%s))',

@@ -98,6 +98,9 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    request that Imbi stored before the pull request synced again does not
    count: approve the pull request again after it syncs. A gate now refuses a
    deployment or a release that has a change with no approval.
+6. At the first start, Imbi adds the table `tickets.merge_checks`. Before you
+   set a gate before a merge, give the GitHub App of Imbi **Commit statuses:
+   Read and write**, and accept the new permission on each installation.
 
 ## 2.87.0
 

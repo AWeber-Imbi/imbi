@@ -10811,6 +10811,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/initiatives/{key}/merge-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Initiative Merge Checks
+         * @description Return the projects with an open pull request of the initiative
+         *     that a gate before the merge covers, and what is wrong with the
+         *     check in each repository.
+         *
+         *     Raises:
+         *         404: No such initiative.
+         */
+        get: operations["list_initiative_merge_checks_api_organizations__org_slug__initiatives__key__merge_checks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/initiatives/{key}": {
         parameters: {
             query?: never;
@@ -22836,6 +22861,20 @@ export interface components {
             role_slug: string;
         };
         /**
+         * MergeCheck
+         * @description A project whose pull requests wait for an approval.
+         */
+        MergeCheck: {
+            /** Project Id */
+            project_id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** @description Why GitHub does not wait for the approval. ``not_required``: the repository does not require the check ``imbi/approval`` on its default branch. ``any_source``: it requires the check from any source, so each token that can write statuses can pass it. ``no_permission``: the GitHub App cannot write commit statuses. ``unsupported``: the plugin of the project has no checks. */
+            problem: components["schemas"]["Problem"] | null;
+        };
+        /**
          * MergedConfig
          * @description The configuration that a runner applies to one task.
          */
@@ -24276,6 +24315,8 @@ export interface components {
             /** Unmatched */
             unmatched: string[];
         };
+        /** @enum {string} */
+        Problem: "not_required" | "any_source" | "no_permission" | "unsupported";
         /**
          * ProblemPackageRow
          * @description One ``project + package + version`` finding.
@@ -49346,6 +49387,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InitiativeNumbers"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_initiative_merge_checks_api_organizations__org_slug__initiatives__key__merge_checks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeCheck"][];
                 };
             };
             /** @description Validation Error */

@@ -133,6 +133,7 @@ the permissions of the features that you use:
 | Deployments: Read | Deployment status and history |
 | Deployments: Write | Create a deployment |
 | Pull requests: Read and write | Pull request sync (read), and request reviewers from Imbi (write) |
+| Commit statuses: Read and write | The check `imbi/approval` of a gate before a merge |
 
 Install the App on each repository that Imbi must read.
 

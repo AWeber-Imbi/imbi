@@ -49,6 +49,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/initiatives/{key}',
         'GET /organizations/{org_slug}/initiatives/{key}/documents/',
         'GET /organizations/{org_slug}/initiatives/{key}/events',
+        'GET /organizations/{org_slug}/initiatives/{key}/merge-checks',
         'GET /organizations/{org_slug}/initiatives/{key}/numbers',
         'GET /organizations/{org_slug}/initiatives/pool-shares',
         'GET /organizations/{org_slug}/swarms/',

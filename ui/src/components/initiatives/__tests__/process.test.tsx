@@ -6,6 +6,7 @@ import { ApiError } from '@/api/client'
 import {
   decideTicketStage,
   getInitiative,
+  listInitiativeMergeChecks,
   listInitiatives,
   overrideTicketStage,
   patchInitiative,
@@ -33,6 +34,7 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
   getInitiative: vi.fn(),
   listAgents: vi.fn(async () => []),
   listEnvironments: vi.fn(async () => []),
+  listInitiativeMergeChecks: vi.fn(async () => []),
   listInitiatives: vi.fn(),
   listTeams: vi.fn(async () => []),
   overrideTicketStage: vi.fn(),
@@ -211,6 +213,19 @@ describe('InitiativeProcess', () => {
       ),
     )
     expect(screen.getByLabelText('Guidance')).toHaveValue('Be kind.')
+  })
+
+  it('names each repository where GitHub can merge first', async () => {
+    vi.mocked(listInitiativeMergeChecks).mockResolvedValue([
+      { name: 'Web', problem: 'not_required', project_id: 'p1', slug: 'web' },
+      { name: 'Api', problem: null, project_id: 'p2', slug: 'api' },
+    ])
+    render(<InitiativeProcess initiative={leads} orgSlug="acme" />)
+    expect(await screen.findByRole('link', { name: 'Web' })).toHaveAttribute(
+      'href',
+      '/projects/web/p1',
+    )
+    expect(screen.queryByRole('link', { name: 'Api' })).toBeNull()
   })
 
   it('cannot change without initiative:process', () => {

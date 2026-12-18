@@ -47,7 +47,7 @@ import logging
 import uuid
 from collections import abc
 
-from imbi.api import initiative_facts, swarms, tickets
+from imbi.api import initiative_facts, merge_checks, swarms, tickets
 from imbi.api.swarms import service as swarm_service
 from imbi.api.tickets import store as task_store
 from imbi.api.workflows import deployment_trigger, release_trigger
@@ -294,7 +294,8 @@ async def sweep_once(
     With ``tasks`` and ``swarm_store``, cancel the swarm runs of
     ``run_swarm`` steps that ended. With ``tasks`` and ``db``, move the
     tickets of initiatives by their facts (:mod:`imbi.api.
-    initiative_facts`).
+    initiative_facts`), and send the checks of the gates before a merge
+    (:mod:`imbi.api.merge_checks`).
     """
     result = SweepResult()
     if not await _try_sweep_lock():
@@ -333,9 +334,19 @@ async def sweep_once(
             page, key=lambda run: run['organization_id']
         ):
             await _sweep_batch(store, organization_id, list(group), result)
+    # Last: it waits for GitHub, and the work above must not wait for it.
+    if tasks is not None and db is not None and (found := db()) is not None:
+        await _merge_checks(found, tasks)
     if result != SweepResult():
         LOGGER.info('Workflow run sweep: %s', result)
     return result
+
+
+async def _merge_checks(db: graph.Graph, tasks: tickets.TicketStore) -> None:
+    try:
+        await merge_checks.reconcile(db, tasks)
+    except Exception:  # noqa: BLE001 -- the next round tries again
+        LOGGER.warning('Merge checks failed', exc_info=True)
 
 
 async def run_sweeper(
