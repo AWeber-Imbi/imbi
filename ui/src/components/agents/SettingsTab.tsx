@@ -211,7 +211,7 @@ function MemoryField({
 }) {
   return (
     <Field
-      help="The agent reads the memory of the people, projects and teams of its ticket, of the organization and of itself, and writes to its own folder. Turning memory on or adding a folder to read needs memory:read; adding a folder to write needs memory:write."
+      help="The agent reads the memory of the people, projects and teams of its ticket, of the organization and of itself, and writes to its own folder. Turning memory on or adding a folder to read needs memory:read; adding a folder to write needs memory:read and memory:write."
       htmlFor="agent-memory"
       label="Memory"
     >

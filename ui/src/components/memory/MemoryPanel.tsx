@@ -137,7 +137,18 @@ export function MemoryPanel({ canEdit, folder, orgSlug }: MemoryPanelProps) {
           />
         ) : (
           listing.data?.index && (
-            <div>
+            <div
+              className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+              onClickCapture={(e) => {
+                // Index links are file names relative to the folder.
+                const href = (e.target as Element)
+                  .closest('a')
+                  ?.getAttribute('href')
+                if (!href?.endsWith('.md') || href.includes(':')) return
+                e.preventDefault()
+                open({ file: folder + href, view: 'read' })
+              }}
+            >
               <RichMarkdown>{listing.data.index}</RichMarkdown>
             </div>
           )
@@ -332,7 +343,11 @@ function MemoryFileView({
           orgSlug={orgSlug}
         />
       ) : (
-        data && <RichMarkdown>{data.content}</RichMarkdown>
+        data && (
+          <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+            <RichMarkdown>{data.content}</RichMarkdown>
+          </div>
+        )
       )}
       <ConfirmDialog
         description="The file goes away. Its history stays, so you can undo the delete."

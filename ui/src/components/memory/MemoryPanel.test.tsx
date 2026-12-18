@@ -25,7 +25,10 @@ const FILE = {
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/memory', () => ({
   deleteMemoryFile: vi.fn(),
-  listMemory: vi.fn(async () => ({ files: [FILE], index: '# Web' })),
+  listMemory: vi.fn(async () => ({
+    files: [FILE],
+    index: '* [Releases](releases.md)',
+  })),
   listMemoryRevisions: vi.fn(async () => [
     {
       at: '2026-12-18T10:00:00Z',
@@ -56,6 +59,16 @@ describe('MemoryPanel', () => {
     expect(await screen.findByText('Ship on Tuesdays.')).toBeInTheDocument()
     expect(screen.getAllByText('Outside Imbi').length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /Edit/ })).toBeNull()
+  })
+
+  it('opens an index link in the panel', async () => {
+    open('')
+    render(
+      <MemoryPanel canEdit={false} folder="projects/web/" orgSlug="acme" />,
+    )
+    fireEvent.click(await screen.findByRole('link', { name: 'Releases' }))
+    expect(await screen.findByText('Ship on Tuesdays.')).toBeInTheDocument()
+    expect(window.location.search).toContain('releases.md')
   })
 
   it('saves an edit with the version that it read', async () => {
