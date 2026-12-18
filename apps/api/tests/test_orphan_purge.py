@@ -10,7 +10,7 @@ import uuid
 from unittest import mock
 
 from apps.api.tests import support
-from imbi.api import orphan_purge, settings
+from imbi.api import memory, orphan_purge, settings
 from imbi.api.maintenance import operations
 from imbi.common import clickhouse, graph, relational
 
@@ -31,6 +31,7 @@ class OrphanPurgeTestCase(support.LiveClickhouseTestCase):
         await super().asyncSetUp()
         await relational.initialize_deleted_organizations()
         await graph.initialize()
+        await memory.initialize()
         self.db = graph.Graph()
         await self.db.open()
         self.addAsyncCleanup(self.db.close)
