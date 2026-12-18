@@ -518,9 +518,14 @@ export function ProjectDetail({
       // The Tickets tab keys its queries by the org, with the project id
       // inside the params, so the org's ticket lists reload too, and so
       // do its ticket details: a closed ticket's detail does not poll.
+      // Memory keys carry the project folder path, not the project id.
+      const memoryFolder = `projects/${project.slug}/`
       await Promise.all([
         queryClient.invalidateQueries({
-          predicate: (q) => q.queryKey.includes(project.id),
+          predicate: (q) =>
+            q.queryKey.includes(project.id) ||
+            (q.queryKey[0] === 'memory' &&
+              String(q.queryKey[3]).startsWith(memoryFolder)),
         }),
         queryClient.invalidateQueries({ queryKey: queryKeys.tickets(orgSlug) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.ticket(orgSlug) }),
@@ -528,7 +533,7 @@ export function ProjectDetail({
     } finally {
       setIsRefreshing(false)
     }
-  }, [queryClient, orgSlug, project.id])
+  }, [queryClient, orgSlug, project.id, project.slug])
   const handleRunTerminal = useCallback(
     (runId: string) => {
       // Invalidate the originating project's release cache rather than

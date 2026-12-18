@@ -93,12 +93,15 @@ export function MemoryPanel({ folder, own = false }: MemoryPanelProps) {
         : undefined,
     [folder],
   )
-  if (listing.error) {
-    return <ErrorBanner error={listing.error} title="Failed to load memory" />
-  }
+  const listingError = listing.error && (
+    <ErrorBanner error={listing.error} title="Failed to load memory" />
+  )
+  // A failed refetch keeps the panel, so an open draft is not lost.
+  if (listingError && !listing.data) return listingError
   return (
     <div className="grid gap-4 md:grid-cols-[18rem_1fr]">
       <aside className="flex flex-col gap-2">
+        {listingError}
         {canWrite && (
           <Button
             className="self-start"
@@ -143,6 +146,7 @@ export function MemoryPanel({ folder, own = false }: MemoryPanelProps) {
         {view === 'new' ? (
           <MemoryEditor
             folder={folder}
+            key={`${orgSlug}/${folder}`}
             onDone={(saved) => open({ file: saved, view: 'read' })}
             orgSlug={orgSlug}
           />
@@ -151,7 +155,6 @@ export function MemoryPanel({ folder, own = false }: MemoryPanelProps) {
             canEdit={canEdit}
             canRevert={own || canEdit}
             folder={folder}
-            onClose={() => open({ file: null, view: 'read' })}
             onView={(next) => open({ view: next })}
             orgSlug={orgSlug}
             path={path}
@@ -208,6 +211,7 @@ function MemoryEditor({
         <label className="flex flex-col gap-1 text-sm">
           File name
           <Input
+            disabled={save.isPending}
             onChange={(e) => setName(e.target.value)}
             placeholder="notes.md"
             required
@@ -218,6 +222,8 @@ function MemoryEditor({
       <Textarea
         aria-label="Content"
         className="min-h-80 font-mono text-sm"
+        // Edits made during a save would be lost when the save ends.
+        disabled={save.isPending}
         onChange={(e) => setContent(e.target.value)}
         value={content}
       />
@@ -246,7 +252,6 @@ function MemoryFileView({
   canEdit,
   canRevert,
   folder,
-  onClose,
   onView,
   orgSlug,
   path,
@@ -255,7 +260,6 @@ function MemoryFileView({
   canEdit: boolean
   canRevert: boolean
   folder: string
-  onClose: () => void
   onView: (view: View) => void
   orgSlug: string
   path: string
@@ -275,14 +279,18 @@ function MemoryFileView({
       client.removeQueries({
         queryKey: queryKeys.memory(orgSlug, 'file', path),
       })
-      onClose()
+      // The history of the deleted file has the Undo.
+      onView('history')
       void client.invalidateQueries({ queryKey: queryKeys.memory(orgSlug) })
     },
   })
+  const fileError = file.error && (
+    <ErrorBanner error={file.error} title="Failed to load the file" />
+  )
+  // A failed refetch keeps the open editor, so its draft is not lost.
+  const editing = view === 'edit' && file.data
   // A deleted file keeps its history, so the history opens without it.
-  if (file.error && view !== 'history') {
-    return <ErrorBanner error={file.error} title="Failed to load the file" />
-  }
+  if (fileError && view !== 'history' && !editing) return fileError
   if (file.isLoading) return <Sk className="h-48" />
   // A failed refetch keeps the old data: a deleted file has no data.
   const data = file.isError ? undefined : file.data
@@ -294,7 +302,7 @@ function MemoryFileView({
             {data?.title || path.slice(folder.length)}
           </h3>
           {data && (
-            <p className="text-tertiary flex flex-wrap items-center gap-2 text-xs">
+            <div className="text-tertiary flex flex-wrap items-center gap-2 text-xs">
               <span className="font-mono">{data.path}</span>
               <TrustBadge trust={data.trust} />
               <span>
@@ -302,7 +310,7 @@ function MemoryFileView({
                 <RelativeTime value={data.updated_at} />
               </span>
               {data.stale && <Badge variant="warning">Stale</Badge>}
-            </p>
+            </div>
           )}
         </div>
         <div className="flex gap-1">
@@ -333,12 +341,14 @@ function MemoryFileView({
       {remove.error && (
         <ErrorBanner error={remove.error} title="Failed to delete the file" />
       )}
+      {editing && fileError}
       {view === 'history' ? (
         <MemoryHistory canEdit={canRevert} orgSlug={orgSlug} path={path} />
-      ) : view === 'edit' && data ? (
+      ) : editing ? (
         <MemoryEditor
-          file={data}
+          file={editing}
           folder={folder}
+          key={`${orgSlug}/${path}`}
           onDone={() => onView('read')}
           orgSlug={orgSlug}
         />

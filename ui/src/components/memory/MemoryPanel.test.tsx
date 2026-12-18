@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { revertMemoryRevision, writeMemoryFile } from '@/api/memory'
+import {
+  deleteMemoryFile,
+  revertMemoryRevision,
+  writeMemoryFile,
+} from '@/api/memory'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
 
 import { MemoryPanel } from './MemoryPanel'
@@ -93,6 +97,19 @@ describe('MemoryPanel', () => {
         2,
       ),
     )
+  })
+
+  it('opens the history after a delete, for the Undo', async () => {
+    open('?file=projects/web/releases.md')
+    render(<MemoryPanel folder="projects/web/" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete file' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(window.location.search).toContain('history'))
+    expect(deleteMemoryFile).toHaveBeenCalledWith(
+      'acme',
+      'projects/web/releases.md',
+    )
+    expect(window.location.search).toContain('releases.md')
   })
 
   it('undoes one edit from the history', async () => {
