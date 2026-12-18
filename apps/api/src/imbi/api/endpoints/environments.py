@@ -7,7 +7,7 @@ import typing
 import fastapi
 import pydantic
 
-from imbi.api import release_periods
+from imbi.api import deploy_approvals, release_periods
 from imbi.api.auth import permissions
 from imbi.api.endpoints import plugin_edges as _plugin_edges
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -34,6 +34,23 @@ def _environment_relationships(
             project_count,
         ),
     }
+
+
+async def _assert_team(db: graph.Pool, org_slug: str, team: str) -> None:
+    """The Approval Team must be a team of the organization."""
+    if not await deploy_approvals.team_exists(db, org_slug, team):
+        raise fastapi.HTTPException(
+            status_code=400, detail=f'No team {team!r} in this organization'
+        )
+
+
+def _person_sets_approval(auth: permissions.AuthContext) -> None:
+    """Only a person can change who approves each deploy (J24)."""
+    if auth.user is None or auth.user.is_service_account:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Only a person can change the approval team',
+        )
 
 
 @environments_router.post('/', status_code=201)
@@ -67,6 +84,13 @@ async def create_environment(
     payload = dict(data)
     payload.pop('organization_slug', None)
     payload.pop('organization', None)
+    payload.pop('approval_team_since', None)  # Only Imbi sets it.
+    if payload.get('approval_team'):
+        _person_sets_approval(auth)
+        await _assert_team(db, org_slug, payload['approval_team'])
+        payload['approval_team_since'] = await deploy_approvals.database_now(
+            db
+        )
 
     dynamic_model = await blueprints.get_model(
         db,
@@ -253,6 +277,9 @@ async def _persist_environment(
     existing_created_at: str | None,
     request: fastapi.Request,
     db: graph.Pool,
+    *,
+    expected_team: str | None = None,
+    expected_since: str | None = None,
 ) -> dict[str, typing.Any]:
     """Validate, stamp timestamps, and persist an environment to the graph.
 
@@ -306,13 +333,22 @@ async def _persist_environment(
         f'MATCH (e:Environment {{{{slug: {{slug}}}}}})'
         f' -[:BELONGS_TO]->(o:Organization'
         f' {{{{slug: {{org_slug}}}}}})'
+        # A change of the team since the read is not overwritten.
+        f" WHERE coalesce(e.approval_team, '') = {{expected_team}}"
+        f" AND coalesce(e.approval_team_since, '') = {{expected_since}}"
         f' {set_stmt}'
         f' WITH e, o'
         f' OPTIONAL MATCH (p:Project)-[:DEPLOYED_IN]->(e)'
         f' WITH e, o, count(DISTINCT p) AS project_count'
         f' RETURN e, o, project_count'
     )
-    params = {**props, 'slug': original_slug, 'org_slug': org_slug}
+    params = {
+        **props,
+        'slug': original_slug,
+        'org_slug': org_slug,
+        'expected_team': expected_team or '',
+        'expected_since': expected_since or '',
+    }
     with conflict_on_unique_violation(
         f'Environment with slug'
         f' {payload.get("slug", original_slug)!r}'
@@ -411,6 +447,18 @@ async def patch_environment(
     current.setdefault('allow_autonomous', False)
 
     patched = json_patch.apply_patch(current, operations)
+    # Only Imbi sets the time. A new team, or a new slug for an
+    # environment with a team, needs a person and new approvals.
+    patched['approval_team_since'] = existing.get('approval_team_since')
+    if patched.get('approval_team') != existing.get('approval_team') or (
+        existing.get('approval_team') and patched.get('slug', slug) != slug
+    ):
+        _person_sets_approval(auth)
+        if patched.get('approval_team'):
+            await _assert_team(db, org_slug, patched['approval_team'])
+        patched['approval_team_since'] = (
+            await deploy_approvals.database_now(db)
+        ).isoformat()
     patched.pop('organization_slug', None)
     patched.pop('organization', None)
     if 'slug' not in patched:
@@ -441,6 +489,8 @@ async def patch_environment(
         existing.get('created_at'),
         request,
         db,
+        expected_team=existing.get('approval_team'),
+        expected_since=existing.get('approval_team_since'),
     )
 
 
@@ -466,15 +516,20 @@ async def delete_environment(
         404: Environment not found
 
     """
+    team = await deploy_approvals.team_of(db, org_slug, slug)
+    if team:
+        # A new environment with the slug would need no approval.
+        _person_sets_approval(auth)
     query = """
     MATCH (e:Environment {{slug: {slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+    WHERE coalesce(e.approval_team, '') = {team}
     DETACH DELETE e
     RETURN e
     """
     records = await db.execute(
         query,
-        {'slug': slug, 'org_slug': org_slug},
+        {'slug': slug, 'org_slug': org_slug, 'team': team or ''},
     )
 
     if not records:

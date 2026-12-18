@@ -804,9 +804,15 @@ class EnvironmentEndpointsTestCase(support.SharedAppTestCase):
         """Test deleting an environment."""
         self.mock_db.execute.return_value = [{'e': True}]
 
-        with mock.patch(
-            'imbi.common.graph.parse_agtype',
-            side_effect=lambda x: x,
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype',
+                side_effect=lambda x: x,
+            ),
+            mock.patch(
+                'imbi.api.deploy_approvals.team_of',
+                mock.AsyncMock(return_value=None),
+            ),
         ):
             response = self.client.delete(
                 '/organizations/engineering/environments/production',

@@ -4728,6 +4728,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/{project_id}/deploy-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deploy Approvals
+         * @description Return the newest approvals of deploys of the project.
+         */
+        get: operations["list_deploy_approvals_api_organizations__org_slug__projects__project_id__deploy_approvals_get"];
+        put?: never;
+        /**
+         * Approve Deploy
+         * @description Approve the deploy of one commit to an environment that requires
+         *     it. Only a person can approve: a member of the team of the
+         *     environment, or an administrator with ``initiative:override`` and a
+         *     reason, which Imbi records as an override.
+         *
+         *     Raises:
+         *         400: The environment needs no approval, or the commit does not
+         *             name one synced commit.
+         *         403: The caller is not a person who can approve.
+         *         404: No such project.
+         */
+        post: operations["approve_deploy_api_organizations__org_slug__projects__project_id__deploy_approvals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/documents/": {
         parameters: {
             query?: never;
@@ -19313,6 +19346,33 @@ export interface components {
             acknowledge_ci_failure: boolean;
         };
         /**
+         * DeployApproval
+         * @description The approval of a person for the deploy of one commit.
+         */
+        DeployApproval: {
+            /** Environment */
+            environment: string;
+            /** Sha */
+            sha: string;
+            /** Team */
+            team: string;
+            /** Approved By */
+            approved_by: string;
+            /** Reason */
+            reason: string | null;
+            /** Override */
+            override: boolean;
+        };
+        /** DeployApprovalCreate */
+        DeployApprovalCreate: {
+            /** Environment */
+            environment: string;
+            /** Committish */
+            committish: string;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
          * DeploymentEvent
          * @description The current state of one release deployment.
          *
@@ -20447,6 +20507,10 @@ export interface components {
              * @default false
              */
             allow_autonomous: boolean;
+            /** Approval Team */
+            approval_team?: string | null;
+            /** Approval Team Since */
+            approval_team_since?: string | null;
             organization: components["schemas"]["Organization-Output"];
         } & {
             [key: string]: unknown;
@@ -32139,6 +32203,16 @@ export interface components {
              * @default false
              */
             allow_autonomous: boolean;
+            /**
+             * Approval Team
+             * @default null
+             */
+            approval_team: string | null;
+            /**
+             * Approval Team Since
+             * @default null
+             */
+            approval_team_since: string | null;
             organization: components["schemas"]["Organization"];
         };
         /** EnvironmentResponse */
@@ -32200,6 +32274,16 @@ export interface components {
              * @default false
              */
             allow_autonomous: boolean;
+            /**
+             * Approval Team
+             * @default null
+             */
+            approval_team: string | null;
+            /**
+             * Approval Team Since
+             * @default null
+             */
+            approval_team_since: string | null;
             organization: components["schemas"]["Organization"];
             /**
              * Relationships
@@ -33124,6 +33208,16 @@ export interface components {
              * @default false
              */
             allow_autonomous: boolean;
+            /**
+             * Approval Team
+             * @default null
+             */
+            approval_team: string | null;
+            /**
+             * Approval Team Since
+             * @default null
+             */
+            approval_team_since: string | null;
             organization: components["schemas"]["Organization"];
         };
         /** HTTPError */
@@ -39994,6 +40088,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReleasePeriodEnvironmentStatus"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_deploy_approvals_api_organizations__org_slug__projects__project_id__deploy_approvals_get: {
+        parameters: {
+            query?: {
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployApproval"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    approve_deploy_api_organizations__org_slug__projects__project_id__deploy_approvals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployApprovalCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployApproval"];
                 };
             };
             /** @description Validation Error */

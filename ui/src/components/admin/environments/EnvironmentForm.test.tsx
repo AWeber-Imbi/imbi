@@ -15,6 +15,16 @@ vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ isDarkMode: false }),
 }))
 
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/contexts/OrganizationContext', () => ({
+  useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useOrgResources', () => ({
+  useTeams: () => ({ data: [{ name: 'Ops', slug: 'ops' }] }),
+}))
+
 describe('EnvironmentForm', () => {
   it('has no organization picker', async () => {
     const onSave = vi.fn()

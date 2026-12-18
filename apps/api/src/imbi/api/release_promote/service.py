@@ -40,7 +40,7 @@ import typing
 
 import pydantic
 
-from imbi.api import release_periods, stage_approvals
+from imbi.api import deploy_approvals, release_periods, stage_approvals
 from imbi.api.auth import permissions, principals
 from imbi.common import graph
 
@@ -712,6 +712,7 @@ async def run_watch(
         if detail.get('error') in (
             release_periods.BLOCKED_ERROR,
             stage_approvals.ERROR,
+            deploy_approvals.ERROR,
         ):
             # Refused at dispatch: the tag exists, nothing was deployed.
             await mark(
