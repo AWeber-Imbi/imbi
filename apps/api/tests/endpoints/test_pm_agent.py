@@ -27,15 +27,22 @@ class PMAgentTestCase(test_ticket_initiatives.TicketInitiativeTestCase):
 
 class SettingTests(PMAgentTestCase):
     async def test_round_trip(self) -> None:
+        # Propose only starts on (PRD H4).
+        off = {'enabled': False, 'paused': False, 'propose_only': True}
         response = await self.client.get(self.pm())
-        self.assertEqual(response.json(), {'enabled': False, 'paused': False})
-        body = {'enabled': True, 'paused': True}
+        self.assertEqual(response.json(), off)
+        body = {'enabled': True, 'paused': True, 'propose_only': False}
         response = await self.client.put(self.pm(), json=body)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual((await self.client.get(self.pm())).json(), body)
-        await self.client.put(self.pm(), json={})
+        # A request without propose only keeps the stored value.
+        response = await self.client.put(self.pm(), json={})
+        self.assertEqual(
+            response.json(), {**off, 'propose_only': False}, response.text
+        )
+        await self.client.put(self.pm(), json=off)
         response = await self.client.get(self.pm())
-        self.assertEqual(response.json(), {'enabled': False, 'paused': False})
+        self.assertEqual(response.json(), off)
 
     async def test_only_a_person_with_the_permission(self) -> None:
         self.permissions -= {'initiative:weights'}
@@ -46,6 +53,28 @@ class SettingTests(PMAgentTestCase):
         response = await self.client.put(self.pm(), json={'paused': True})
         self.assertEqual(response.status_code, 403, response.text)
         self.assertIn('person', response.json()['detail'])
+
+    async def test_propose_only_needs_the_process_permission(self) -> None:
+        self.permissions -= {'initiative:process'}
+        response = await self.client.put(
+            self.pm(), json={'enabled': True, 'propose_only': False}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('initiative:process', response.json()['detail'])
+        # The other fields do not need it while propose only stays.
+        response = await self.client.put(self.pm(), json={'enabled': True})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.permissions |= {'initiative:process'}
+        response = await self.client.put(
+            self.pm(), json={'enabled': True, 'propose_only': False}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        # Off is stored: a request without propose only does not need the
+        # permission, and the response shows the stored value.
+        self.permissions -= {'initiative:process'}
+        response = await self.client.put(self.pm(), json={'paused': True})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['propose_only'])
 
 
 class NotesTests(PMAgentTestCase):

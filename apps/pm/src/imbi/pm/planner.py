@@ -2,7 +2,9 @@
 
 For each organization of its service account, imbi-pm claims the next
 work of the PM agent from imbi-api, runs the ``imbi-pm/plan`` prompt
-one time with the facts of the claim, and marks the claim done.
+one time with the facts of the claim, and marks the claim done with the
+proposal. imbi-api checks the proposal, and applies it or holds it for
+a person.
 imbi-api finds the model and its credential, and records the cost of
 the call (``POST /organizations/{org}/prompts/run``), so imbi-pm holds
 no provider credential and cannot read the database.
@@ -29,7 +31,22 @@ DONE_TRIES = 3
 #: in the prompt CMS (ADR 0035).
 PROMPT = 'imbi-pm/plan'
 
-#: The structured answer of the model: the proposal.
+
+def _field(
+    name: str, description: str, value_type: str = 'string'
+) -> dict[str, typing.Any]:
+    """An optional field of an action."""
+    return {
+        'name': name,
+        'type': value_type,
+        'description': description,
+        'required': False,
+    }
+
+
+#: The structured answer of the model: the proposal. Imbi applies
+#: ``create_ticket`` and ``create_analysis_ticket``, and refuses the
+#: other kinds.
 OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
     {
         'name': 'summary',
@@ -45,18 +62,32 @@ OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
             {
                 'name': 'action',
                 'type': 'string',
-                'description': 'What to do, for example create a ticket',
-            },
-            {
-                'name': 'target',
-                'type': 'string',
-                'description': 'The ticket, initiative, or person',
+                'description': 'create_ticket for work of the initiative, '
+                'or create_analysis_ticket for an analysis by an agent',
             },
             {
                 'name': 'reason',
                 'type': 'string',
                 'description': 'Why, from the facts',
             },
+            # One schema serves all the kinds, and close_ticket and
+            # rank_ticket have no title: Imbi checks them per kind.
+            _field('title', 'The title of the ticket'),
+            _field('description', 'What the assignee must do'),
+            _field(
+                'assignee',
+                'The email of a person or the slug of an agent. Empty: '
+                'the team that owns the projects',
+            ),
+            _field('projects', 'Project slugs, with commas between them'),
+            _field(
+                'prerequisites',
+                'Ticket ids, or #n for action n of this list, with commas '
+                'between them',
+            ),
+            _field('document', 'The id of the spec document'),
+            _field('version', 'The version of the spec document', 'integer'),
+            _field('part', 'The part of the spec that the ticket serves'),
         ],
     },
 ]
@@ -179,11 +210,10 @@ class Planner:
             )
             return False
         answer = typing.cast('dict[str, typing.Any]', run.json())
-        # ponytail: the proposal is only logged. Slice 3.2 sends it to
-        # imbi-api with the done call, to store and apply it.
         result = typing.cast(
-            'dict[str, list[object]]', answer.get('result') or {}
+            'dict[str, typing.Any]', answer.get('result') or {}
         )
+        actions = typing.cast('list[object]', result.get('actions') or [])
         LOGGER.info(
             'PM agent proposal for %s claim %s in %s (cost %s USD): '
             '%d actions',
@@ -191,7 +221,7 @@ class Planner:
             claim['id'],
             org,
             answer.get('cost_usd'),
-            len(result.get('actions') or []),
+            len(actions),
         )
         # The proposal has the text of the organization: not at info.
         LOGGER.debug('PM agent proposal %s: %s', claim['id'], result)
@@ -199,9 +229,16 @@ class Planner:
         # id, and the model call runs again. Try a few times first. A
         # key from the facts is not safe: the call store keeps a failed
         # call for its key, so the claim could never run again.
+        proposal = {
+            'summary': str(result.get('summary') or ''),
+            'actions': actions,
+            'cost_usd': answer.get('cost_usd'),
+        }
         for attempt in range(DONE_TRIES):
             try:
-                await self.api.request('POST', f'{base}/{claim["id"]}/done')
+                await self.api.request(
+                    'POST', f'{base}/{claim["id"]}/done', proposal
+                )
                 break
             except httpx.HTTPError:
                 if attempt == DONE_TRIES - 1:

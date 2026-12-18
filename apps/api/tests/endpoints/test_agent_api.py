@@ -351,6 +351,10 @@ class RouteTests(AgentApiTestCase):
                 'GET',
                 f'{org}/component-releases/r1/notes',
             ),
+            'pm agent proposals': (
+                'POST',
+                f'{org}/initiatives/X/proposals/{uuid.uuid4()}/accept',
+            ),
         }
         for name, (method, path) in cases.items():
             with self.subTest(name):

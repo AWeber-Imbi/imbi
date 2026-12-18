@@ -1,0 +1,288 @@
+"""Tests for the proposals of the PM agent (ADR 0040), against the live
+Postgres that ``root:services`` boots."""
+
+import typing
+import uuid
+
+from apps.api.tests.endpoints import test_pm_agent
+from imbi.api.auth import permissions
+
+Row = dict[str, typing.Any]
+
+
+def _ticket(**fields: typing.Any) -> Row:
+    return {
+        'action': 'create_ticket',
+        'title': 'Add the index',
+        'description': 'Add the index of part 3.',
+        'reason': 'Part 3 has no ticket.',
+    } | fields
+
+
+class PMProposalTestCase(test_pm_agent.PMAgentTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.permissions |= {'initiative:plan'}
+        await self.turn(propose_only=False)
+        overrides = self.test_app.dependency_overrides
+        self.person = overrides[permissions.get_current_user]
+        await self.act_as_service_account(member=True)
+        self.robot = overrides[permissions.get_current_user]
+        overrides[permissions.get_current_user] = self.person
+
+    async def turn(self, **body: bool) -> None:
+        response = await self.client.put(
+            self.pm(), json={'enabled': True} | body
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def propose(self, *actions: Row, key: str = 'LEADS') -> Row:
+        """Wake the PM agent for the initiative, and send ``actions`` as
+        the result of the claim, as imbi-pm. Return the proposal."""
+        await self.ticket(initiative=key)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.initiative_wakes SET due_at = now()'
+                " - interval '1 minute' WHERE organization_id = %s",
+                (self.org,),
+            )
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.robot
+        try:
+            claim = (await self.client.post(f'{self.pm()}/claims')).json()
+            self.assertEqual(claim['kind'], 'wake')
+            response = await self.client.post(
+                f'{self.pm()}/claims/{claim["id"]}/done',
+                json={'summary': 'Plan', 'actions': list(actions)},
+            )
+            self.assertEqual(response.status_code, 204, response.text)
+        finally:
+            overrides[permissions.get_current_user] = self.person
+        return (await self.proposals(key))[0]
+
+    async def proposals(self, key: str = 'LEADS') -> list[Row]:
+        response = await self.client.get(self.path(f'{key}/proposals'))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    async def decide(
+        self, proposal: Row, verb: str, **body: typing.Any
+    ) -> typing.Any:
+        return await self.client.post(
+            self.path(f'LEADS/proposals/{proposal["id"]}/{verb}'), json=body
+        )
+
+    async def ticket_row(self, short_id: str) -> Row:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT owner, team_id, hidden, origin_kind, initiative_id'
+                ' IS NOT NULL FROM tickets.tickets'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, short_id),
+            )
+            row = await cursor.fetchone()
+        assert row is not None
+        return dict(
+            zip(
+                ('owner', 'team', 'hidden', 'origin', 'initiative'),
+                row,
+                strict=True,
+            )
+        )
+
+    async def pm_tickets(self) -> int:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT count(*) FROM tickets.tickets'
+                " WHERE organization_id = %s AND origin_kind LIKE 'pm_%%'",
+                (self.org,),
+            )
+            row = await cursor.fetchone()
+        return row[0] if row else 0
+
+
+class ApplyTests(PMProposalTestCase):
+    async def test_applied_at_once_with_no_approver(self) -> None:
+        response = await self.patch(
+            'LEADS', roles={'lead': self.member, 'product-owner': self.member}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        proposal = await self.propose(
+            {
+                'action': 'create_analysis_ticket',
+                'title': 'Find the gaps',
+                'description': 'Compare the spec with the code.',
+                'assignee': 'triage',
+                'reason': 'The spec is new.',
+            },
+            _ticket(projects=self.project_id, prerequisites='#1'),
+        )
+        self.assertEqual(proposal['status'], 'applied')
+        self.assertIsNone(proposal['decided_by'])
+        self.assertEqual(proposal['proposed_by'], f'sa-{self.org}')
+        analysis, work = proposal['actions']
+        self.assertEqual(
+            [analysis['state'], work['state']], ['applied', 'applied']
+        )
+        self.assertEqual(
+            await self.ticket_row(analysis['ticket']),
+            {
+                'owner': self.member,
+                'team': None,
+                'hidden': True,
+                'origin': 'pm_analysis',
+                'initiative': True,
+            },
+        )
+        # The team that owns the project gets it (PRD F8).
+        self.assertEqual(
+            await self.ticket_row(work['ticket']),
+            {
+                'owner': self.member,
+                'team': self.team_id,
+                'hidden': False,
+                'origin': 'pm_agent',
+                'initiative': True,
+            },
+        )
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT p.short_id FROM tickets.ticket_dependencies AS d'
+                ' JOIN tickets.tickets AS t ON t.id = d.dependent_ticket_id'
+                ' JOIN tickets.tickets AS p'
+                ' ON p.id = d.prerequisite_ticket_id WHERE t.short_id = %s'
+                ' AND t.organization_id = %s',
+                (work['ticket'], self.org),
+            )
+            self.assertEqual(await cursor.fetchall(), [(analysis['ticket'],)])
+        # The PM agent made them: no person, and no new wake.
+        events = await self.get(f'{work["ticket"]}/events')
+        self.assertEqual(
+            (events[0]['actor_kind'], events[0]['actor_id']),
+            ('system', f'sa-{self.org}'),
+        )
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT count(*) FROM tickets.initiative_wakes'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+            self.assertEqual(await cursor.fetchone(), (0,))
+
+    async def test_the_same_spec_version_makes_one_ticket(self) -> None:
+        basis = {'document': 'doc-1', 'version': 2, 'part': 'Part 3'}
+        first = await self.propose(_ticket(**basis))
+        again = await self.propose(_ticket(title='Index it', **basis))
+        self.assertEqual(
+            first['actions'][0]['ticket'], again['actions'][0]['ticket']
+        )
+        self.assertEqual(await self.pm_tickets(), 1)
+        await self.propose(_ticket(**(basis | {'version': 3})))
+        self.assertEqual(await self.pm_tickets(), 2)
+
+    async def test_refused_actions_are_logged(self) -> None:
+        proposal = await self.propose(
+            {'action': 'close_ticket', 'reason': 'Done.'},
+            {'action': 'change_approval', 'reason': 'Faster.'},
+            _ticket(owner=self.email),
+            _ticket(action='create_analysis_ticket', assignee=self.email),
+            _ticket(
+                action='create_analysis_ticket',
+                assignee='triage',
+                projects=self.project_id,
+            ),
+        )
+        self.assertEqual(proposal['status'], 'applied')
+        self.assertEqual(
+            [a['state'] for a in proposal['actions']], ['refused'] * 5
+        )
+        reasons = [a['reason'] for a in proposal['actions']]
+        self.assertIn('yet', reasons[0])
+        self.assertIn('section H', reasons[1])
+        self.assertIn('owner', reasons[2])
+        self.assertIn('agent', reasons[3])
+        self.assertIn('no projects', reasons[4])
+        self.assertEqual(await self.pm_tickets(), 0)
+
+    async def test_a_failed_action_is_logged(self) -> None:
+        proposal = await self.propose(_ticket(assignee='nobody-agent'))
+        self.assertEqual(proposal['actions'][0]['state'], 'failed')
+        self.assertTrue(proposal['actions'][0]['reason'])
+
+
+class ApprovalTests(PMProposalTestCase):
+    async def test_propose_only_waits_and_accept_clears(self) -> None:
+        await self.turn(propose_only=True)
+        proposal = await self.propose(
+            _ticket(part='Part 1'), _ticket(part='Part 2')
+        )
+        self.assertEqual(proposal['status'], 'pending')
+        self.assertEqual(await self.pm_tickets(), 0)
+        response = await self.decide(proposal, 'accept', cleared=[1])
+        self.assertEqual(response.status_code, 200, response.text)
+        accepted = response.json()
+        self.assertEqual(
+            (accepted['status'], accepted['decided_by']),
+            ('applied', self.email),
+        )
+        self.assertEqual(
+            [a['state'] for a in accepted['actions']], ['applied', 'cleared']
+        )
+        self.assertEqual(await self.pm_tickets(), 1)
+        response = await self.decide(proposal, 'reject')
+        self.assertEqual(response.status_code, 409, response.text)
+
+    async def test_accept_refuses_when_the_initiative_waits(self) -> None:
+        await self.turn(propose_only=True)
+        proposal = await self.propose(_ticket())
+        self.assertEqual(proposal['actions'][0]['state'], 'pending')
+        response = await self.client.put(self.path('LEADS/depends-on/SEARCH'))
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.decide(proposal, 'accept')
+        self.assertEqual(response.status_code, 200, response.text)
+        action = response.json()['actions'][0]
+        self.assertEqual(action['state'], 'refused')
+        self.assertIn('waits on another initiative', action['reason'])
+        self.assertEqual(await self.pm_tickets(), 0)
+
+    async def test_propose_only_of_the_initiative(self) -> None:
+        response = await self.patch('LEADS', propose_only=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        proposal = await self.propose(_ticket())
+        self.assertEqual(proposal['status'], 'pending')
+
+    async def test_reject(self) -> None:
+        await self.turn(propose_only=True)
+        proposal = await self.propose(
+            _ticket(), {'action': 'rank_ticket', 'reason': 'First.'}
+        )
+        response = await self.decide(proposal, 'reject')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            [a['state'] for a in response.json()['actions']],
+            ['rejected', 'refused'],
+        )
+        self.assertEqual(await self.pm_tickets(), 0)
+        response = await self.decide(proposal, 'accept')
+        self.assertEqual(response.status_code, 409, response.text)
+
+    async def test_only_the_person_in_the_role_decides(self) -> None:
+        response = await self.patch('LEADS', approval={'role': 'lead'})
+        self.assertEqual(response.status_code, 200, response.text)
+        proposal = await self.propose(_ticket())
+        self.assertEqual(proposal['status'], 'pending')
+        response = await self.decide(proposal, 'accept')
+        self.assertEqual(response.status_code, 403, response.text)
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.robot
+        response = await self.decide(proposal, 'accept')
+        self.assertEqual(response.status_code, 403, response.text)
+        overrides[permissions.get_current_user] = self.person
+        self.user = self.user.model_copy(update={'email': self.member})
+        response = await self.decide(proposal, 'accept')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['decided_by'], self.member)
+
+    async def test_no_such_proposal(self) -> None:
+        response = await self.decide({'id': uuid.uuid4()}, 'reject')
+        self.assertEqual(response.status_code, 404, response.text)

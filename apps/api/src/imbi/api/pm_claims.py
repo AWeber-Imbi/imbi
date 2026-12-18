@@ -10,6 +10,7 @@ import datetime
 import typing
 import uuid
 
+import psycopg
 from psycopg import rows
 
 from imbi.api import initiatives
@@ -42,7 +43,8 @@ _CLAIM_WAKE: typing.LiteralString = (
     ' AND x.due_at <= now()'
     ' AND (x.claimed_at IS NULL OR x.claimed_at <= now() - %(timeout)s)'
     ' ORDER BY x.due_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED)'
-    ' RETURNING w.claim, w.claimed, i.key, i.name, i.guidance, i.notes'
+    ' RETURNING w.claim, w.claimed, i.id, i.key, i.name, i.guidance,'
+    ' i.notes'
 )
 
 _CLAIM_PASS: typing.LiteralString = (
@@ -84,21 +86,28 @@ async def claim(db: graph.Graph, org_id: str) -> Row | None:
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(_CLAIM_WAKE, params)
-        if (row := await cursor.fetchone()) is not None:
-            return {
-                'id': row['claim'],
-                'kind': 'wake',
-                'initiative': {
-                    k: row[k] for k in ('key', 'name', 'guidance', 'notes')
-                },
-                'reasons': row['claimed'],
-                'initiatives': [],
-            }
-        await cursor.execute(_CLAIM_PASS, params)
-        if (row := await cursor.fetchone()) is None:
-            return None
+        wake = await cursor.fetchone()
+        claimed = None
+        if wake is None:
+            await cursor.execute(_CLAIM_PASS, params)
+            claimed = await cursor.fetchone()
+    # Read the documents after the claim commits and gives its connection
+    # back to the pool.
+    if wake is not None:
+        return {
+            'id': wake['claim'],
+            'kind': 'wake',
+            'initiative': {
+                **{k: wake[k] for k in ('key', 'name', 'guidance', 'notes')},
+                'documents': await initiatives.documents(db, wake['id']),
+            },
+            'reasons': wake['claimed'],
+            'initiatives': [],
+        }
+    if claimed is None:
+        return None
     return {
-        'id': row['pass_claim'],
+        'id': claimed['pass_claim'],
         'kind': 'pass',
         'initiative': None,
         'reasons': [],
@@ -110,18 +119,28 @@ async def claim(db: graph.Graph, org_id: str) -> Row | None:
     }
 
 
-async def done(db: graph.Graph, org_id: str, claim_id: uuid.UUID) -> bool:
-    """Mark a claim done. False: the organization has no such open
-    claim."""
+class Done(typing.NamedTuple):
+    """A claim that is done."""
+
+    #: The initiative of a wake. None: the daily pass.
+    initiative_id: uuid.UUID | None
+
+
+async def done(
+    conn: psycopg.AsyncConnection[typing.Any],
+    org_id: str,
+    claim_id: uuid.UUID,
+) -> Done | None:
+    """Mark a claim done, in the transaction of ``conn``. None: the
+    organization has no such open claim."""
     params = {'org': org_id, 'claim': claim_id, 'delay': wakes.DELAY}
-    async with db.pool.connection() as conn:
-        cursor = await conn.execute(_WAKE_DONE, params)
-        if (row := await cursor.fetchone()) is not None:
-            await conn.execute(
-                'DELETE FROM tickets.initiative_wakes'
-                " WHERE initiative_id = %s AND reasons = '[]'",
-                (row[0],),
-            )
-            return True
-        cursor = await conn.execute(_PASS_DONE, params)
-        return cursor.rowcount == 1
+    cursor = await conn.execute(_WAKE_DONE, params)
+    if (row := await cursor.fetchone()) is not None:
+        await conn.execute(
+            'DELETE FROM tickets.initiative_wakes'
+            " WHERE initiative_id = %s AND reasons = '[]'",
+            (row[0],),
+        )
+        return Done(row[0])
+    cursor = await conn.execute(_PASS_DONE, params)
+    return Done(None) if cursor.rowcount == 1 else None
