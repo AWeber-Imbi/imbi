@@ -1,5 +1,6 @@
 """Tests for the memory of an agent session (ADR 0036)."""
 
+import datetime
 import json
 import typing
 from unittest import mock
@@ -284,6 +285,25 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
         self.assertIn(
             'words', await self.refused('create', self.preferences, **args)
         )
+
+    async def test_no_speaker_after_the_first_archive(self) -> None:
+        task = await self.store.get(self.org, 'T-1')
+        # The first archive deletes the events and keeps archived_seq null.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM tickets.events WHERE ticket_id = %s',
+                (task['id'],),
+            )
+        task = {
+            **task,
+            'origin_kind': 'human',
+            'origin': {'user': self.email},
+            'archived_seq': None,
+            'log_archived_at': None,
+        }
+        self.assertEqual(await self.store.speaker(task), self.email)
+        task['log_archived_at'] = datetime.datetime.now(datetime.UTC)
+        self.assertIsNone(await self.store.speaker(task))
 
     async def test_outside_text(self) -> None:
         # The ticket of a child run of a webhook run has this kind.

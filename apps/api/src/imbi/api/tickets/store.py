@@ -4401,7 +4401,9 @@ class TicketStore:
         if (
             task['origin_kind'] != 'human'
             # The turns are in ClickHouse: nobody knows here who was last.
+            # A first archive keeps archived_seq null.
             or task['archived_seq']
+            or task['log_archived_at'] is not None
             or workflow_step_origin(task)
             or created_by_workflow(task)
         ):
