@@ -77,12 +77,13 @@ async def start(
         'org/',
         own,
     )
-    # Without the folders of a project or a team that was deleted.
+    # Without the folders of a project or a team that was deleted. The
+    # folders above have ids, so a slug must not match them; the folders
+    # of the settings can have slugs.
     found = await subjects.resolve_all(
-        db,
-        org_id,
-        [*folders, *settings.write, *settings.read],
-        skip_gone=True,
+        db, org_id, [*settings.write, *settings.read], skip_gone=True
+    ) | await subjects.resolve_all(
+        db, org_id, folders, skip_gone=True, by_id=True
     )
     folders = tuple(folder for folder in folders if folder in found)
     writes = [found[f] for f in (own, *settings.write) if f in found]
@@ -109,13 +110,13 @@ async def block(db: graph.Graph, session: Session) -> tuple[str, str]:
     preferences: dict[str, str] = {}
     org_id = session.access.org_id
     groups: dict[str, list[memory.Row]] = {}
-    for row in await memory.listing(db, org_id, session.folders):
+    for row in await memory.listing(db, org_id, session.folders, by_id=True):
         path: str = row['path']
         if path.startswith('agents/') and _other_person(path, session.people):
             continue
         groups.setdefault(files.subject_of(path), []).append(row)
         if files.is_preferences(path):
-            found = await memory.read(db, org_id, path)
+            found = await memory.read(db, org_id, path, by_id=True)
             if found is not None:
                 preferences[path] = f'# {path}\n\n{found["content"]}'
     for folder, rows in groups.items():

@@ -3,6 +3,7 @@
 import datetime
 import json
 import typing
+import uuid
 from unittest import mock
 
 from apps.api.tests.endpoints import test_harness
@@ -166,6 +167,37 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
         )
         self.assertIn('No Slack after 6pm.', (await self.call('GET'))['text'])
         self.assertIn('preferences.md', await self.ok('view'))
+
+    async def test_block_skips_a_slug_like_a_deleted_project_id(self) -> None:
+        other = f'px-{uuid.uuid4().hex[:8]}'
+        gone = f'gone-{uuid.uuid4().hex[:8]}'
+        await self.graph.execute(
+            """
+            MATCH (t:Team {{id: {team}}})
+            CREATE (p:Project {{id: {id}, slug: {slug}, name: 'B'}})
+            CREATE (p)-[:OWNED_BY]->(t)
+            RETURN p.id AS id
+            """,
+            {'team': self.team_id, 'id': other, 'slug': gone},
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
+            {'id': other},
+            ['ok'],
+        )
+        await self.person(
+            f'projects/{other}/b.md', text(description='Other project.')
+        )
+        await self.store.associate_project(
+            self.org,
+            'T-1',
+            gone,
+            gone,
+            task_store.Actor('human', self.email, 'web'),
+        )
+        self.assertNotIn('Other project.', (await self.call('GET'))['text'])
 
     async def test_block_cuts_indexes_first(self) -> None:
         await self.person(self.preferences, text('Short days.'))
