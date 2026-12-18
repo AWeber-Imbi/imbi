@@ -410,10 +410,13 @@ last to comment on, reopen, or hand off the ticket, or to answer a request.
 When nobody did this, it is the person who made the ticket. After the log
 of the ticket is archived, the agent cannot write to any `preferences.md`.
 
-A person or a schedule must have started the ticket. On every other ticket,
-such as one from a webhook, a Slack message, or a workflow that another
-ticket started, the agent cannot write preferences, and each line that it
-writes is marked as text from outside Imbi.
+A person or a schedule must have started the chain of the ticket, that is,
+the first ticket of the chain. A ticket that another ticket started is in
+the chain of that ticket. On every other chain, such as one from a webhook
+or a Slack message, the agent cannot write preferences, and each line that
+it writes is marked as text from outside Imbi. The agent also cannot write
+preferences when the last to speak on the ticket, or its maker, is not a
+person, such as a workflow or a schedule.
 
 ### Narrowing fields
 
