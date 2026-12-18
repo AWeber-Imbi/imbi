@@ -5,6 +5,7 @@ wake row of the initiative. imbi-pm claims the due rows through
 :mod:`imbi.api.pm_claims`.
 """
 
+import datetime
 import typing
 import uuid
 
@@ -25,15 +26,21 @@ EVENTS = frozenset(
 #: The most reasons that a wake keeps.
 MAX_REASONS = 50
 
-# Only for an organization with the PM agent on.
+#: How long after the first change a wake is due.
+DELAY = datetime.timedelta(minutes=5)
+
+# Only for an active initiative of an organization with the PM agent on.
+# An initiative that ends has nothing to plan; its row goes with it.
 # ponytail: the upsert locks the wake row of the initiative until the
 # commit, so changes of one initiative commit one after the other; an
 # append-only row for each reason removes that if it matters.
 _WAKE: typing.LiteralString = (
     'INSERT INTO tickets.initiative_wakes AS w'
     ' (initiative_id, organization_id, due_at, reasons)'
-    " SELECT %(initiative)s, %(org)s, now() + interval '5 minutes',"
+    ' SELECT %(initiative)s, %(org)s, now() + %(delay)s,'
     ' jsonb_build_array(%(reason)s::text) FROM tickets.pm_agents AS p'
+    ' JOIN tickets.initiatives AS i ON i.id = %(initiative)s'
+    " AND i.status = 'active'"
     ' WHERE p.organization_id = %(org)s AND p.enabled'
     ' ON CONFLICT (initiative_id) DO UPDATE'
     ' SET reasons = w.reasons || excluded.reasons'
@@ -42,8 +49,13 @@ _WAKE: typing.LiteralString = (
 )
 
 
-def wakes(event_type: str, payload: typing.Mapping[str, object]) -> bool:
-    """Whether a ticket event of this type wakes the PM agent."""
+def wakes(
+    event_type: str, payload: typing.Mapping[str, object], actor_kind: str
+) -> bool:
+    """Whether a ticket event of this type wakes the PM agent. A turn of
+    an agent does not: agents write many, and they are not replies."""
+    if event_type == 'turn':
+        return actor_kind not in ('agent', 'subagent')
     if event_type == 'state.changed':
         return payload.get('to') == 'closed'
     return event_type in EVENTS
@@ -63,6 +75,7 @@ async def wake(
             'initiative': initiative_id,
             'org': organization_id,
             'reason': reason,
+            'delay': DELAY,
             'most': MAX_REASONS,
         },
     )

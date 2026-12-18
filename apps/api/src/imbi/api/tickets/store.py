@@ -835,7 +835,8 @@ _DOWN: typing.LiteralString = (
 _MOVING: typing.LiteralString = (
     _DOWN  # noqa: S608
     + ' SELECT t.id, (SELECT i.key FROM tickets.initiatives AS i'
-    ' WHERE i.id = t.initiative_id) FROM tickets.tickets AS t'
+    ' WHERE i.id = t.initiative_id), t.initiative_id'
+    ' FROM tickets.tickets AS t'
     ' WHERE t.id IN (SELECT id FROM down)'
     ' AND t.initiative_id IS DISTINCT FROM %s::uuid'
     ' ORDER BY t.id FOR UPDATE'
@@ -7575,17 +7576,13 @@ async def _move(
 
     """
     cursor = await conn.execute(_MOVING, (task_ids, initiative_id))
-    before: dict[uuid.UUID, str | None] = dict(await cursor.fetchall())
+    found = await cursor.fetchall()
+    before: dict[uuid.UUID, str | None] = {r[0]: r[1] for r in found}
+    left: set[uuid.UUID] = {r[2] for r in found if r[2] is not None}
     if not before:
         return []
     if not skip_gates:
         await _check_leave(conn, list(before))
-    cursor = await conn.execute(
-        'SELECT DISTINCT initiative_id FROM tickets.tickets'
-        ' WHERE id = ANY(%s) AND initiative_id IS NOT NULL',
-        (list(before),),
-    )
-    left: list[uuid.UUID] = [r[0] for r in await cursor.fetchall()]
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(
             'UPDATE tickets.tickets AS t SET initiative_id = %s,'  # noqa: S608
@@ -8213,7 +8210,7 @@ async def _append_event(
     if row is None:  # pragma: no cover - callers hold the task
         raise TaskNotFound(str(task_id))
     seq, org, initiative_id, short_id = row
-    if initiative_id and wakes.wakes(event_type, payload):
+    if initiative_id and wakes.wakes(event_type, payload, actor.kind):
         await wakes.wake(conn, org, initiative_id, f'{event_type} {short_id}')
     event = await _fetch_one(
         conn,

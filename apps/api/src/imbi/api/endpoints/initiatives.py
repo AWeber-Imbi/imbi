@@ -62,6 +62,10 @@ WriteAuth = typing.Annotated[
     permissions.AuthContext,
     fastapi.Depends(permissions.require_permission('initiative:write')),
 ]
+PlanAuth = typing.Annotated[
+    permissions.AuthContext,
+    fastapi.Depends(permissions.require_permission('initiative:plan')),
+]
 
 #: The permission that a change of a field needs. A field that is not
 #: here needs ``initiative:write``.
@@ -1223,7 +1227,7 @@ class PMClaim(pydantic.BaseModel):
     responses={204: {'description': 'The PM agent has no work now.'}},
 )
 async def claim_pm_work(
-    org_id: OrgId, db: graph.Pool, auth: ReadAuth
+    org_id: OrgId, db: graph.Pool, _: PlanAuth
 ) -> PMClaim | fastapi.Response:
     """Claim the next work of the PM agent, for imbi-pm. A claim with no
     result in 10 minutes opens again.
@@ -1232,7 +1236,6 @@ async def claim_pm_work(
         403: The caller does not have ``initiative:plan``.
 
     """
-    _require(auth, 'initiative:plan', 'the work of the PM agent')
     found = await pm_claims.claim(db, org_id)
     if found is None:
         return fastapi.Response(status_code=204)
@@ -1241,7 +1244,7 @@ async def claim_pm_work(
 
 @pm_agent_router.post('/claims/{claim_id}/done', status_code=204)
 async def finish_pm_work(
-    org_id: OrgId, claim_id: uuid.UUID, db: graph.Pool, auth: ReadAuth
+    org_id: OrgId, claim_id: uuid.UUID, db: graph.Pool, _: PlanAuth
 ) -> None:
     """Mark a claim of the PM agent done.
 
@@ -1250,7 +1253,6 @@ async def finish_pm_work(
         404: The organization has no such open claim.
 
     """
-    _require(auth, 'initiative:plan', 'the work of the PM agent')
     if not await pm_claims.done(db, org_id, claim_id):
         raise fastapi.HTTPException(
             status_code=404, detail='The claim is not open'

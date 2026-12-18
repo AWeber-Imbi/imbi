@@ -892,10 +892,11 @@ version keeps its wakes; imbi-pm, which does the work, comes later.
   of work and their processes.
 - **Wakes:** when the PM agent is on, these changes wake it for an
   initiative: a ticket is created, closed, handed off, or given to another
-  assignee; a reply; an answered request; a ticket moves into or out of the
-  initiative; and a change to the initiative. The first change makes a wake
-  due in 5 minutes. More changes before then only add their reason, up to
-  50.
+  assignee; a reply that is not from an agent; an answered request; a
+  ticket moves into or out of the initiative; and a change to the
+  initiative. An initiative that is not active does not wake it. The first
+  change makes a wake due in 5 minutes. More changes before then only add
+  their reason, up to 50.
 - **Claims:** imbi-pm calls `POST /organizations/{org}/pm-agent/claims`
   and gets the oldest due wake, with the reasons, the guidance, and the
   notes. With no due wake, once in 24 hours, it gets the daily pass: all
