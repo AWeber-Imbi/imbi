@@ -593,6 +593,16 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'weights',
         'Change the weights of the initiative levels',
     ),
+    # Agent memory (ADR 0036). Without these, a person has their own
+    # folder only.
+    ('memory:read', 'memory', 'read', 'View agent memory'),
+    ('memory:write', 'memory', 'write', 'Edit and revert agent memory'),
+    (
+        'memory:admin',
+        'memory',
+        'admin',
+        'Edit the files of agents, and remove memory with its history',
+    ),
     # Workflows (ADR 0021)
     (
         'workflow:read',
@@ -1062,6 +1072,8 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'ticket:resolve',
             'initiative:read',
             'initiative:write',
+            'memory:read',
+            'memory:write',
             'blueprint:read',
             'workflow:create',
             'workflow:read',
@@ -1158,6 +1170,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'ticket:manage',
             'ticket:resolve',
             'initiative:read',
+            'memory:read',
             'blueprint:read',
             'component:read',
             'workflow:read',
@@ -1200,6 +1213,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'egress_destination:read',
             'ticket:read',
             'initiative:read',
+            'memory:read',
             'blueprint:read',
             'component:read',
             'workflow:read',

@@ -70,6 +70,7 @@ dev = [
   "types-croniter>=6.0",
   "types-jsonschema>=4.26",
   "types-nanoid>=2.0.0.20260408",
+  "types-pyyaml>=6.0.12",
   "watchfiles",
 ]
 dist = ["build", "twine", "wheel"]

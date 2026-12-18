@@ -463,7 +463,8 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 '(default 30) after the first run that found them. Rows '
                 'with no organization ID are included. It also deletes '
                 'each upload that has no organization and that no object '
-                'shows, and the attachments of deleted tickets, with the '
+                'shows, the attachments of deleted tickets, and the agent '
+                'memory of deleted projects, teams, and agents, with the '
                 'same delay. Safe to re-run. '
                 'The scheduler runs this daily at 03:30 UTC.'
             ),

@@ -43,7 +43,7 @@ Use 2.41.0 or later for a new install.
 
 imbi-api applies the PostgreSQL graph schema and the relational schemas
 (`tickets`, `workflows`, `workflow_runtime`, `secrets`, `harness`,
-`ai_runtime`, `preferences`, `swarms`) at startup. You do not run a
+`ai_runtime`, `preferences`, `swarms`, `memory`) at startup. You do not run a
 command for them.
 
 ### Where to run the commands
@@ -128,6 +128,12 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    with a line that names the workflow and links to the run. Text written
    in Slack mrkdwn renders differently: `*bold*` is now italic, so change
    it to `**bold**`.
+
+8. After you deploy, run `imbi-api setup-permissions`. It adds the
+   permissions of agent memory (ADR 0036). Each person role can view
+   memory, and the Developer role can edit it. Only the Administrator role
+   can edit the files of agents, and remove a file with its history. A
+   person needs no permission for their own folder.
 
 ## 2.87.0
 

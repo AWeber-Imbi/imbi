@@ -104,7 +104,8 @@ The analytics data of a deleted project or document (project events,
 pull requests, commits, scores, operations log, release components,
 document versions and reads) stays for the same number of days after
 the first daily `orphan-purge` run that finds the delete. Then that
-operation deletes it. See [Maintenance](maintenance.md).
+operation deletes it. The agent memory of a deleted project, team, or agent
+has the same delay. See [Maintenance](maintenance.md).
 
 A rename before Imbi moved the prompts left them under the earlier slug.
 The delete does not remove these prompts. An organization that later

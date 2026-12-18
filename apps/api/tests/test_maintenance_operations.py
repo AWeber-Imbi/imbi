@@ -12,6 +12,7 @@ from unittest import mock
 
 import fastapi
 
+from imbi.api import memory
 from imbi.api.commit_sync.service import CommitSyncUnavailable
 from imbi.api.maintenance import log, operations
 from imbi.api.pr_sync.service import PRSyncUnavailable
@@ -997,10 +998,11 @@ class SearchReindexTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_enumerates_every_embeddable_label(self) -> None:
         db = self._db([{'id': '"n-1"'}, {'id': '""'}])
-        items = await operations.enumerate_embeddable_nodes(db)
+        with mock.patch.object(memory, 'file_ids', return_value=['n-1']):
+            items = await operations.enumerate_embeddable_nodes(db)
         labels = [t.__name__ for t in graph.embeddable_node_types()]
         # One item per label, falsy ids dropped.
-        self.assertEqual([f'{label}:n-1' for label in labels], items)
+        self.assertCountEqual([f'{label}:n-1' for label in labels], items)
         self.assertIn('Document', labels)
         self.assertIn('Comment', labels)
 

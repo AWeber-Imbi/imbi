@@ -19,6 +19,7 @@ from apps.api.tests import support
 from imbi.api import (
     harness,
     initiatives,
+    memory,
     model_calls,
     models,
     secret_broker,
@@ -828,6 +829,7 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         await secret_broker.initialize()
         await harness.initialize()
         await model_calls.initialize()
+        await memory.initialize()
         self.graph = graph.Graph()
         await self.graph.open()
         self.pool = tickets.create_pool()
