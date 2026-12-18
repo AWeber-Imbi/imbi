@@ -11,6 +11,9 @@ import uuid
 
 import psycopg
 
+if typing.TYPE_CHECKING:
+    from imbi.api.tickets import store
+
 #: The ticket events that wake the PM agent (PRD E6). A
 #: ``state.changed`` wakes it only when the ticket closes.
 EVENTS = frozenset(
@@ -50,12 +53,17 @@ _WAKE: typing.LiteralString = (
 
 
 def wakes(
-    event_type: str, payload: typing.Mapping[str, object], actor_kind: str
+    event_type: str,
+    payload: typing.Mapping[str, object],
+    actor: store.Actor,
 ) -> bool:
-    """Whether a ticket event of this type wakes the PM agent. A turn of
-    an agent does not: agents write many, and they are not replies."""
+    """Whether a ticket event of this type wakes the PM agent. A change
+    that a proposal of the PM agent made does not. A turn of an agent
+    does not: agents write many, and they are not replies."""
+    if not actor.wakes_pm:
+        return False
     if event_type == 'turn':
-        return actor_kind not in ('agent', 'subagent')
+        return actor.kind not in ('agent', 'subagent')
     if event_type == 'state.changed':
         return payload.get('to') == 'closed'
     return event_type in EVENTS

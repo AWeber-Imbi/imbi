@@ -1196,8 +1196,12 @@ async def set_pm_agent(
     _require(auth, 'initiative:weights', 'the PM agent')
     row = await initiatives.pm_agent(db, org_id)
     stored = PMAgent() if row is None else PMAgent.model_validate(row)
-    if data.propose_only != stored.propose_only:
-        _require(auth, 'initiative:process', 'propose only')
+    may = tickets_api.holds(auth, 'initiative:process')
+    if data.propose_only != stored.propose_only and not may:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='A change of propose only needs initiative:process',
+        )
     await initiatives.set_pm_agent(
         db,
         org_id,
@@ -1205,9 +1209,7 @@ async def set_pm_agent(
         data.paused,
         # Without the permission, keep the value that is stored at the
         # time of the write, not the value that was read.
-        data.propose_only
-        if tickets_api.holds(auth, 'initiative:process')
-        else None,
+        data.propose_only if may else None,
         auth.principal_name,
     )
     return data

@@ -7652,15 +7652,14 @@ async def _move(
         )
         events = {e['ticket_id']: [e] for e in await cursor.fetchall()}
     # Wake the initiative that the tickets join and each one they leave.
-    for each in {
-        i for i in (initiative_id, *left) if i is not None and actor.wakes_pm
-    }:
-        await wakes.wake(
-            conn,
-            tasks[0]['organization_id'],
-            each,
-            f'initiative.changed {len(tasks)} tickets',
-        )
+    if actor.wakes_pm:
+        for each in {i for i in (initiative_id, *left) if i is not None}:
+            await wakes.wake(
+                conn,
+                tasks[0]['organization_id'],
+                each,
+                f'initiative.changed {len(tasks)} tickets',
+            )
     moved = [
         _Write(
             conn, t, events.get(t['id'], []), by_person=actor.kind == 'human'
@@ -8247,11 +8246,7 @@ async def _append_event(
     if row is None:  # pragma: no cover - callers hold the task
         raise TaskNotFound(str(task_id))
     seq, org, initiative_id, short_id = row
-    if (
-        initiative_id
-        and actor.wakes_pm
-        and wakes.wakes(event_type, payload, actor.kind)
-    ):
+    if initiative_id and wakes.wakes(event_type, payload, actor):
         await wakes.wake(conn, org, initiative_id, f'{event_type} {short_id}')
     event = await _fetch_one(
         conn,

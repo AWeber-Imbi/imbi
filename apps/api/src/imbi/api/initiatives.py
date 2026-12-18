@@ -47,7 +47,7 @@ class Actor(typing.NamedTuple):
 
 
 #: A place before the newest event.
-_NEWEST = (
+NEWEST = (
     datetime.datetime.max.replace(tzinfo=datetime.UTC),
     uuid.UUID(int=2**128 - 1),
 )
@@ -479,7 +479,7 @@ async def events(
         (
             initiative['organization_id'],
             initiative['id'],
-            *(before or _NEWEST),
+            *(before or NEWEST),
             limit,
         ),
     )

@@ -26,7 +26,7 @@ import pydantic
 from psycopg import rows
 from psycopg.types import json as pg_json
 
-from imbi.api import pm_claims, teams, tickets
+from imbi.api import initiatives, pm_claims, teams, tickets
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, relational
@@ -237,10 +237,6 @@ async def list_for(
     before: tuple[datetime.datetime, uuid.UUID] | None,
 ) -> list[Row]:
     """Return the proposals of the initiative, newest first."""
-    newest = (
-        datetime.datetime.max.replace(tzinfo=datetime.UTC),
-        uuid.UUID(int=2**128 - 1),
-    )
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
@@ -250,7 +246,7 @@ async def list_for(
             ' WHERE organization_id = %s AND initiative_id = %s'
             ' AND (created_at, id) < (%s, %s)'
             ' ORDER BY created_at DESC, id DESC LIMIT %s',
-            (org_id, initiative_id, *(before or newest), limit),
+            (org_id, initiative_id, *(before or initiatives.NEWEST), limit),
         )
         return await cursor.fetchall()
 
@@ -419,8 +415,8 @@ async def _make(
     item: Row,
     made: dict[int, str],
 ) -> str:
-    """Make the ticket of an action, or find the one that its key made.
-    Return its short id.
+    """Make the ticket of an action. Return its short id, or the short
+    id of the ticket that its key made before.
 
     Raises:
         _Failed: Imbi refused the ticket, with why.
@@ -441,9 +437,6 @@ async def _make(
         },
     )
     key = idempotency_key(initiative['id'], new)
-    found = await store.find_by_idempotency_key(org_id, kind, origin.id, key)
-    if found is not None:
-        return str(found['short_id'])
     projects = _split(new.projects)
     person = new.assignee is None or '@' in new.assignee
     try:
