@@ -149,6 +149,8 @@ class DeployApprovalTestCase(ProcessTestCase):
     async def test_an_agent_cannot_approve(self) -> None:
         self.as_account('project:read', 'initiative:override')
         self.assertEqual(await self.approve(reason='Me'), 403)
+        self.as_bot('project:read', 'initiative:override')
+        self.assertEqual(await self.approve(reason='Me'), 403)
 
     async def test_only_a_person_sets_the_team(self) -> None:
         url = f'/organizations/{self.org}/environments/production'
@@ -233,7 +235,9 @@ class DeployApprovalTestCase(ProcessTestCase):
         )
         self.assertEqual(team and team.slug, 'security')
 
-    async def test_a_service_account_user_cannot_set_the_team(self) -> None:
+    def as_bot(self, *granted: str) -> None:
+        """A user that is a service account, with ``granted``."""
+
         async def account() -> permissions.AuthContext:
             return permissions.AuthContext(
                 user=models.User(
@@ -242,12 +246,15 @@ class DeployApprovalTestCase(ProcessTestCase):
                     is_service_account=True,
                 ),
                 auth_method='jwt',
-                permissions={'environment:update'},
+                permissions=set(granted),
             )
 
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             account
         )
+
+    async def test_a_service_account_user_cannot_set_the_team(self) -> None:
+        self.as_bot('environment:update')
         response = await self.client.patch(
             f'/organizations/{self.org}/environments/production',
             json=[{'op': 'remove', 'path': '/approval_team'}],

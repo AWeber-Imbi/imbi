@@ -60,6 +60,10 @@ async def approve_deploy(
 
     """
     user = auth.require_user
+    if user.is_service_account:
+        raise fastapi.HTTPException(
+            status_code=403, detail='Only a person can approve a deploy'
+        )
     team = await deploy_approvals.team_of(db, org_slug, data.environment)
     if team is None:
         raise fastapi.HTTPException(
