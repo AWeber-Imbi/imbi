@@ -72,7 +72,7 @@ async def edit(
             # A child run and a run that a ticket started can have text
             # from a webhook, so only a run of a person is not external.
             'member' if run['origin_kind'] == 'human' else 'external',
-            {'kind': 'workflow', 'workflow': slug, 'run': str(run['id'])},
+            {'kind': 'workflow', 'workflow': slug, 'run_id': str(run['id'])},
         ),
         read=('',),
         write=_WRITE,

@@ -10,6 +10,7 @@ from psycopg.types import json as pg_json
 from apps.api.tests.endpoints import test_workflow_runs
 from imbi.api import memory, models, workflows
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import memory as memory_endpoints
 from imbi.common.graph import embeddings
 
 TEXT = '---\ntype: Reference\ndescription: Sample.\n---\n\nOne\n'
@@ -133,7 +134,8 @@ class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
     async def trust(self, path: str) -> str:
         row = await memory.read(self.graph, self.org, path)
         assert row is not None
-        self.assertEqual(row['source']['run'], self.run_id)
+        source = memory_endpoints.MemorySource.model_validate(row['source'])
+        self.assertEqual(source.run_id, self.run_id)
         return row['trust']
 
     async def test_edits(self) -> None:
