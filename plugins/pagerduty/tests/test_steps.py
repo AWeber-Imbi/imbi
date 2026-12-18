@@ -84,11 +84,12 @@ def _oncalls(*entries: dict[str, typing.Any]) -> respx.Route:
 
 
 async def _run(
-    ctx: base.PluginContext, level: int = 1
+    ctx: base.PluginContext, level: int = 1, policy_id: str = ''
 ) -> tuple[str, steps.OnCallOutput]:
-    result = await steps.on_call(
-        ctx, _CREDS, steps.OnCallParams(escalation_level=level), _CALL
+    params = steps.OnCallParams(
+        escalation_level=level, escalation_policy_id=policy_id
     )
+    result = await steps.on_call(ctx, _CREDS, params, _CALL)
     return result.port, steps.OnCallOutput.model_validate(result.output)
 
 
@@ -118,6 +119,26 @@ class OnCallTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(params['escalation_policy_ids[]'], 'PSERVICE')
         self.assertEqual(params['escalation_levels[]'], '2')
         self.assertEqual(params['include[]'], 'users')
+
+    @respx.mock
+    async def test_policy_override_skips_service_lookup(self) -> None:
+        services = respx.get(url__startswith=f'{_API}/services')
+        route = _oncalls(_entry('PUSER1'))
+        port, output = await _run(_ctx(edge='PSVC'), policy_id='PXXXXXX')
+        self.assertEqual(port, 'Found')
+        self.assertEqual(output.escalation_policy_id, 'PXXXXXX')
+        self.assertEqual(
+            route.calls.last.request.url.params['escalation_policy_ids[]'],
+            'PXXXXXX',
+        )
+        self.assertFalse(services.called)
+
+    @respx.mock
+    async def test_policy_override_nobody_on_call(self) -> None:
+        _oncalls()
+        port, output = await _run(_ctx(options={}), policy_id='PXXXXXX')
+        self.assertEqual(port, 'No one on call')
+        self.assertEqual(output.escalation_policy_id, 'PXXXXXX')
 
     @respx.mock
     async def test_service_from_project_link(self) -> None:

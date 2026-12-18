@@ -23,6 +23,13 @@ class OnCallParams(pydantic.BaseModel):
         ge=1,
         description='The escalation policy level to look up.',
     )
+    escalation_policy_id: str = pydantic.Field(
+        default='',
+        description=(
+            'A PagerDuty escalation policy id to look up instead of the '
+            "project's. Empty: the project's policy."
+        ),
+    )
 
 
 class OnCallOutput(pydantic.BaseModel):
@@ -43,7 +50,9 @@ async def on_call(
     """Find who is on call at a level of the project's escalation policy."""
     level = params.escalation_level
     async with _client.client(credentials) as client:
-        policy_id = await _policy_id(client, ctx)
+        policy_id = params.escalation_policy_id or await _policy_id(
+            client, ctx
+        )
         if policy_id is None:
             return _no_one(None, level)
         response = await client.get(
@@ -154,7 +163,8 @@ class PagerDutySteps(base.WorkflowStepsCapability):
                     'label': 'PagerDuty on-call',
                     'description': (
                         'Finds who is on call at an escalation level for '
-                        "the project's PagerDuty escalation policy."
+                        "the project's PagerDuty escalation policy, or for "
+                        'the escalation policy the step names.'
                     ),
                     'params_model': f'{__name__}:OnCallParams',
                     'output_model': f'{__name__}:OnCallOutput',
