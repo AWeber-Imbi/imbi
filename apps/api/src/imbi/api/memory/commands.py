@@ -238,7 +238,9 @@ async def _write(
     added: str = '',
 ) -> Result:
     author, path = await _writable(db, access, command.path)
-    row = await memory.edit(db, access.org_id, path, change, author, version)
+    row = await memory.edit(
+        db, access.org_id, path, change, author, version, by_id=True
+    )
     if row is None:
         return Result(text=f'Deleted {command.path}.', path=command.path)
     text = f'Saved {row["path"]}.'

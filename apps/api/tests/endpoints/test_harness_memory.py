@@ -200,6 +200,12 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
         await self.ok('delete', path)
         self.assertIn('no file', await self.refused('view', path))
 
+    async def test_edits_the_checked_path_by_id(self) -> None:
+        path = f'agents/{self.slug}/notes.md'
+        with mock.patch.object(memory, 'edit', wraps=memory.edit) as edit:
+            await self.ok('create', path, file_text=text())
+        self.assertTrue(edit.call_args.kwargs['by_id'])
+
     async def test_writes_need_the_setting(self) -> None:
         path = f'{self.project}/a.md'
         args = {'file_text': text()}
