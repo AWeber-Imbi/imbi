@@ -161,10 +161,14 @@ async def _visible(
 
 
 async def _folders(
-    db: graph.Graph, org_id: str, folders: abc.Iterable[str]
+    db: graph.Graph,
+    org_id: str,
+    folders: abc.Iterable[str],
+    *,
+    by_id: bool = False,
 ) -> list[str]:
     folders = [files.check_folder(folder) for folder in folders]
-    found = await subjects.resolve_all(db, org_id, folders)
+    found = await subjects.resolve_all(db, org_id, folders, by_id=by_id)
     return [stored for stored, _ in found.values()]
 
 
@@ -177,9 +181,14 @@ _IN: typing.LiteralString = (
 
 
 async def listing(
-    db: graph.Graph, org_id: str, folders: abc.Iterable[str]
+    db: graph.Graph,
+    org_id: str,
+    folders: abc.Iterable[str],
+    *,
+    by_id: bool = False,
 ) -> list[Row]:
-    """Return the files in the folders, by path, without the content."""
+    """Return the files in the folders, by path, without the content.
+    ``by_id`` is for stored folders (see :func:`subjects.resolve_all`)."""
     found = await fetch(
         db,
         'SELECT f.id, f.path, f.meta, f.version, f.updated_at, f.line_trust'  # noqa: S608
@@ -187,7 +196,10 @@ async def listing(
         ' WHERE f.organization_id = %(org)s AND f.content IS NOT NULL'
         + _IN
         + ' ORDER BY f.path',
-        {'org': org_id, 'folders': await _folders(db, org_id, folders)},
+        {
+            'org': org_id,
+            'folders': await _folders(db, org_id, folders, by_id=by_id),
+        },
     )
     return await _visible(db, org_id, found)
 
@@ -200,10 +212,15 @@ _READ: typing.LiteralString = (
 )
 
 
-async def read(db: graph.Graph, org_id: str, path: str) -> Row | None:
+async def read(
+    db: graph.Graph, org_id: str, path: str, *, by_id: bool = False
+) -> Row | None:
     """Return a file with its content, and the author of the last
-    edit."""
-    stored, path = await subjects.resolve(db, org_id, files.check_path(path))
+    edit. ``by_id`` is for a stored path (see
+    :func:`subjects.resolve_all`)."""
+    stored, path = await subjects.resolve(
+        db, org_id, files.check_path(path), by_id=by_id
+    )
     found = await fetch(
         db,
         _READ + ' AND f.path = %(path)s',
@@ -573,9 +590,12 @@ async def search(
     folders: abc.Iterable[str],
     text: str,
     limit: int = 10,
+    *,
+    by_id: bool = False,
 ) -> list[Row]:
     """Return the files that match ``text`` by meaning or by words, the
-    best first, each with its best chunk."""
+    best first, each with its best chunk. ``by_id`` is for stored
+    folders (see :func:`subjects.resolve_all`)."""
     model = embeddings.default_model()
     vector = await embeddings.aembed_one(text, model)
     found = await fetch(
@@ -587,7 +607,7 @@ async def search(
             'label': MemoryFile.__name__,
             'text': text,
             'org': org_id,
-            'folders': await _folders(db, org_id, folders),
+            'folders': await _folders(db, org_id, folders, by_id=by_id),
             'limit': limit,
         },
     )

@@ -142,7 +142,9 @@ class CrudTests(MemoryTestCase):
                 response = await self.put(path, content)
                 self.assertEqual(response.status_code, 422, response.text)
 
-    async def test_a_stored_path_resolves_by_id_only(self) -> None:
+    async def _team_gone(self) -> tuple[str, str]:
+        """Return a stored path of a team that goes, and the id of a new
+        team that has the id of the old team as its slug."""
         gone = f'gone-{self.team_id}'
         await self.graph.execute(
             'MATCH (o:Organization {{id: {org}}})'
@@ -166,12 +168,22 @@ class CrudTests(MemoryTestCase):
             {'id': f'new-{gone}'},
             ['ok'],
         )
+        return stored, f'new-{gone}'
+
+    async def test_a_stored_path_resolves_by_id_only(self) -> None:
+        stored, new = await self._team_gone()
         with self.assertRaises(files.Invalid):
             await subjects.resolve(self.graph, self.org, stored, by_id=True)
         self.assertEqual(
             (await subjects.resolve(self.graph, self.org, stored))[0],
-            f'teams/new-{gone}/a.md',
+            f'teams/{new}/a.md',
         )
+
+    async def test_read_by_id_does_not_use_the_slug(self) -> None:
+        stored, _ = await self._team_gone()
+        with self.assertRaises(files.Invalid):
+            await memory.read(self.graph, self.org, stored, by_id=True)
+        self.assertIsNone(await memory.read(self.graph, self.org, stored))
 
     async def test_slug_change_keeps_the_memory(self) -> None:
         await self.made(self.file)
