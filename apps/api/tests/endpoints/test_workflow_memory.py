@@ -190,10 +190,22 @@ class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
             self.assertEqual(await self.trust(path), 'external')
 
     async def test_templated_text_is_external(self) -> None:
-        await self.new_workflow({'file_text': '{{ trigger.text }}'})
-        path = 'org/templated.md'
-        await self.edit(command='create', path=path, file_text=TEXT)
-        self.assertEqual(await self.trust(path), 'external')
+        for field, params in (
+            ('file_text', {'command': 'create', 'file_text': TEXT}),
+            ('new_str', {'command': 'str_replace', 'old_str': 'One'}),
+            ('insert_text', {'command': 'insert', 'insert_line': 6}),
+        ):
+            with self.subTest(field=field):
+                path = f'org/{field}.md'
+                if field != 'file_text':
+                    await self.new_workflow()
+                    await self.edit(
+                        command='create', path=path, file_text=TEXT
+                    )
+                    self.assertEqual(await self.trust(path), 'member')
+                await self.new_workflow({field: '{{ trigger.text }}'})
+                await self.edit(path=path, **{field: 'Two'} | params)
+                self.assertEqual(await self.trust(path), 'external')
 
     async def test_refusals(self) -> None:
         for path in (
