@@ -459,9 +459,12 @@ async def patch_environment(
     # Only Imbi sets the time. A new team, or a new slug for an
     # environment with a team, needs a person and new approvals.
     patched['approval_team_since'] = existing.get('approval_team_since')
-    if patched.get('approval_team') != existing.get('approval_team') or (
+    changed = patched.get('approval_team') != existing.get(
+        'approval_team'
+    ) or bool(
         existing.get('approval_team') and patched.get('slug', slug) != slug
-    ):
+    )
+    if changed:
         _person_sets_approval(auth)
         patched['approval_team_since'] = (
             await deploy_approvals.database_now(db)
@@ -487,7 +490,9 @@ async def patch_environment(
                 ),
             )
 
-    team = patched.get('approval_team')
+    # Only a new team, or a new slug, is checked, under the lock of the
+    # team. An unchanged team needs no lock.
+    team = patched.get('approval_team') if changed else None
     async with deploy_approvals.team_lock(db, org_slug, team) as conn:
         if team:
             await _assert_team(db, org_slug, team, conn)

@@ -467,3 +467,17 @@ class DeployApprovalTestCase(ProcessTestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(await self.check(), SHA)
+
+    async def test_an_unchanged_team_is_not_checked(self) -> None:
+        await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            " SET e.approval_team = 'gone' RETURN e.slug AS slug",
+            {},
+            ['slug'],
+        )
+        async with deploy_approvals.team_lock(self.graph, self.org, 'gone'):
+            response = await self.client.patch(
+                f'/organizations/{self.org}/environments/production',
+                json=[{'op': 'add', 'path': '/description', 'value': 'Live'}],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
