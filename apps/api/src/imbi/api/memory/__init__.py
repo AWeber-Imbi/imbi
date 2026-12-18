@@ -44,9 +44,21 @@ class MemoryFile(models.GraphModel):
 
     The text is cut by length and not by heading: the markdown chunker
     joins paragraphs with no space, and that breaks the exact words.
+
+    The id is ``<file id>@<version>`` (:func:`node_id`), so a search
+    uses only the text of the version that it gives the trust of.
     """
 
     content: typing.Annotated[str, models.Embeddable(chunk=True)]
+
+
+def node_id(file_id: object, version: int) -> str:
+    """The id of the search text of one version of a file."""
+    return f'{file_id}@{version}'
+
+
+#: The search text of a file, all versions.
+_OF_FILE: typing.LiteralString = "split_part(node_id, '@', 1)"
 
 
 class Author(typing.NamedTuple):
@@ -388,8 +400,8 @@ async def _write(
         )
         if row is None or content is None:
             await conn.execute(
-                'DELETE FROM public.embeddings'
-                ' WHERE node_label = %s AND node_id = %s',
+                'DELETE FROM public.embeddings'  # noqa: S608
+                ' WHERE node_label = %s AND ' + _OF_FILE + ' = %s',
                 (MemoryFile.__name__, str(file_id)),
             )
             return None
@@ -444,7 +456,7 @@ async def purge(conn: Conn, org_id: str | None, folder: str) -> int:
         + ' RETURNING f.id),'
         ' chunks AS (DELETE FROM public.embeddings'
         ' WHERE node_label = %(label)s'
-        ' AND node_id IN (SELECT id::text FROM gone))'
+        ' AND ' + _OF_FILE + ' IN (SELECT id::text FROM gone))'
         ' SELECT count(*) FROM gone',
         {'org': org_id, 'folders': [folder], 'label': MemoryFile.__name__},
     )
@@ -461,18 +473,29 @@ async def reindex(
     """Make the search text of a file again from what is stored, and
     return whether the file is there."""
     try:
-        content = await _content(db, file_id)
+        found = await _content(db, file_id)
         embedded = None
         # Again after an edit or a purge while the model ran.
-        while content and content != embedded:
+        while found and found != embedded:
+            content, version = found
             await db.embed_node(
-                MemoryFile(id=file_id, content=content),
+                MemoryFile(id=node_id(file_id, version), content=content),
                 raise_on_error=raise_on_error,
             )
-            embedded, content = content, await _content(db, file_id)
-        if not content:
-            await db.delete_node_embeddings(MemoryFile.__name__, file_id)
-        return bool(content)
+            embedded, found = found, await _content(db, file_id)
+        # The text of other versions, or all of it after a purge.
+        async with db.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM public.embeddings'  # noqa: S608
+                ' WHERE node_label = %s AND ' + _OF_FILE + ' = %s'
+                ' AND node_id IS DISTINCT FROM %s',
+                (
+                    MemoryFile.__name__,
+                    file_id,
+                    found and node_id(file_id, found[1]),
+                ),
+            )
+        return found is not None
     except Exception:
         if raise_on_error:
             raise
@@ -480,16 +503,23 @@ async def reindex(
         return False
 
 
-async def _content(db: graph.Graph, file_id: str) -> str | None:
-    """Return the search text of a file: the title, the description, and
-    the tags in place of the frontmatter, then the body."""
+async def _content(db: graph.Graph, file_id: str) -> tuple[str, int] | None:
+    """Return the search text of a file and its version. The search text
+    is the title, the description, and the tags in place of the
+    frontmatter, then the body."""
     found = await fetch(
         db,
-        'SELECT path, content, meta FROM memory.files'
-        ' WHERE id = %(id)s::uuid AND content IS NOT NULL',
+        'SELECT path, content, meta, version FROM memory.files'
+        ' WHERE id = %(id)s::uuid AND content IS NOT NULL'
+        # A purge in progress finishes first, so the reindex finds no
+        # file and removes the text that it wrote.
+        ' FOR SHARE',
         {'id': file_id},
     )
-    return files.search_text(**found[0]) if found else None
+    if not found:
+        return None
+    version = found[0].pop('version')
+    return files.search_text(**found[0]), version
 
 
 async def file_ids(db: graph.Graph) -> list[str]:
@@ -513,7 +543,8 @@ _SEARCH: typing.LiteralString = (
     ' e.embedding <=> %(vector)s::vector AS distance,'
     " ts_rank(to_tsvector('english', e.chunk_text), q.words) AS words"
     ' FROM memory.files AS f JOIN public.embeddings AS e'
-    ' ON e.node_label = %(label)s AND e.node_id = f.id::text'
+    ' ON e.node_label = %(label)s'
+    " AND e.node_id = f.id::text || '@' || f.version"
     ' AND e.model_name = %(model)s'
     # Any of the words, and not all of them: the text can be a question.
     " CROSS JOIN (SELECT replace(plainto_tsquery('english', %(text)s)::text,"
@@ -582,7 +613,8 @@ async def similar(
             'SELECT f.path, f.meta, f.line_trust,'  # noqa: S608
             ' e.embedding <=> %(vector)s::vector AS distance'
             ' FROM memory.files AS f JOIN public.embeddings AS e'
-            ' ON e.node_label = %(label)s AND e.node_id = f.id::text'
+            ' ON e.node_label = %(label)s'
+            " AND e.node_id = f.id::text || '@' || f.version"
             ' AND e.model_name = %(model)s'
             ' WHERE f.organization_id = %(org)s AND f.content IS NOT NULL'
             ' AND f.path <> %(path)s' + _IN + ' ORDER BY distance LIMIT 1',

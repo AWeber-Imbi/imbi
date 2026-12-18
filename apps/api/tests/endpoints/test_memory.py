@@ -337,7 +337,8 @@ class AccessTests(MemoryTestCase):
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
                 'SELECT count(*) FROM public.embeddings'
-                " WHERE node_label = 'MemoryFile' AND node_id NOT IN"
+                " WHERE node_label = 'MemoryFile'"
+                " AND split_part(node_id, '@', 1) NOT IN"
                 ' (SELECT id::text FROM memory.files)'
             )
             self.assertEqual(await cursor.fetchone(), (0,))
@@ -409,6 +410,18 @@ class PlatformTests(MemoryTestCase):
                 self.graph, mock.Mock(), item, ctx=mock.Mock()
             )
         self.assertEqual(len(await self.found('search', q='Text')), 1)
+
+    async def test_search_has_no_text_of_another_version(self) -> None:
+        await self.agent_edit(
+            self.file, text('From outside'), None, 'external'
+        )
+        self.assertEqual(len(await self.found('search', q='outside')), 1)
+        # The reindex fails, so the search text is of version 1.
+        with mock.patch.object(
+            memory, 'reindex', mock.AsyncMock(return_value=False)
+        ):
+            await self.made(self.file, text('Mine'), 1)
+        self.assertEqual(await self.found('search', q='outside'), [])
 
 
 #: ``(path, description, text)`` of each file, and the questions with the
