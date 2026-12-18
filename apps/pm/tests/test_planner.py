@@ -3,6 +3,7 @@
 
 import json
 import unittest
+import unittest.mock
 
 import httpx
 import pydantic
@@ -30,6 +31,7 @@ class FakeApi:
     def __init__(self) -> None:
         self.claims = [CLAIM]
         self.run_status = 200
+        self.done_failures = 0
         self.calls: list[tuple[str, str]] = []
         self.run_body: dict[str, object] = {}
 
@@ -54,6 +56,9 @@ class FakeApi:
                 json={'result': {'summary': 'ok', 'actions': []}},
             )
         if path.endswith('/done'):
+            if self.done_failures:
+                self.done_failures -= 1
+                return httpx.Response(503)
             self.claims.pop(0)
             return httpx.Response(204)
         return httpx.Response(404)
@@ -132,6 +137,15 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
             planner.OUTPUT_FIELDS
         )
         agent.check_output_fields(fields)
+
+    async def test_a_failed_done_is_tried_again(self) -> None:
+        self.fake.done_failures = 2
+
+        with unittest.mock.patch.object(planner.asyncio, 'sleep'):
+            self.assertTrue(await self.planner.run_round())
+
+        self.assertEqual(len(self._done()), 3)
+        self.assertEqual(self.fake.claims, [])
 
     async def test_unauthorized_drops_the_token(self) -> None:
         self.fake.run_status = 401

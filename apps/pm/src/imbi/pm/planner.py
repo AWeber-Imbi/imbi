@@ -23,6 +23,7 @@ import httpx
 from imbi.pm import settings
 
 LOGGER = logging.getLogger(__name__)
+DONE_TRIES = 3
 
 #: The prompt that makes the proposal. An organization can override it
 #: in the prompt CMS (ADR 0035).
@@ -194,7 +195,18 @@ class Planner:
         )
         # The proposal has the text of the organization: not at info.
         LOGGER.debug('PM agent proposal %s: %s', claim['id'], result)
-        await self.api.request('POST', f'{base}/{claim["id"]}/done')
+        # A done that does not arrive opens the claim again, with a new
+        # id, and the model call runs again. Try a few times first. A
+        # key from the facts is not safe: the call store keeps a failed
+        # call for its key, so the claim could never run again.
+        for attempt in range(DONE_TRIES):
+            try:
+                await self.api.request('POST', f'{base}/{claim["id"]}/done')
+                break
+            except httpx.HTTPError:
+                if attempt == DONE_TRIES - 1:
+                    raise
+                await asyncio.sleep(2**attempt)
         return True
 
     async def run_round(self) -> bool:
