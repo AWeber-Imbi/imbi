@@ -397,7 +397,6 @@ export function ProjectDetail({
   const canReadPolicies = useHasPermission('scoring_policy:read', orgSlug)
   const canReadTickets = useHasPermission('ticket:read', orgSlug)
   const canReadMemory = useHasPermission('memory:read', orgSlug)
-  const canWriteMemory = useHasPermission('memory:write', orgSlug)
   const { data: scoringPolicies } = useQuery({
     enabled: canReadPolicies && activeTab === 'overview',
     queryFn: ({ signal }) => listScoringPolicies(signal),
@@ -1666,12 +1665,7 @@ export function ProjectDetail({
         </TabsContent>
         {canReadMemory && (
           <TabsContent value="memory">
-            <MemoryPanel
-              canEdit={canWriteMemory}
-              folder={`projects/${project.slug}/`}
-              key={project.id}
-              orgSlug={orgSlug}
-            />
+            <MemoryPanel folder={`projects/${project.slug}/`} />
           </TabsContent>
         )}
         {canReadTickets && (

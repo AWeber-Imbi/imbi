@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { History, Pencil, Plus, Trash2 } from 'lucide-react'
@@ -17,13 +17,17 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { DiffText } from '@/components/ui/diff-text'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { RichMarkdown } from '@/components/ui/rich-markdown'
 import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { useOrganization } from '@/contexts/OrganizationContext'
+import { useHasPermission } from '@/hooks/useHasPermission'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
+import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 
 const VIEWS = ['read', 'edit', 'history', 'new'] as const
@@ -47,18 +51,20 @@ const TRUST: Record<
 }
 
 interface MemoryPanelProps {
-  /** The caller can edit the files of the folder. The API checks too. */
-  canEdit: boolean
   /** A folder such as `projects/billing-api/`. */
   folder: string
-  orgSlug: string
+  /** The folder is the caller's own: they edit it with no permission. */
+  own?: boolean
 }
 
 /**
  * The memory files of one folder (ADR 0036): read, edit, history and
  * undo. The open file and the view are in the URL (`file`, `view`).
  */
-export function MemoryPanel({ canEdit, folder, orgSlug }: MemoryPanelProps) {
+export function MemoryPanel({ folder, own = false }: MemoryPanelProps) {
+  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
+  const canWrite = useHasPermission('memory:write', orgSlug)
+  const canEdit = own || canWrite
   const [params, patch] = useUrlPatch()
   const path = params.get('file') ?? ''
   const raw = params.get('view') as null | View
@@ -70,8 +76,16 @@ export function MemoryPanel({ canEdit, folder, orgSlug }: MemoryPanelProps) {
     })
   const listing = useQuery({
     queryFn: ({ signal }) => listMemory(orgSlug, folder, signal),
-    queryKey: memoryKey(orgSlug, 'folder', folder),
+    queryKey: queryKeys.memory(orgSlug, 'folder', folder),
   })
+  // Index links are file names relative to the folder.
+  const linkTo = useCallback(
+    (href: string) =>
+      href.endsWith('.md') && !href.includes(':')
+        ? `?${new URLSearchParams({ file: folder + href })}`
+        : undefined,
+    [folder],
+  )
   if (listing.error) {
     return <ErrorBanner error={listing.error} title="Failed to load memory" />
   }
@@ -137,45 +151,15 @@ export function MemoryPanel({ canEdit, folder, orgSlug }: MemoryPanelProps) {
           />
         ) : (
           listing.data?.index && (
-            <div
-              className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-              onClickCapture={(e) => {
-                // Index links are file names relative to the folder.
-                const href = (e.target as Element)
-                  .closest('a')
-                  ?.getAttribute('href')
-                if (!href?.endsWith('.md') || href.includes(':')) return
-                e.preventDefault()
-                open({ file: folder + href, view: 'read' })
-              }}
-            >
-              <RichMarkdown>{listing.data.index}</RichMarkdown>
+            <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+              <RichMarkdown deferImages linkTo={linkTo}>
+                {listing.data.index}
+              </RichMarkdown>
             </div>
           )
         )}
       </section>
     </div>
-  )
-}
-
-/** A unified diff, with added and removed lines in color. */
-function Diff({ text }: { text: string }) {
-  if (!text) return null
-  return (
-    <pre className="border-secondary overflow-x-auto border-t px-3 py-2 font-mono text-xs">
-      {text.split('\n').map((line, i) => (
-        <div
-          className={cn(
-            line.startsWith('+') && 'text-success',
-            line.startsWith('-') && 'text-danger',
-            line.startsWith('@@') && 'text-tertiary',
-          )}
-          key={i}
-        >
-          {line || ' '}
-        </div>
-      ))}
-    </pre>
   )
 }
 
@@ -198,7 +182,7 @@ function MemoryEditor({
     mutationFn: () =>
       writeMemoryFile(orgSlug, target, content, file?.version ?? null),
     onSuccess: async (saved) => {
-      await client.invalidateQueries({ queryKey: memoryKey(orgSlug) })
+      await client.invalidateQueries({ queryKey: queryKeys.memory(orgSlug) })
       onDone(saved.path)
     },
   })
@@ -269,14 +253,18 @@ function MemoryFileView({
   const [confirming, setConfirming] = useState(false)
   const file = useQuery({
     queryFn: ({ signal }) => readMemoryFile(orgSlug, path, signal),
-    queryKey: memoryKey(orgSlug, 'file', path),
+    queryKey: queryKeys.memory(orgSlug, 'file', path),
     retry: false,
   })
   const remove = useMutation({
     mutationFn: () => deleteMemoryFile(orgSlug, path),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: memoryKey(orgSlug) })
+    onSuccess: () => {
+      // Drop the file first: a refetch of a deleted file gets a 404.
+      client.removeQueries({
+        queryKey: queryKeys.memory(orgSlug, 'file', path),
+      })
       onClose()
+      void client.invalidateQueries({ queryKey: queryKeys.memory(orgSlug) })
     },
   })
   // A deleted file keeps its history, so the history opens without it.
@@ -345,7 +333,7 @@ function MemoryFileView({
       ) : (
         data && (
           <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-            <RichMarkdown>{data.content}</RichMarkdown>
+            <RichMarkdown deferImages>{data.content}</RichMarkdown>
           </div>
         )
       )}
@@ -375,12 +363,13 @@ function MemoryHistory({
   const client = useQueryClient()
   const revisions = useQuery({
     queryFn: ({ signal }) => listMemoryRevisions(orgSlug, path, signal),
-    queryKey: memoryKey(orgSlug, 'revisions', path),
+    queryKey: queryKeys.memory(orgSlug, 'revisions', path),
   })
   const revert = useMutation({
     mutationFn: (version: number) =>
       revertMemoryRevision(orgSlug, path, version),
-    onSuccess: () => client.invalidateQueries({ queryKey: memoryKey(orgSlug) }),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: queryKeys.memory(orgSlug) }),
   })
   if (revisions.error) {
     return (
@@ -415,16 +404,17 @@ function MemoryHistory({
                 </Button>
               )}
             </div>
-            <Diff text={r.diff} />
+            {r.diff && (
+              <DiffText
+                className="border-secondary border-t bg-transparent px-3 py-2"
+                text={r.diff}
+              />
+            )}
           </li>
         ))}
       </ol>
     </div>
   )
-}
-
-function memoryKey(orgSlug: string, ...rest: string[]) {
-  return ['memory', orgSlug, ...rest]
 }
 
 function sourceNote(r: MemoryRevision): string {

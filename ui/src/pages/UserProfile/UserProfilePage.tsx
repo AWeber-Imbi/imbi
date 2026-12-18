@@ -48,7 +48,6 @@ export function UserProfilePage() {
   const { user: me } = useAuth()
   const own = !!me && me.email === email
   const canReadMemory = own || hasPermission(me, 'memory:read', orgSlug)
-  const canEditMemory = own || hasPermission(me, 'memory:write', orgSlug)
   const activeTab =
     tab === 'documents' || (tab === 'memory' && canReadMemory)
       ? tab
@@ -175,12 +174,7 @@ export function UserProfilePage() {
 
               {canReadMemory && orgSlug && (
                 <TabsContent value="memory">
-                  <MemoryPanel
-                    canEdit={canEditMemory}
-                    folder={`people/${email}/`}
-                    key={email}
-                    orgSlug={orgSlug}
-                  />
+                  <MemoryPanel folder={`people/${email}/`} own={own} />
                 </TabsContent>
               )}
             </Tabs>

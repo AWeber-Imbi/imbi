@@ -45,17 +45,27 @@ vi.mock('@/api/memory', () => ({
   writeMemoryFile: vi.fn(async () => FILE),
 }))
 
+let canWrite = true
+vi.mock('@/contexts/OrganizationContext', () => ({
+  useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
+}))
+vi.mock('@/hooks/useHasPermission', () => ({
+  useHasPermission: () => canWrite,
+}))
+
 const open = (search: string) =>
   window.history.pushState({}, '', `/projects/web/memory${search}`)
 
 describe('MemoryPanel', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    canWrite = true
+  })
 
   it('opens the file in the URL and marks outside text', async () => {
+    canWrite = false
     open('?file=projects/web/releases.md')
-    render(
-      <MemoryPanel canEdit={false} folder="projects/web/" orgSlug="acme" />,
-    )
+    render(<MemoryPanel folder="projects/web/" />)
     expect(await screen.findByText('Ship on Tuesdays.')).toBeInTheDocument()
     expect(screen.getAllByText('Outside Imbi').length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /Edit/ })).toBeNull()
@@ -63,9 +73,7 @@ describe('MemoryPanel', () => {
 
   it('opens an index link in the panel', async () => {
     open('')
-    render(
-      <MemoryPanel canEdit={false} folder="projects/web/" orgSlug="acme" />,
-    )
+    render(<MemoryPanel folder="projects/web/" />)
     fireEvent.click(await screen.findByRole('link', { name: 'Releases' }))
     expect(await screen.findByText('Ship on Tuesdays.')).toBeInTheDocument()
     expect(window.location.search).toContain('releases.md')
@@ -73,7 +81,7 @@ describe('MemoryPanel', () => {
 
   it('saves an edit with the version that it read', async () => {
     open('?file=projects/web/releases.md&view=edit')
-    render(<MemoryPanel canEdit folder="projects/web/" orgSlug="acme" />)
+    render(<MemoryPanel folder="projects/web/" />)
     const box = await screen.findByRole('textbox', { name: 'Content' })
     fireEvent.change(box, { target: { value: 'New text' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -89,7 +97,7 @@ describe('MemoryPanel', () => {
 
   it('undoes one edit from the history', async () => {
     open('?file=projects/web/releases.md&view=history')
-    render(<MemoryPanel canEdit folder="projects/web/" orgSlug="acme" />)
+    render(<MemoryPanel folder="projects/web/" />)
     expect(await screen.findByText('+Ship on Tuesdays.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     await waitFor(() =>

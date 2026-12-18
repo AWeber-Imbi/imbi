@@ -60,7 +60,6 @@ export function TeamPage() {
   }>()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const canManage = useHasPermission('team:update', orgSlug)
-  const canWriteMemory = useHasPermission('memory:write', orgSlug)
   const { agents, error, isLoading, prCounts, stats, teams } = useTeamStats(
     orgSlug,
     slug,
@@ -143,14 +142,7 @@ export function TeamPage() {
         <>
           <Stats stats={s} />
           <PageTabs active={current} tabs={tabs} />
-          {current === 'memory' && (
-            <MemoryPanel
-              canEdit={canWriteMemory}
-              folder={`teams/${slug}/`}
-              key={`${orgSlug}/${slug}`}
-              orgSlug={orgSlug}
-            />
-          )}
+          {current === 'memory' && <MemoryPanel folder={`teams/${slug}/`} />}
           {current === 'board' && (
             <TicketBoard
               filter={{ team: [slug] }}
