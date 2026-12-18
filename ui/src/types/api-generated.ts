@@ -9978,7 +9978,8 @@ export interface paths {
          *     ``output``. For a run that a closed task started or that has an
          *     agent step, only a caller who can read agent tasks
          *     (``ticket:read``) gets the step ``input`` and ``output``, the
-         *     dedupe key, and the ticket attributes of the payload.
+         *     dedupe key, and the ticket attributes of the payload. For a run
+         *     with a memory step, the caller also needs ``memory:read``.
          *
          *     Raises:
          *         404: No such workflow or run.
