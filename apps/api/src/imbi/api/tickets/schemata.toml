@@ -1298,6 +1298,25 @@ columns = ["organization_id", "initiative_id", "created_at", "id"]
 # The check of the gates before a merge, for each project whose pull
 # requests had one. `sent` is what the remote has, by the key of the pull
 # request: the commit, the state, and the description.
+# The approval of a person for the deploy of one commit to an
+# environment that requires it (J24).
+[[tables]]
+name = "deploy_approvals"
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+project_id = "TEXT NOT NULL"
+environment = "TEXT NOT NULL"
+sha = "TEXT NOT NULL"
+team = "TEXT NOT NULL"
+approved_by = "TEXT NOT NULL"
+reason = "TEXT"
+override = "BOOLEAN NOT NULL DEFAULT false"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"
+
+[tables.primary_key]
+columns = ["project_id", "environment", "sha", "team"]
+
 [[tables]]
 name = "merge_checks"
 

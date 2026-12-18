@@ -28,6 +28,7 @@ import pydantic
 from imbi.api import (
     blueprint_values,
     component_facts,
+    deploy_approvals,
     release_periods,
     stage_approvals,
 )
@@ -3386,7 +3387,8 @@ async def _assert_can_ship(
     *,
     new_tag: str | None = None,
 ) -> str | None:
-    """Refuse a change that a release period or a gate of a process holds.
+    """Refuse a change that a release period, a gate of a process, or an
+    environment that needs an approval for each deploy holds.
     Return the sha that they checked, if any."""
     period = await release_periods.assert_not_in_release_period(
         db, org_slug, project_id, environment, refs, new_tag=new_tag
@@ -3399,7 +3401,18 @@ async def _assert_can_ship(
         new_tag=new_tag,
         contains=_contains(db, org_slug, project_id),
     )
-    return gate or period
+    approved = await deploy_approvals.assert_approved(
+        db, org_slug, project_id, environment, refs, new_tag=new_tag
+    )
+    checked = {sha for sha in (gate, period, approved) if sha}
+    if len(checked) > 1:
+        # The ref moved while the gates read it: each gate must check the
+        # commit that ships.
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'{", ".join(refs)} moved during the checks; try again',
+        )
+    return gate or period or approved
 
 
 async def _handle_deploy(
@@ -6031,6 +6044,16 @@ async def complete_promote_build(
         )
         return in_flight
 
+    tagged_sha = tagged.sha if tagged is not None else None
+
+    def compare(
+        base: str, head: str
+    ) -> collections.abc.Awaitable[plugin_base.CompareResult | None]:
+        return _best_effort(
+            handler.compare(ctx, creds, base=base, head=head),
+            f'compare {base}...{head} for project {project_id}',
+        )
+
     # A period may have started since the request-time gate, so gate
     # again, on what the tag ships.
     await release_periods.assert_promote_can_ship(
@@ -6040,22 +6063,28 @@ async def complete_promote_build(
         to_environment,
         approved=approved,
         tag=tag,
-        tagged_sha=tagged.sha if tagged is not None else None,
-        compare=lambda base, head: _best_effort(
-            handler.compare(ctx, creds, base=base, head=head),
-            f'compare {base}...{head} for project {project_id}',
-        ),
+        tagged_sha=tagged_sha,
+        compare=compare,
     )
     # The build can have tagged a commit with more changes.
     checked = await stage_approvals.assert_approved(
         db,
         project_id,
         to_environment,
-        [tagged.sha if tagged is not None else tag],
+        [tagged_sha or tag],
         new_tag=tag,
         built=True,
         contains=_contains(db, org_slug, project_id),
         release_id=release_id,
+    )
+    await deploy_approvals.assert_build_can_ship(
+        db,
+        org_slug,
+        project_id,
+        to_environment,
+        approved=approved,
+        tagged_sha=tagged_sha,
+        compare=compare,
     )
 
     # Look up before the dispatch: a failed lookup must stop the promote

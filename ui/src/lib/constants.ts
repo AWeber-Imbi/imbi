@@ -26,6 +26,8 @@ export const ENVIRONMENT_BASE_FIELDS = [
   'can_promote',
   'terminal',
   'allow_autonomous',
+  'approval_team',
+  'approval_team_since',
   'id',
 ]
 export const ENVIRONMENT_BASE_FIELDS_SET = new Set(ENVIRONMENT_BASE_FIELDS)

@@ -43,7 +43,7 @@ flowchart LR
 |---|---|
 | `ProjectType` | Sets the delivery shape of its projects. A `deployable` type deploys into environments. A `releasable` type publishes an artifact with a tag and a release, and has no deploy step. A type can be one, or neither, but not both |
 | `Project.delivery_mode` | Overrides the types for one project: `project-type` (the default) resolves from the flags above, `deployable` and `releasable` force that shape, and `disabled` turns delivery off, so neither tab shows and the API refuses to deploy, promote, resync, or cut a release. `imbi.common.models.resolve_delivery` and `resolveDelivery` in the UI do the resolution |
-| `Environment` | One environment of an organization. `sort_order` puts the environments in pipeline order. `terminal` ends a pipeline, so the next environment starts a new one. `can_deploy` and `can_promote` turn the actions on for that environment. `allow_autonomous` lets a principal with no user (a service account that uses the credential of an integration) deploy or promote into it |
+| `Environment` | One environment of an organization. `sort_order` puts the environments in pipeline order. `terminal` ends a pipeline, so the next environment starts a new one. `can_deploy` and `can_promote` turn the actions on for that environment. `allow_autonomous` lets a principal with no user (a service account that uses the credential of an integration) deploy or promote into it. `approval_team` (a team slug) makes each deploy into it wait for an approval by a member of that team. Only a person can set or change it |
 | `Release` | A version of a project. It has a 7-character `committish` (short SHA) and an optional `tag`. A tag must match the tag formats of the project, else of its project types, else of the organization |
 | `Deployment` | One rollout of a release (or of a commit) into one environment. Its identity is the project and the remote run id, so every writer that learns about one rollout updates the same node. Its status is `pending`, `in_progress`, `success`, `failed`, or `rolled_back`. The status moves only forward: a late `pending` or `in_progress` report does not change a finished deployment, and a late `pending` does not change an `in_progress` one. A finished status can change to another finished status |
 | `(Project)-[:DEPLOYED_IN]->(Environment)` | The project deploys in that environment. A successful deployment into an environment that the project is not linked to creates the edge |
@@ -109,6 +109,29 @@ Before it starts an action, imbi-api checks these conditions:
 2. No open blocker refuses the release.
 3. For a promote, no other release of the project is in flight.
 4. CI did not fail for the commit.
+5. When the environment has an `approval_team`, a member of that team
+   approved the commit for that team. See
+   [Deploy approvals](#deploy-approvals).
+
+### Deploy approvals
+
+An environment with an `approval_team` refuses a deploy or a promote
+with 409 `deploy_approval_required` until a person approves the commit.
+The approval applies to all work, also a deploy with no ticket.
+
+- `POST /organizations/{org}/projects/{id}/deploy-approvals` with
+  `environment`, `committish` and an optional `reason` approves a
+  commit. `GET` lists the approvals of the project.
+- A member of the team approves. Another person with
+  `initiative:override` can approve with a reason; the row records
+  `override`. An agent or a service account cannot approve.
+- An approval is for one commit and one team. Only approvals made
+  since a person last set the team count, so a commit needs a new
+  approval after each change of the team, also back to a team before.
+- A promote whose build adds one commit (the version bump) on top of
+  the approved commit ships. A build with more commits is refused.
+- The Deployments tab opens the approval from
+  `?env=<slug>&approve=<sha>`. A refused deploy shows a link to it.
 
 ### CI gating
 

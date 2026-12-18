@@ -265,7 +265,7 @@ async def assert_not_in_release_period(
     )
 
 
-def _one_commit_on_top(diff: plugin_base.CompareResult | None) -> bool:
+def one_commit_on_top(diff: plugin_base.CompareResult | None) -> bool:
     """``True`` when ``diff`` shows its head as exactly one commit on
     top of its base: one ahead, none behind. ``None`` (a failed
     compare) is ``False``, so the check fails closed."""
@@ -318,7 +318,7 @@ async def assert_promote_can_ship(
         if (
             sha is not None
             and covers(found, environment, sha, tag)
-            and _one_commit_on_top(await compare(sha, tagged_sha))
+            and one_commit_on_top(await compare(sha, tagged_sha))
         ):
             # Read again after the compare, so that a revoke during
             # the compare refuses the promote.

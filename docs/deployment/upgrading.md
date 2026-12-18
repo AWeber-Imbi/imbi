@@ -101,6 +101,11 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 6. At the first start, Imbi adds the table `tickets.merge_checks`. Before you
    set a gate before a merge, give the GitHub App of Imbi **Commit statuses:
    Read and write**, and accept the new permission on each installation.
+7. At the first start, Imbi adds the table `tickets.deploy_approvals`. An
+   environment needs a deploy approval only after a person sets its
+   **Approval Team**, so nothing changes until you do. Set it only after
+   every imbi-api replica runs this release: an older replica does not
+   check the approval.
 
 ## 2.87.0
 

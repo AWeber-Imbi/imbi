@@ -1,10 +1,13 @@
 // Dispatch mutations for the Deployments tab's inline cards, wired to the
 // toast + run watchers.
+import { useSearchParams } from 'react-router-dom'
+
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
+import { deployApprovalRefusal } from '@/api/deployApprovals'
 import { promoteDeployment, triggerDeployment } from '@/api/endpoints'
 import { isReleasePeriodRefusal } from '@/api/releasePeriods'
 import type { DeploymentRunStarted } from '@/components/deploy/DeploymentRunWatcher'
@@ -81,6 +84,7 @@ export function useDeploymentActions({
   projectId,
 }: UseDeploymentActionsOptions): DeploymentActions {
   const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
   const invalidate = () => {
     for (const key of [
       'currentReleases',
@@ -93,6 +97,28 @@ export function useDeploymentActions({
     }
   }
   const onError = (err: unknown) => {
+    // An environment that needs an approval for each deploy: open the
+    // approval of the commit, a link that a person can also share.
+    const refusal = deployApprovalRefusal(err)
+    if (refusal) {
+      const { environment, sha } = refusal
+      toast.warning('This deploy needs an approval', {
+        action: sha
+          ? {
+              label: 'Approve',
+              onClick: () => {
+                const next = new URLSearchParams(searchParams)
+                next.set('env', environment)
+                next.set('approve', sha)
+                setSearchParams(next)
+              },
+            }
+          : undefined,
+        description: refusal.message,
+        duration: 10_000,
+      })
+      return
+    }
     // A period can start while the tab is open: show the hold, not a
     // generic failure.
     if (isReleasePeriodRefusal(err)) {
