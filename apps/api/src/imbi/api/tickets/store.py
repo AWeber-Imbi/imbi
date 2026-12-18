@@ -2086,7 +2086,7 @@ class TicketStore:
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
         project_ids: list[str] | None = None,
-        child_run_subjects: bool = True,
+        child_run_subjects: bool = False,
     ) -> list[Row]:
         """Return tasks in the organization, newest first.
 
