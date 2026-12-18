@@ -841,12 +841,7 @@ class RunStore:
             response = await call()
         except fastapi.HTTPException as e:
             if e.status_code < 500:
-                async with self._pool.connection() as conn:
-                    await conn.execute(
-                        'DELETE FROM workflow_runtime.side_effects'
-                        ' WHERE key = %s',
-                        (key,),
-                    )
+                await self.release(principal, action, idempotency_key)
             raise
         async with self._pool.connection() as conn:
             await conn.execute(
@@ -857,6 +852,17 @@ class RunStore:
         return response
 
     # --- Unknown outcomes (ADR 0021, unknown-outcome reconciliation) ----
+
+    async def release(
+        self, principal: str, action: str, idempotency_key: str
+    ) -> None:
+        """Release a key of :meth:`once` whose call did not act, so that
+        a repeat may try again."""
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM workflow_runtime.side_effects WHERE key = %s',
+                (side_effect_key(principal, action, idempotency_key),),
+            )
 
     async def stale_side_effects(
         self, organization_id: str, key: str | None = None

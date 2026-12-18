@@ -41,10 +41,11 @@ _AMBIGUOUS = frozenset(
     {'fatal_error', 'internal_error', 'request_timeout', 'service_unavailable'}
 )
 
-#: Seconds that each call to Slack may take. The post and the
-#: permalink together stay well under the 60-second timeout of the
-#: workflow engine.
+#: Seconds that each call to Slack may take, and that all the parts of
+#: a post may take together. The parts and the permalink together stay
+#: under the 40 seconds that imbi-api waits for a post.
 _TIMEOUT = 20
+_SEND_TIMEOUT = 30
 _PERMALINK_TIMEOUT = 5.0
 _HTTP_SERVER_ERROR = 500
 _HTTP_TOO_MANY_REQUESTS = 429
@@ -239,6 +240,20 @@ async def _keep_ticket_thread(
         )
 
 
+async def _keep_thread(
+    request: slack_messages.PostRequest, root: str | None
+) -> None:
+    """Keep ``root`` as the thread of the person for the ticket of
+    ``request``. A reply keeps the thread for another TTL; a new message
+    starts the thread."""
+    if root and request.ticket is not None and request.user is not None:
+        await _keep_ticket_thread(
+            request.ticket,
+            request.user,
+            slack_threads.Thread(request.channel, root),
+        )
+
+
 @router.post(slack_messages.RESOLVE_PATH)
 async def resolve(
     request: slack_messages.ResolveRequest,
@@ -260,50 +275,73 @@ async def resolve(
 
 
 async def _send(
-    slack: SlackClient, channel: str, thread_ts: str | None, text: str
-) -> list[str]:
-    """Post ``text`` in parts and return the ``ts`` of each message. A
+    slack: SlackClient,
+    channel: str,
+    thread_ts: str | None,
+    text: str,
+    timestamps: list[str],
+) -> None:
+    """Post ``text`` in parts and add the ``ts`` of each message to
+    ``timestamps``, so that the caller has them after a failure too. A
     part over the Markdown limit goes as a file, with no ``ts``. With no
     ``thread_ts``, the later parts go in the thread of the first
     message.
 
     The client does not retry. A refusal of the first part posted
     nothing: a rate limit is a ``429``, another clear refusal is a
-    :class:`_Refused`. Any other failure is a ``502``: Slack may have
-    posted.
+    :class:`_Refused`. Any other failure, and a send that takes more
+    than :data:`_SEND_TIMEOUT`, is a ``502``: Slack may have posted.
     """
-    timestamps: list[str] = []
-    for index, part in enumerate(render.split_markdown(text)):
-        try:
-            if len(part) > render.MARKDOWN_LIMIT:
-                await slack.files_upload_v2(
-                    channel=channel,
-                    thread_ts=thread_ts,
-                    content=part,
-                    filename='message.md',
-                    title='Message',
+    try:
+        async with asyncio.timeout(_SEND_TIMEOUT):
+            for index, part in enumerate(render.split_markdown(text)):
+                ts = await _send_part(
+                    slack, channel, thread_ts, part, first=index == 0
                 )
-                continue
-            response = await slack.chat_postMessage(
+                if ts is not None:
+                    timestamps.append(ts)
+                    thread_ts = thread_ts or ts
+    except TimeoutError:
+        raise _unreachable() from None
+
+
+async def _send_part(
+    slack: SlackClient,
+    channel: str,
+    thread_ts: str | None,
+    part: str,
+    *,
+    first: bool,
+) -> str | None:
+    """Post one part of a message and return its ``ts``; ``None`` for a
+    file. See :func:`_send` for the errors."""
+    try:
+        if len(part) > render.MARKDOWN_LIMIT:
+            await slack.files_upload_v2(
                 channel=channel,
                 thread_ts=thread_ts,
-                markdown_text=part,
-                unfurl_links=False,
-                unfurl_media=False,
+                content=part,
+                filename='message.md',
+                title='Message',
             )
-        except errors.SlackApiError as error:
-            refusal = _refusal(error) if index == 0 else None
-            if refusal == 'ratelimited':
-                raise _ratelimited() from None
-            if refusal is not None:
-                raise _Refused(refusal) from None
-            raise _unreachable() from None
-        except _TRANSPORT_ERRORS:
-            raise _unreachable() from None
-        timestamps.append(str(response['ts']))
-        if thread_ts is None:
-            thread_ts = timestamps[0]
-    return timestamps
+            return None
+        response = await slack.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            markdown_text=part,
+            unfurl_links=False,
+            unfurl_media=False,
+        )
+    except errors.SlackApiError as error:
+        refusal = _refusal(error) if first else None
+        if refusal == 'ratelimited':
+            raise _ratelimited() from None
+        if refusal is not None:
+            raise _Refused(refusal) from None
+        raise _unreachable() from None
+    except _TRANSPORT_ERRORS:
+        raise _unreachable() from None
+    return str(response['ts'])
 
 
 class _Refused(Exception):
@@ -334,24 +372,26 @@ async def post(request: slack_messages.PostRequest) -> slack_messages.Result:
     for the errors."""
     slack = _slack()
     channel = request.channel
+    timestamps: list[str] = []
     try:
-        timestamps = await _send(
-            slack, channel, request.thread_ts, request.text
+        await _send(
+            slack, channel, request.thread_ts, request.text, timestamps
         )
     except _Refused as refused:
         return slack_messages.Result(channel=channel, error=refused.code)
+    except fastapi.HTTPException:
+        # Slack has the parts before the failure: keep their thread.
+        if timestamps:
+            await _keep_thread(request, request.thread_ts or timestamps[0])
+        raise
+    # A file-only reply refreshes the thread too.
+    await _keep_thread(
+        request, request.thread_ts or next(iter(timestamps), None)
+    )
     if not timestamps:
         # The text was one block over the limit: Slack has it as a file.
         return slack_messages.Result(channel=channel)
     ts = timestamps[0]
-    if request.ticket is not None and request.user is not None:
-        # A reply keeps the thread for another TTL; a new message
-        # starts the thread.
-        await _keep_ticket_thread(
-            request.ticket,
-            request.user,
-            slack_threads.Thread(channel, request.thread_ts or ts),
-        )
     return slack_messages.Result(
         channel=channel,
         ts=ts,

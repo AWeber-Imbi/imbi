@@ -636,10 +636,11 @@ def _slackbot_url() -> str:
     return api_settings.get_internal_services().slackbot_url
 
 
-#: Seconds that a call to imbi-slackbot may take. A post of long text is
-#: more than one call to Slack, and stays under the engine's 60-second
-#: timeout.
-_SLACKBOT_TIMEOUT = 50
+#: Seconds that the resolve and the post to imbi-slackbot may take. A
+#: post of long text is more than one call to Slack. Together they stay
+#: under the engine's 60-second timeout.
+_RESOLVE_TIMEOUT = 15
+_POST_TIMEOUT = 40
 
 
 async def _slackbot(
@@ -663,7 +664,11 @@ async def _slackbot(
         )
     )
     try:
-        async with httpx.AsyncClient(timeout=_SLACKBOT_TIMEOUT) as client:
+        # A total limit: the timeout of httpx is for each read.
+        async with (
+            asyncio.timeout(_POST_TIMEOUT if posts else _RESOLVE_TIMEOUT),
+            httpx.AsyncClient() as client,
+        ):
             response = await client.post(
                 f'{url}{path}',
                 json=body.model_dump(),
@@ -672,7 +677,7 @@ async def _slackbot(
                 },
             )
         found: typing.Any = response.json()
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, ValueError, TimeoutError):
         raise unavailable from None
     if not response.is_error:
         return typing.cast(dict[str, typing.Any], found)
@@ -2081,7 +2086,8 @@ async def send_step_slack(
             URL, or imbi-slackbot is not connected to Slack, or
             ``slack_lookup_failed``: the lookup of the user or of a
             mentioned person failed, or ``slackbot_unavailable``:
-            imbi-slackbot did not answer the lookup. Nothing was posted.
+            imbi-slackbot did not answer the lookup. Nothing was posted,
+            and the key is released.
 
     A refusal from Slack is not an error here: the response has its
     code in ``error``, and the engine fails the step. ``no_slack_user``
@@ -2192,6 +2198,19 @@ async def send_step_slack(
         ticket=ticket,
         user=params.user,
     )
+    return await _post_once(
+        runs, auth.principal_name, idempotency_key, slackbot, post
+    )
+
+
+async def _post_once(
+    runs: workflows.Runs,
+    principal: str,
+    idempotency_key: str,
+    slackbot: str,
+    post: slack_messages.PostRequest,
+) -> dict[str, typing.Any]:
+    """Post through imbi-slackbot once for the key."""
 
     async def call() -> dict[str, typing.Any]:
         posted = await _slackbot(
@@ -2199,9 +2218,15 @@ async def send_step_slack(
         )
         return SlackResult.model_validate(posted).model_dump()
 
-    return await runs.once(
-        auth.principal_name, 'step-slack', idempotency_key, call
-    )
+    try:
+        return await runs.once(principal, 'step-slack', idempotency_key, call)
+    except fastapi.HTTPException as e:
+        detail: typing.Any = e.detail
+        if detail == {'error': 'slack_not_configured'}:
+            # imbi-slackbot refused before it called Slack, for example
+            # a replica with no bot token: nothing was posted.
+            await runs.release(principal, 'step-slack', idempotency_key)
+        raise
 
 
 def _sender_line(
@@ -2221,7 +2246,10 @@ def _sender_line(
         ticket = slack_step.escape(short_id)
         link = workflow_tickets.url(org_slug, short_id)
         line += f' for [{ticket}]({link})' if link else f' for {ticket}'
-    return f'_{line}_\n'
+    # A block of its own: imbi-slackbot splits long text between blocks,
+    # so the first part is always text, and the later parts, files too,
+    # go in its thread.
+    return f'_{line}_\n\n'
 
 
 def _run_url(slug: str, run: workflows.Row) -> str | None:

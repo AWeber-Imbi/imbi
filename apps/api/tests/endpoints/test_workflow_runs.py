@@ -1085,7 +1085,7 @@ class EngineEmailTestCase(WorkflowRunTestCase):
 
 
 #: The first line of each message of the slack step in these tests.
-SENT = '_Sent by workflow Deploy guard_\n'
+SENT = '_Sent by workflow Deploy guard_\n\n'
 
 SLACKBOT = 'http://slackbot.test'
 
@@ -1200,7 +1200,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         )
         if ticket:
             line += f' for [{ticket}]({base}/tickets/{self.org}/{ticket})'
-        return f'_{line}_\n'
+        return f'_{line}_\n\n'
 
     async def _make_task(self, org: str, title: str) -> str:
         task, _ = await self.tasks.create(
@@ -1394,6 +1394,27 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         response = await self.client.post(self.post_url, headers=self.headers)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(self.post.call_count, 1)
+
+    async def test_slackbot_not_configured_on_post_releases_the_key(
+        self,
+    ) -> None:
+        """imbi-slackbot refused before it called Slack."""
+        self.post.mock(
+            side_effect=[
+                httpx.Response(
+                    503, json={'detail': {'error': 'slack_not_configured'}}
+                ),
+                httpx.Response(200, json=POSTED),
+            ]
+        )
+        response = await self.client.post(self.post_url, headers=self.headers)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(
+            response.json()['detail'], {'error': 'slack_not_configured'}
+        )
+        response = await self.client.post(self.post_url, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.post.call_count, 2)
 
     async def test_slackbot_failure_on_post_keeps_the_key(self) -> None:
         """imbi-slackbot may have posted before its answer was lost."""

@@ -1,3 +1,4 @@
+import asyncio
 import typing
 import uuid
 from unittest import mock
@@ -303,6 +304,64 @@ class PostTests(InternalTestCase):
                 ticket_id, 'T-1', 'ada@example.com', 'o'
             ),
         )
+
+    async def _ticket_post(
+        self, **body: typing.Any
+    ) -> tuple[httpx.Response, typing.Any, str]:
+        """Post a direct message of a ticket and return the response,
+        the Valkey client, and the ticket id."""
+        client = await self._real_valkey()
+        ticket_id = str(uuid.uuid4())
+        self._forget(
+            client,
+            f'{slack_threads.PREFIX}:{ticket_id}:ada@example.com',
+            f'{slack_threads.PREFIX}:dm:{DM}:{TS}',
+            f'{slack_threads.PREFIX}:dm:{DM}:1.0',
+        )
+        response = await self._post(
+            channel=DM,
+            ticket={'ticket_id': ticket_id, 'short_id': 'T-1', 'org_id': 'o'},
+            user='ada@example.com',
+            **body,
+        )
+        return response, client, ticket_id
+
+    async def test_failed_later_part_keeps_the_ticket_thread(self) -> None:
+        """Slack has the first part: a reply to it is in the ticket."""
+        self.slack.chat_postMessage.side_effect = [
+            {'ok': True, 'channel': DM, 'ts': TS},
+            TimeoutError(),
+        ]
+        paragraph = 'x' * 7000
+        response, client, ticket_id = await self._ticket_post(
+            text=f'{paragraph}\n\n{paragraph}'
+        )
+        self._assert_error(response, 502, {'error': 'slack_unreachable'})
+        self.assertEqual(
+            await slack_threads.get(client, ticket_id, 'ada@example.com'),
+            slack_threads.Thread(DM, TS),
+        )
+
+    async def test_file_reply_keeps_the_ticket_thread(self) -> None:
+        response, client, ticket_id = await self._ticket_post(
+            text='```\n' + 'x' * 13000 + '\n```', thread_ts='1.0'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['ts'])
+        self.assertEqual(
+            await slack_threads.get(client, ticket_id, 'ada@example.com'),
+            slack_threads.Thread(DM, '1.0'),
+        )
+
+    async def test_slow_send_is_502(self) -> None:
+        async def slow(**_: typing.Any) -> dict[str, typing.Any]:
+            await asyncio.sleep(1)
+            return {'ok': True, 'ts': TS}
+
+        self.slack.chat_postMessage.side_effect = slow
+        with mock.patch.object(internal, '_SEND_TIMEOUT', 0.01):
+            response = await self._post()
+        self._assert_error(response, 502, {'error': 'slack_unreachable'})
 
     async def test_valkey_failure_does_not_fail_the_post(self) -> None:
         broken = mock.Mock()
