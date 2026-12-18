@@ -210,6 +210,9 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
         self.assertIn('cannot read', await self.refused('view', path))
         self.assertNotIn(self.member, await self.ok('view'))
         self.assertNotIn('plan', await self.ok('search', query='secret plan'))
+        # A folder whose name starts with the path of the file.
+        await self.turn_on(read=[f'{path}-old/'])
+        self.assertIn('cannot read', await self.refused('view', path))
         await self.turn_on(read=['people/'])
         self.assertIn('plan', await self.ok('view', path))
         self.assertIn('plan', await self.ok('search', query='secret plan'))

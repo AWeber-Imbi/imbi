@@ -85,6 +85,10 @@ async def _readable(db: graph.Graph, access: Access, path: str) -> list[str]:
     )
     if files.contains(access.read, stored):
         return [stored]
+    if stored.endswith('.md'):
+        # A file is not a folder: a folder that starts with its path,
+        # such as ``org/a.md-old/``, does not let the agent read it.
+        raise files.Invalid(f'You cannot read {path}')
     inside = [folder for folder in access.read if folder.startswith(stored)]
     if not inside:
         raise files.Invalid(f'You cannot read {path}')
