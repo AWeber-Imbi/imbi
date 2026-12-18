@@ -166,6 +166,16 @@ class _NoAliases(yaml.SafeLoader):
             raise Invalid('The frontmatter cannot use YAML aliases')
         return super().compose_node(parent, index)
 
+    def construct_mapping(
+        self, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[typing.Any, typing.Any]:
+        # A duplicate key hides the first value from the credential
+        # scan. The parent merges the << keys into node.value first.
+        mapping = super().construct_mapping(node, deep=deep)
+        if len(mapping) != len(node.value):
+            raise Invalid('The frontmatter has a duplicate key')
+        return mapping
+
 
 def parse(content: str) -> tuple[str, Meta]:
     """Return the content as Imbi stores it, and its frontmatter.

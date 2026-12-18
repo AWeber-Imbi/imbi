@@ -99,6 +99,10 @@ class ParseTests(unittest.TestCase):
             '---\ntype: A\ndescription: B\nstale_after: 2027-02-30\n---\n',
             '---\ntype: A\ndescription: "a\\0b"\n---\n',
             '---\ntype: ' + '[' * 3000 + '\n---\n',
+            '---\ntype: A\ndescription: B\nx-note: "\\x67hp_'
+            + 'A' * 36
+            + '"\nx-note: ordinary\n---\n',
+            '---\ntype: A\ndescription: B\nx: {<<: {k: 1}, k: 2}\n---\n',
         ):
             with self.subTest(text=text), self.assertRaises(files.Invalid):
                 files.parse(text)
