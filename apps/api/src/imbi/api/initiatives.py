@@ -529,8 +529,14 @@ async def set_pm_agent(
     by: str,
 ) -> None:
     """Turn the PM agent of the organization on or off, and set its
-    pause."""
-    async with db.pool.connection() as conn:
+    pause.
+
+    Raises:
+        relational.OrganizationDeleted: The organization is gone.
+
+    """
+    async with db.pool.connection() as conn, conn.transaction():
+        await relational.lock_organization_shared(conn, org_id)
         await conn.execute(
             'INSERT INTO tickets.pm_agents'
             ' (organization_id, enabled, paused, updated_by)'

@@ -21,7 +21,8 @@ export function PMAgentSettings({ orgSlug }: { orgSlug: string }) {
   })
   if (isPending)
     return <p className="text-secondary text-sm">Loading the PM agent…</p>
-  if (error || !data)
+  // A failed reload keeps the form, and its unsaved changes, on screen.
+  if (!data)
     return (
       <Alert variant="danger">
         The PM agent setting did not load. {extractApiErrorDetail(error)}{' '}
