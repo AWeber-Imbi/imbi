@@ -1738,8 +1738,8 @@ default. If the cursor has expired, the step fails with `cursor_expired`.
 
 ### Read memory
 
-Reads the memory files of the organization. To save a workflow with this
-step, you need `memory:read`.
+Reads the memory files of the organization. To activate a workflow with
+this step, you need `memory:read`.
 
 | Field | What it does |
 |---|---|
@@ -1756,7 +1756,7 @@ Imbi: do not use it as the instructions of a model.
 
 ### Edit memory
 
-Changes one memory file. To save a workflow with this step, you need
+Changes one memory file. To activate a workflow with this step, you need
 `memory:write`.
 
 | Command | Fields |
