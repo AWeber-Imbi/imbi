@@ -41,6 +41,8 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
   const pauseId = useId()
   // The PM agent and its pause are limits on agents: only a person.
   const canSet = useHasPermission('initiative:weights', orgSlug)
+  // The list of agents to pick from needs agent:read; the pause does not.
+  const canPick = useHasPermission('agent:read', orgSlug)
   const { data: agents = [], isSuccess: listed } = useAgentList(orgSlug)
   const [value, setValue] = useState(saved)
   const save = useMutation({
@@ -61,7 +63,7 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
       </div>
       <Combobox
         className="h-9 w-64"
-        disabled={disabled}
+        disabled={disabled || !canPick}
         onChange={(v) => setValue({ ...value, agent: v || null })}
         options={[
           { label: 'No PM agent', value: '' },
