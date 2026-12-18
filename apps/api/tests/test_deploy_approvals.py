@@ -434,7 +434,7 @@ class DeployApprovalTestCase(ProcessTestCase):
         self.assertEqual(await self.approve(reason='Urgent'), 201)
         # A member's write that read no row before the override stored.
         with mock.patch.object(
-            deploy_approvals, '_counts', mock.AsyncMock(return_value=False)
+            deploy_approvals, '_counting', mock.AsyncMock(return_value=[])
         ):
             response = await self.client.post(
                 self.approvals_url(),

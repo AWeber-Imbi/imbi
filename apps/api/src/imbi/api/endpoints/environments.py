@@ -40,23 +40,23 @@ def _environment_relationships(
 async def _assert_team(
     db: graph.Pool,
     org_slug: str,
-    team: str,
+    team: str | None,
     conn: psycopg.AsyncConnection[typing.Any] | None,
 ) -> None:
-    """The Approval Team must be a team of the organization."""
-    if not await deploy_approvals.team_exists(db, org_slug, team, conn):
+    """The Approval Team, when set, must be a team of the
+    organization."""
+    if team and not await deploy_approvals.team_exists(
+        db, org_slug, team, conn
+    ):
         raise fastapi.HTTPException(
             status_code=400, detail=f'No team {team!r} in this organization'
         )
 
 
 def _person_sets_approval(auth: permissions.AuthContext) -> None:
-    """Only a person can change who approves each deploy (J24)."""
-    if auth.user is None or auth.user.is_service_account:
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Only a person can change the approval team',
-        )
+    deploy_approvals.assert_person(
+        auth, 'Only a person can change the approval team'
+    )
 
 
 @environments_router.post('/', status_code=201)
@@ -94,9 +94,6 @@ async def create_environment(
     team = payload.get('approval_team')
     if team:
         _person_sets_approval(auth)
-        payload['approval_team_since'] = await deploy_approvals.database_now(
-            db
-        )
 
     dynamic_model = await blueprints.get_model(
         db,
@@ -142,8 +139,11 @@ async def create_environment(
         f'Environment with slug {props["slug"]!r} already exists',
     ):
         async with deploy_approvals.team_lock(db, org_slug, team) as conn:
+            await _assert_team(db, org_slug, team, conn)
             if team:
-                await _assert_team(db, org_slug, team, conn)
+                params['approval_team_since'] = (
+                    await deploy_approvals.database_now(db, conn)
+                ).isoformat()
             records = await db.execute(
                 query, params, columns=['e', 'o'], conn=conn
             )
@@ -466,9 +466,6 @@ async def patch_environment(
     )
     if changed:
         _person_sets_approval(auth)
-        patched['approval_team_since'] = (
-            await deploy_approvals.database_now(db)
-        ).isoformat()
     patched.pop('organization_slug', None)
     patched.pop('organization', None)
     if 'slug' not in patched:
@@ -494,8 +491,11 @@ async def patch_environment(
     # team. An unchanged team needs no lock.
     team = patched.get('approval_team') if changed else None
     async with deploy_approvals.team_lock(db, org_slug, team) as conn:
-        if team:
-            await _assert_team(db, org_slug, team, conn)
+        await _assert_team(db, org_slug, team, conn)
+        if changed:
+            patched['approval_team_since'] = (
+                await deploy_approvals.database_now(db, conn)
+            ).isoformat()
         return await _persist_environment(
             slug,
             org_slug,

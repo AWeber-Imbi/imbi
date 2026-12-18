@@ -16,6 +16,7 @@ import pydantic
 from psycopg import rows
 
 from imbi.api import release_periods
+from imbi.api.auth import permissions
 from imbi.common import graph
 from imbi.common.plugins import base as plugin_base
 
@@ -41,10 +42,18 @@ RETURN e.slug AS slug
 """
 
 _MEMBER: typing.LiteralString = """
-MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(t:Team {{slug: {team}}})
+MATCH (u:User)-[m:MEMBER_OF]->(t:Team {{slug: {team}}})
       -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-RETURN m.since AS since
+WHERE u.email IN {emails}
+RETURN u.email AS email, m.since AS since
 """
+
+_APPROVAL: typing.LiteralString = (
+    'SELECT environment, sha, team, approved_by, reason, override,'
+    ' created_at FROM tickets.deploy_approvals WHERE project_id = %s'
+    ' AND environment = %s AND sha = %s AND team = %s'
+    ' AND created_at >= %s'
+)
 
 
 class DeployApproval(pydantic.BaseModel):
@@ -74,11 +83,10 @@ async def database_now(
     """The time on the clock of the database. The team time and the time
     of each approval both use it, so a difference between the clocks of
     the API instances cannot change their order."""
-    if conn is not None:
-        row = await (await conn.execute('SELECT now()')).fetchone()
-    else:
-        async with db.pool.connection() as own:
-            row = await (await own.execute('SELECT now()')).fetchone()
+    async with (
+        contextlib.nullcontext(conn) if conn else db.pool.connection()
+    ) as own:
+        row = await (await own.execute('SELECT now()')).fetchone()
     assert row is not None  # noqa: S101 - SELECT now() has one row
     return typing.cast('datetime.datetime', row[0])
 
@@ -164,39 +172,67 @@ async def team_lock(
         yield conn
 
 
-async def member_since(
-    db: graph.Graph, org_slug: str, team: str, email: str
-) -> datetime.datetime | None:
-    """When the person joined the team, or ``None`` when the person is
-    not a member. A member from before Imbi kept the time joins at the
-    start of time."""
+def is_person(auth: permissions.AuthContext) -> bool:
+    return auth.user is not None and not auth.user.is_service_account
+
+
+def assert_person(auth: permissions.AuthContext, detail: str) -> None:
+    """Only a person can change who approves each deploy (J24)."""
+    if not is_person(auth):
+        raise fastapi.HTTPException(status_code=403, detail=detail)
+
+
+async def members_since(
+    db: graph.Graph, org_slug: str, team: str, emails: abc.Iterable[str]
+) -> dict[str, datetime.datetime]:
+    """When each person of ``emails`` that is a member joined the team.
+    A person who is not a member is not in the result. A member from
+    before Imbi kept the time joins at the start of time."""
+    emails = sorted(set(emails))
+    if not emails:
+        return {}
     found = await db.execute(
         _MEMBER,
-        {'email': email, 'team': team, 'org_slug': org_slug},
-        ['since'],
+        {'emails': emails, 'team': team, 'org_slug': org_slug},
+        ['email', 'since'],
     )
-    if not found:
-        return None
-    since = graph.parse_agtype(found[0]['since'])
-    return datetime.datetime.fromisoformat(since) if since else _EPOCH
+    joined: dict[str, datetime.datetime] = {}
+    for row in found:
+        since = graph.parse_agtype(row['since'])
+        joined[str(graph.parse_agtype(row['email']))] = (
+            datetime.datetime.fromisoformat(since) if since else _EPOCH
+        )
+    return joined
 
 
 async def is_member(
     db: graph.Graph, org_slug: str, team: str, email: str
 ) -> bool:
-    return await member_since(db, org_slug, team, email) is not None
+    return email in await members_since(db, org_slug, team, [email])
 
 
-async def _counts(
-    db: graph.Graph, org_slug: str, team: str, row: dict[str, typing.Any]
-) -> bool:
-    """An override counts. The approval of a member counts only when the
-    person is a member now and was one when the approval was made, so a
-    person who left and joined again needs a new approval."""
-    if row['override']:
-        return True
-    since = await member_since(db, org_slug, team, row['approved_by'])
-    return since is not None and row['created_at'] >= since
+async def _counting(
+    db: graph.Graph,
+    org_slug: str,
+    team: str,
+    found: list[dict[str, typing.Any]],
+) -> list[dict[str, typing.Any]]:
+    """The approvals of ``found`` that count. An override counts. The
+    approval of a member counts only when the person is a member now and
+    was one when the approval was made, so a person who left and joined
+    again needs a new approval."""
+    joined = await members_since(
+        db, org_slug, team, (r['approved_by'] for r in found)
+    )
+    return [
+        row
+        for row in found
+        if row['override']
+        or (
+            row['approved_by'] in joined
+            and row['created_at'] >= joined[row['approved_by']]
+        )
+    ]
 
 
 async def approvals(
@@ -240,9 +276,7 @@ async def _approved(
         )
         found = await cursor.fetchall()
     return {
-        row['sha']
-        for row in found
-        if await _counts(db, org_slug, team.slug, row)
+        row['sha'] for row in await _counting(db, org_slug, team.slug, found)
     }
 
 
@@ -258,55 +292,42 @@ async def approve(
     approval of the same commit that still counts stays. An override
     since ``since`` always stays, also when another approval writes at
     the same time."""
-    key = (project_id, approval.environment, approval.sha, approval.team)
+    key = (
+        project_id,
+        approval.environment,
+        approval.sha,
+        approval.team,
+        since,
+    )
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
-        await cursor.execute(
-            'SELECT environment, sha, team, approved_by, reason, override,'
-            ' created_at FROM tickets.deploy_approvals WHERE project_id = %s'
-            ' AND environment = %s AND sha = %s AND team = %s'
-            ' AND created_at >= %s',
-            (*key, since),
-        )
-        kept = await cursor.fetchone()
-    if kept and await _counts(db, org_slug, approval.team, kept):
-        del kept['created_at']
-        return DeployApproval(**kept)
-    async with (
-        db.pool.connection() as conn,
-        conn.cursor(row_factory=rows.class_row(DeployApproval)) as cursor,
-    ):
-        await cursor.execute(
-            'INSERT INTO tickets.deploy_approvals AS a (organization_id,'
-            ' project_id, environment, sha, team, approved_by, reason,'
-            ' override) VALUES (%(org)s, %(project)s, %(environment)s,'
-            ' %(sha)s, %(team)s, %(approved_by)s, %(reason)s, %(override)s)'
-            ' ON CONFLICT (project_id, environment, sha, team) DO UPDATE SET'
-            ' approved_by = excluded.approved_by, reason = excluded.reason,'
-            ' override = excluded.override, created_at = now()'
-            ' WHERE NOT (a.override AND a.created_at >= %(since)s)'
-            ' RETURNING environment, sha, team, approved_by, reason,'
-            ' override',
-            {
-                **approval.model_dump(),
-                'org': org_id,
-                'project': project_id,
-                'since': since,
-            },
-        )
-        stored = await cursor.fetchone()
-        if stored is None:
+        await cursor.execute(_APPROVAL, key)
+        kept = await cursor.fetchall()
+        if not await _counting(db, org_slug, approval.team, kept):
             await cursor.execute(
-                'SELECT environment, sha, team, approved_by, reason,'
-                ' override FROM tickets.deploy_approvals WHERE'
-                ' project_id = %s AND environment = %s AND sha = %s'
-                ' AND team = %s AND created_at >= %s',
-                (*key, since),
+                'INSERT INTO tickets.deploy_approvals AS a (organization_id,'
+                ' project_id, environment, sha, team, approved_by, reason,'
+                ' override) VALUES (%(org)s, %(project)s, %(environment)s,'
+                ' %(sha)s, %(team)s, %(approved_by)s, %(reason)s,'
+                ' %(override)s) ON CONFLICT (project_id, environment, sha,'
+                ' team) DO UPDATE SET approved_by = excluded.approved_by,'
+                ' reason = excluded.reason, override = excluded.override,'
+                ' created_at = now()'
+                ' WHERE NOT (a.override AND a.created_at >= %(since)s)',
+                {
+                    **approval.model_dump(),
+                    'org': org_id,
+                    'project': project_id,
+                    'since': since,
+                },
             )
-            stored = await cursor.fetchone()
-        return typing.cast('DeployApproval', stored)
+            await cursor.execute(_APPROVAL, key)
+            kept = await cursor.fetchall()
+    stored = dict(kept[0])
+    del stored['created_at']
+    return DeployApproval(**stored)
 
 
 async def assert_approved(

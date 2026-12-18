@@ -363,25 +363,30 @@ async def _assert_approves_nothing(
         )
 
 
-async def _assert_person_if_approves(
+@contextlib.asynccontextmanager
+async def _member_change(
     db: graph.Pool,
     org_slug: str,
     slug: str,
     auth: permissions.AuthContext,
-    conn: psycopg.AsyncConnection[typing.Any] | None,
-) -> None:
+) -> abc.AsyncGenerator[psycopg.AsyncConnection[typing.Any] | None]:
     """Only a person can change the members of a team that approves
-    deploys, because its members can approve."""
-    if (
-        auth.user is None or auth.user.is_service_account
-    ) and await deploy_approvals.environments_of(db, org_slug, slug, conn):
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail=(
+    deploys, because its members can approve. Only a service account can
+    be refused, so only it takes the lock of the team. Yields the
+    connection for the change."""
+    person = deploy_approvals.is_person(auth)
+    async with deploy_approvals.team_lock(
+        db, org_slug, None if person else slug
+    ) as conn:
+        if not person and await deploy_approvals.environments_of(
+            db, org_slug, slug, conn
+        ):
+            deploy_approvals.assert_person(
+                auth,
                 f'Only a person can change the members of {slug!r}: it '
-                'approves deploys'
-            ),
-        )
+                'approves deploys',
+            )
+        yield conn
 
 
 @teams_router.patch('/{slug}')
@@ -704,8 +709,7 @@ async def add_team_member(
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     params = {'email': email, 'slug': slug, 'org_slug': org_slug}
-    async with deploy_approvals.team_lock(db, org_slug, slug) as conn:
-        await _assert_person_if_approves(db, org_slug, slug, auth, conn)
+    async with _member_change(db, org_slug, slug, auth) as conn:
         # A new membership gets the join time: an approval of the
         # person counts only after it. A membership that is there
         # does not change.
@@ -763,8 +767,7 @@ async def remove_team_member(
     DELETE m
     RETURN m
     """
-    async with deploy_approvals.team_lock(db, org_slug, slug) as conn:
-        await _assert_person_if_approves(db, org_slug, slug, auth, conn)
+    async with _member_change(db, org_slug, slug, auth) as conn:
         records = await db.execute(
             query,
             {'email': email, 'slug': slug, 'org_slug': org_slug},
