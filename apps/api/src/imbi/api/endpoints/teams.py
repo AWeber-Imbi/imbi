@@ -4,6 +4,7 @@ import contextlib
 import datetime
 import logging
 import typing
+import uuid
 from collections import abc
 
 import fastapi
@@ -364,6 +365,39 @@ async def _assert_approves_nothing(
 
 
 _NOT_YET = '9999-12-31T00:00:00+00:00'
+
+_MEMBERSHIP: typing.LiteralString = (
+    'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team {{slug: {slug}}})'
+    '-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
+)
+
+
+async def _set_join_time(db: graph.Pool, params: dict[str, str]) -> None:
+    """Set the join time of a membership that does not have one yet.
+
+    The request first marks the membership with its own token, and then
+    reads the time, after the mark commits. An approval that started
+    before then, while the person was not a member, was made before the
+    join time and does not count. The time goes only to the membership
+    with the token: a membership made again after this request marked
+    the old one keeps its own time. A retry finishes a membership that a
+    request before it did not finish."""
+    token = uuid.uuid4().hex
+    marked = await db.execute(
+        _MEMBERSHIP + ' WHERE m.since = {not_yet} SET m.pending = {token}'
+        ' RETURN m.pending AS pending',
+        params | {'not_yet': _NOT_YET, 'token': token},
+        ['pending'],
+    )
+    if not marked:
+        return
+    since = await deploy_approvals.database_now(db)
+    await db.execute(
+        _MEMBERSHIP + ' WHERE m.pending = {token}'
+        ' SET m.since = {since} REMOVE m.pending RETURN m.since AS since',
+        params | {'token': token, 'since': since.isoformat()},
+        ['since'],
+    )
 
 
 @contextlib.asynccontextmanager
@@ -728,20 +762,7 @@ async def add_team_member(
             match + ' RETURN u, t', params, columns=['u', 't'], conn=conn
         )
     if records:
-        # The join time is read after the membership commits. An
-        # approval that started before then, while the person was not
-        # a member, was made before the join time and does not count.
-        # A retry finishes a membership that has no join time yet.
-        since = await deploy_approvals.database_now(db)
-        await db.execute(
-            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->'
-            '(:Team {{slug: {slug}}})'
-            '-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
-            ' WHERE m.since = {not_yet} SET m.since = {since}'
-            ' RETURN m.since AS since',
-            params | {'since': since.isoformat(), 'not_yet': _NOT_YET},
-            ['since'],
-        )
+        await _set_join_time(db, params)
 
     if not records:
         raise fastapi.HTTPException(

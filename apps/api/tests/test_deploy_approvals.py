@@ -530,3 +530,50 @@ class DeployApprovalTestCase(ProcessTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(await self.approve(), 201)
         self.assertEqual(await self.check(), SHA)
+
+    async def test_a_stale_add_keeps_the_new_join_time(self) -> None:
+        self.permissions |= {'team:update'}
+        members = f'/organizations/{self.org}/teams/ops/members'
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            " SET m.since = '9999-12-31T00:00:00+00:00'"
+            ' RETURN m.since AS since',
+            {'email': self.email},
+            ['since'],
+        )
+        real_now = deploy_approvals.database_now
+        early = await real_now(self.graph)
+
+        async def replaced(*_: object) -> object:
+            # The person leaves and joins again after the stale add
+            # marked the membership, and approves while away.
+            await self.graph.execute(
+                'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+                ' DELETE m RETURN 1 AS done',
+                {'email': self.email},
+                ['done'],
+            )
+            await self.graph.execute(
+                "MATCH (u:User {{email: {email}}}), (t:Team {{id: 'ops'}})"
+                " CREATE (u)-[:MEMBER_OF {{since: '9999-12-31T00:00:00"
+                "+00:00'}}]->(t) RETURN 1 AS done",
+                {'email': self.email},
+                ['done'],
+            )
+            return early
+
+        with mock.patch.object(deploy_approvals, 'database_now', replaced):
+            response = await self.client.post(
+                members, json={'email': self.email}
+            )
+        self.assertEqual(response.status_code, 201, response.text)
+        found = await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            ' RETURN m.since AS since',
+            {'email': self.email},
+            ['since'],
+        )
+        self.assertEqual(
+            graph.parse_agtype(found[0]['since']),
+            '9999-12-31T00:00:00+00:00',
+        )
