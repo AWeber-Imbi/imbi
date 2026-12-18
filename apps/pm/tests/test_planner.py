@@ -25,6 +25,13 @@ CLAIM = {
 }
 
 
+ACTION = {
+    'action': 'create_ticket',
+    'reason': 'The spec has a part with no ticket',
+    'title': 'Add the index',
+}
+
+
 class FakeApi:
     """imbi-api: the token, organization, claim, and prompt routes."""
 
@@ -34,6 +41,7 @@ class FakeApi:
         self.done_failures = 0
         self.calls: list[tuple[str, str]] = []
         self.run_body: dict[str, object] = {}
+        self.done_body: dict[str, object] = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -53,12 +61,16 @@ class FakeApi:
             self.run_body = json.loads(request.content)
             return httpx.Response(
                 self.run_status,
-                json={'result': {'summary': 'ok', 'actions': []}},
+                json={
+                    'result': {'summary': 'ok', 'actions': [ACTION]},
+                    'cost_usd': 0.0123,
+                },
             )
         if path.endswith('/done'):
             if self.done_failures:
                 self.done_failures -= 1
                 return httpx.Response(503)
+            self.done_body = json.loads(request.content)
             self.claims.pop(0)
             return httpx.Response(204)
         return httpx.Response(404)
@@ -110,6 +122,11 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
         assert isinstance(variables, dict)
         # The guidance goes in as quoted data, never as the prompt.
         self.assertEqual(json.loads(variables['facts']), CLAIM)
+        # The proposal goes to imbi-api with the done call.
+        self.assertEqual(
+            self.fake.done_body,
+            {'summary': 'ok', 'actions': [ACTION], 'cost_usd': 0.0123},
+        )
         # One claim for each organization each round; the next is empty.
         self.assertFalse(await self.planner.run_round())
 
@@ -146,6 +163,8 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(self._done()), 3)
         self.assertEqual(self.fake.claims, [])
+        # Each try sends the proposal.
+        self.assertEqual(self.fake.done_body['actions'], [ACTION])
 
     async def test_unauthorized_drops_the_token(self) -> None:
         self.fake.run_status = 401

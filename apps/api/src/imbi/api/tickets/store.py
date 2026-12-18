@@ -81,6 +81,12 @@ CHILD_ORIGIN_KINDS = ('task', 'ticket')
 #: project runs (ADR 0029). The ticket lists hide them unless asked.
 SWARM_RUN_ORIGIN = 'swarm_run'
 
+#: The origin kinds of the tickets that a proposal of the PM agent makes
+#: (ADR 0040): work of the initiative, and a hidden analysis for another
+#: agent. The origin id is the id of the initiative.
+PM_ORIGIN = 'pm_agent'
+PM_ANALYSIS_ORIGIN = 'pm_analysis'
+
 
 def reopens(origin_kind: str) -> bool:
     """Return ``False`` for a ticket that never reopens: a ticket of a
@@ -1116,6 +1122,9 @@ class Actor:
     kind: ActorKind
     id: str | None
     channel: Channel
+    #: ``False``: the change does not wake the PM agent, because a
+    #: proposal of the PM agent made it (ADR 0040).
+    wakes_pm: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1178,6 +1187,9 @@ class NewTask:
     custom_fields: Row = dataclasses.field(
         default_factory=dict[str, typing.Any]
     )
+    #: Only a direct link shows the ticket: an analysis ticket of the PM
+    #: agent (ADR 0040).
+    hidden: bool = False
 
     @property
     def by_swarm(self) -> bool:
@@ -1872,10 +1884,10 @@ class TicketStore:
                     ' output_schema, parent_id, priority,'
                     ' assignee_kind, assignee, status,'
                     ' type, due_date, labels, roles, team_id, custom_fields,'
-                    ' initiative_id, platform_config_version)'
+                    ' initiative_id, hidden, platform_config_version)'
                     ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
                     ' %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
-                    ' %s, %s, %s, %s, %s, %s, %s,'
+                    ' %s, %s, %s, %s, %s, %s, %s, %s,'
                     ' (SELECT max(version) FROM harness.platform_configs'
                     ' WHERE organization_id = %s))',
                     (
@@ -1908,6 +1920,7 @@ class TicketStore:
                         task.team_id,
                         pg_json.Jsonb(fields),
                         initiative_id,
+                        task.hidden,
                         task.organization_id,
                     ),
                 )
@@ -6762,7 +6775,8 @@ def follows_process(origin_kind: str, origin: Row | None) -> bool:
     initiative. The internal work of another ticket, of a workflow step,
     or of a swarm run does not: it ends where it started."""
     return (
-        origin_kind not in (*CHILD_ORIGIN_KINDS, SWARM_RUN_ORIGIN)
+        origin_kind
+        not in (*CHILD_ORIGIN_KINDS, SWARM_RUN_ORIGIN, PM_ANALYSIS_ORIGIN)
         and workflow_step_origin({'origin': origin}) is None
     )
 
@@ -7638,7 +7652,9 @@ async def _move(
         )
         events = {e['ticket_id']: [e] for e in await cursor.fetchall()}
     # Wake the initiative that the tickets join and each one they leave.
-    for each in {i for i in (initiative_id, *left) if i is not None}:
+    for each in {
+        i for i in (initiative_id, *left) if i is not None and actor.wakes_pm
+    }:
         await wakes.wake(
             conn,
             tasks[0]['organization_id'],
@@ -8231,7 +8247,11 @@ async def _append_event(
     if row is None:  # pragma: no cover - callers hold the task
         raise TaskNotFound(str(task_id))
     seq, org, initiative_id, short_id = row
-    if initiative_id and wakes.wakes(event_type, payload, actor.kind):
+    if (
+        initiative_id
+        and actor.wakes_pm
+        and wakes.wakes(event_type, payload, actor.kind)
+    ):
         await wakes.wake(conn, org, initiative_id, f'{event_type} {short_id}')
     event = await _fetch_one(
         conn,

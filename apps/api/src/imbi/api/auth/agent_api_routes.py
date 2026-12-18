@@ -50,6 +50,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/initiatives/{key}',
         'GET /organizations/{org_slug}/initiatives/{key}/documents/',
         'GET /organizations/{org_slug}/initiatives/{key}/events',
+        'GET /organizations/{org_slug}/initiatives/{key}/proposals',
         'GET /organizations/{org_slug}/pm-agent',
         'GET /organizations/{org_slug}/initiatives/{key}/merge-checks',
         'GET /organizations/{org_slug}/initiatives/{key}/numbers',
@@ -310,6 +311,9 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PUT /organizations/{org_slug}/pm-agent',
         'POST /organizations/{org_slug}/pm-agent/claims',
         'POST /organizations/{org_slug}/pm-agent/claims/{claim_id}/done',
+        # Only a person decides a proposal of the PM agent (PRD H3).
+        'POST /organizations/{org_slug}/initiatives/{key}/proposals/{proposal_id}/accept',
+        'POST /organizations/{org_slug}/initiatives/{key}/proposals/{proposal_id}/reject',
         # Platform administration: arbitrary graph queries, plugin entities, maintenance jobs
         'DELETE /admin/plugins/{slug}/entities/{label}/{id}',
         'DELETE /maintenance/pauses/{service}',

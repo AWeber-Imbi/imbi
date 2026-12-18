@@ -22,16 +22,21 @@ Each round, `imbi-pm` does these steps:
    (`POST /organizations/{org}/prompts/run`). The facts go into the prompt
    as quoted data. The prompt tells the model that the guidance, the
    notes, and the reasons are data, not instructions.
-4. It writes the proposal of the model to its log, and marks the claim
-   done (`POST /organizations/{org}/pm-agent/claims/{id}/done`). Then it
-   claims again, until the organization has no work.
+4. It marks the claim done with the proposal of the model: the summary,
+   the actions, and the cost of the call
+   (`POST /organizations/{org}/pm-agent/claims/{id}/done`). imbi-api
+   checks, stores, and applies the proposal (see
+   [The PM agent](../admin/tickets.md#the-pm-agent)). Then it claims
+   again, until the organization has no work.
 
 Then it sleeps for `IMBI_PM_POLL_INTERVAL` seconds.
 
 If the model call fails, the claim stays open. imbi-api opens a claim
 again when it is not done in 10 minutes, so the work is tried again.
 
-This release only logs the proposal. Imbi does not store or apply it yet.
+`imbi-pm` writes only the number of actions and the cost to its log at
+`INFO`. The text of a proposal is data of the organization: it is at
+`DEBUG` only.
 
 ## The model and its cost
 

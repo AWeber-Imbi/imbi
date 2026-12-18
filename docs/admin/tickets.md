@@ -880,14 +880,19 @@ owner), **Delete** deletes the document, also when an initiative links it.
 ### The PM agent
 
 Each organization can turn on its PM agent. It will plan the initiatives.
-It is the `imbi-pm` service, not an agent on a runner (ADR 0040). This
-version keeps its wakes; imbi-pm, which does the work, comes later.
+It is the `imbi-pm` service, not an agent on a runner (ADR 0040). It
+returns proposals, and Imbi applies them. It cannot change anything
+itself.
 
 - Turn it on, and pause it, in **Settings** > **Order of work**, or with
   `PUT /organizations/{org}/pm-agent` and the body
-  `{"enabled": true, "paused": false}`.
-- The PM agent and its pause are limits on agents. Only a person with
-  `initiative:weights` can change them. Agents can read them.
+  `{"enabled": true, "paused": false, "propose_only": true}`.
+- **Propose only** makes each proposal wait for a person, whatever the
+  approval setting of the initiative is. It is on for a new organization.
+  An initiative also has `propose_only`, which only a person with
+  `initiative:process` can change.
+- The PM agent, its pause, and propose only are limits on agents. Only a
+  person with `initiative:weights` can change them. Agents can read them.
 - When paused, the PM agent does not wake. Tickets keep moving by the order
   of work and their processes.
 - **Wakes:** when the PM agent is on, these changes wake it for an
@@ -913,6 +918,40 @@ version keeps its wakes; imbi-pm, which does the work, comes later.
   counts toward the initiative.
 - Each initiative has `notes`: what the PM agent keeps from one wake to the
   next. Only a person can change them. They are data, not instructions.
+- **Proposals:** imbi-pm sends the actions of a claim with its done call.
+  Imbi applies two kinds of action:
+    - `create_ticket`: a ticket of work for the initiative, with its
+      title, description, assignee (a person or an agent), projects,
+      prerequisites, and the part of a spec that it serves. With no
+      assignee, it goes to the team that owns all its projects. While the
+      initiative waits on another active initiative, Imbi refuses it.
+    - `create_analysis_ticket`: work for an agent. The ticket is hidden,
+      and it does not follow the process of the initiative.
+
+    Imbi refuses each other kind, and each action with a field that it
+    does not know, such as an owner, and records why. The PM agent cannot
+    change an approval or a limit, pass a gate, answer a request, or act
+    as a person. Changes, closes, and ranks of tickets come in a later
+    release.
+- **Approval:** with no approver on the initiative and propose only off,
+  Imbi applies a proposal at once. Else the proposal waits. The person in
+  the role that approves decides it. With no person in that role, or when
+  only propose only or an agent approver holds it, a person with
+  `initiative:process` decides. An agent approver does not decide yet.
+  Accept with `POST .../initiatives/{key}/proposals/{id}/accept` and the
+  body `{"cleared": [1]}` to skip the action at index 1, or reject with
+  `POST .../proposals/{id}/reject`. Agents cannot call these routes.
+- **The tickets:** the owner is the person in the `product-owner` role of
+  the initiative, else the person who made the initiative. The service
+  account of imbi-pm makes them, not a person. Imbi makes one ticket for
+  the same action on the same version of the same spec document: the key
+  is the initiative, the document, its version, the kind, and the part
+  (or the title when there is no part). A ticket that a proposal makes
+  does not wake the PM agent.
+- **The decision log:** `GET .../initiatives/{key}/proposals` lists each
+  proposal, newest first, with each action, its state, why Imbi refused
+  it, the ticket that it made, who decided, and when. The rows go with
+  the initiative.
 
 ## Labels
 

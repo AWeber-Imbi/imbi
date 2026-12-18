@@ -1186,6 +1186,9 @@ stages = "JSONB NOT NULL DEFAULT '[]'"
 record_only = "BOOLEAN NOT NULL DEFAULT FALSE"
 # What the PM agent keeps from one wake to the next (ADR 0040).
 notes = "TEXT NOT NULL DEFAULT ''"
+# Each proposal of the PM agent for the initiative waits for a person
+# (PRD H4). The organization has the same setting on `pm_agents`.
+propose_only = "BOOLEAN NOT NULL DEFAULT FALSE"
 created_by = "TEXT NOT NULL"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
@@ -1339,6 +1342,9 @@ updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"
 passed_at = "TIMESTAMP WITH TIME ZONE"
 pass_claim = "UUID"
 pass_claimed_at = "TIMESTAMP WITH TIME ZONE"
+# Each proposal of the PM agent waits for a person (PRD H4). On for a
+# new organization.
+propose_only = "BOOLEAN NOT NULL DEFAULT TRUE"
 
 [tables.primary_key]
 columns = ["organization_id"]
@@ -1361,6 +1367,45 @@ claimed = "JSONB NOT NULL DEFAULT '[]'::jsonb"
 
 [tables.primary_key]
 columns = ["initiative_id"]
+
+# The proposals of the PM agent, and its decision log (ADR 0040, PRD
+# H8 and O4): one row for each claim result that has actions. `actions`
+# is a list of `{action, state, reason, ticket}`: `action` is what the
+# PM agent sent, `state` is `pending`, `refused`, `cleared`, `rejected`,
+# `applied`, or `failed`, `reason` tells why Imbi refused it or why it
+# failed, and `ticket` is the short id that it made. `status` is
+# `pending`, `applied`, or `rejected`. `decided_by` is the person who
+# decided; NULL with `applied`: Imbi applied it at once, because the
+# initiative has no approver. The rows go with the initiative. A pass
+# over all the initiatives has no initiative.
+[[tables]]
+name = "initiative_proposals"
+constraints = [
+  "CONSTRAINT initiative_proposals_initiative_fkey FOREIGN KEY (organization_id, initiative_id) REFERENCES tickets.initiatives (organization_id, id) ON DELETE CASCADE",
+  "CONSTRAINT initiative_proposals_status_check CHECK (status IN ('pending', 'applied', 'rejected'))",
+]
+
+[tables.columns]
+id = "UUID NOT NULL DEFAULT gen_random_uuid()"
+organization_id = "TEXT NOT NULL"
+initiative_id = "UUID"
+claim = "UUID NOT NULL"
+summary = "TEXT NOT NULL"
+actions = "JSONB NOT NULL"
+cost_usd = "NUMERIC(14, 6)"
+status = "TEXT NOT NULL"
+# The service account of imbi-pm (PRD M5).
+proposed_by = "TEXT NOT NULL"
+decided_by = "TEXT"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+decided_at = "TIMESTAMP WITH TIME ZONE"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "initiative_proposals_initiative_idx"
+columns = ["organization_id", "initiative_id", "created_at", "id"]
 
 [[tables]]
 name = "merge_checks"

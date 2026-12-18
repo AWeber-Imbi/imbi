@@ -2257,6 +2257,8 @@ async def make_task(
     actor: tickets.Actor,
     output_schema: dict[str, typing.Any] | None = None,
     parent: str | None = None,
+    *,
+    hidden: bool = False,
 ) -> tuple[dict[str, typing.Any], bool]:
     """Make a ticket. An agent ticket gets the agent and prompt
     versions that the agent has now.
@@ -2264,7 +2266,8 @@ async def make_task(
     Return the task, and ``False`` when a task with the key exists.
     ``output_schema`` is the JSON Schema of the structured output that
     the agent must return. ``parent`` is the short id of the parent of
-    the ticket (see :attr:`tickets.NewTask.parent`).
+    the ticket (see :attr:`tickets.NewTask.parent`). ``hidden``: see
+    :attr:`tickets.NewTask.hidden`.
 
     Raises:
         409: The agent is disabled, or the initiative is done or
@@ -2331,6 +2334,7 @@ async def make_task(
         roles=data.roles,
         team_id=team,
         custom_fields=values,
+        hidden=hidden,
     )
     if team is None and data.initiative is None and task.for_people:
         task = dataclasses.replace(

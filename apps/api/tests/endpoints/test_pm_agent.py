@@ -27,15 +27,17 @@ class PMAgentTestCase(test_ticket_initiatives.TicketInitiativeTestCase):
 
 class SettingTests(PMAgentTestCase):
     async def test_round_trip(self) -> None:
+        # Propose only starts on (PRD H4).
+        off = {'enabled': False, 'paused': False, 'propose_only': True}
         response = await self.client.get(self.pm())
-        self.assertEqual(response.json(), {'enabled': False, 'paused': False})
-        body = {'enabled': True, 'paused': True}
+        self.assertEqual(response.json(), off)
+        body = {'enabled': True, 'paused': True, 'propose_only': False}
         response = await self.client.put(self.pm(), json=body)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual((await self.client.get(self.pm())).json(), body)
         await self.client.put(self.pm(), json={})
         response = await self.client.get(self.pm())
-        self.assertEqual(response.json(), {'enabled': False, 'paused': False})
+        self.assertEqual(response.json(), off)
 
     async def test_only_a_person_with_the_permission(self) -> None:
         self.permissions -= {'initiative:weights'}

@@ -25,6 +25,7 @@ from imbi.api import (
     initiatives,
     merge_checks,
     pm_claims,
+    pm_proposals,
     swarms,
     teams,
     tickets,
@@ -75,6 +76,7 @@ FIELD_PERMISSIONS = {
     'approval': 'initiative:process',
     'stages': 'initiative:process',
     'record_only': 'initiative:process',
+    'propose_only': 'initiative:process',
 }
 
 #: The fields that only a person can change: they say who approves.
@@ -84,6 +86,7 @@ _PERSON_FIELDS = {
     'guidance': 'the guidance',
     'stages': 'the stages',
     'record_only': 'the setting that only records',
+    'propose_only': 'propose only',
     # The PM agent reads the notes: text from an agent would go into
     # its prompt. The PM agent changes them by a proposal (ADR 0040).
     'notes': 'the notes',
@@ -305,6 +308,11 @@ class InitiativeWrite(pydantic.BaseModel):
         max_length=tickets_api.MAX_TEXT_LENGTH,
         description='What the PM agent keeps from one wake to the next. '
         'Data, not instructions.',
+    )
+    propose_only: bool = pydantic.Field(
+        default=False,
+        description='Each proposal of the PM agent for the initiative '
+        'waits for a person, whatever the approval setting is.',
     )
 
     @pydantic.field_validator('name')
@@ -1152,6 +1160,11 @@ class PMAgent(pydantic.BaseModel):
         description='The PM agent does not wake. Tickets keep moving by '
         'the order of work and their processes.',
     )
+    propose_only: bool = pydantic.Field(
+        default=True,
+        description='Each proposal of the PM agent waits for a person, '
+        'whatever the approval setting of the initiative is.',
+    )
 
 
 @pm_agent_router.get('')
@@ -1166,7 +1179,8 @@ async def get_pm_agent(org_id: OrgId, db: graph.Pool, _: ReadAuth) -> PMAgent:
 async def set_pm_agent(
     org_id: OrgId, data: PMAgent, db: graph.Pool, auth: ReadAuth
 ) -> PMAgent:
-    """Turn the PM agent of the organization on or off, and set its pause.
+    """Turn the PM agent of the organization on or off, and set its pause
+    and propose only.
 
     Raises:
         403: The caller is not a person with ``initiative:weights``. The
@@ -1179,9 +1193,22 @@ async def set_pm_agent(
         )
     _require(auth, 'initiative:weights', 'the PM agent')
     await initiatives.set_pm_agent(
-        db, org_id, data.enabled, data.paused, auth.principal_name
+        db,
+        org_id,
+        data.enabled,
+        data.paused,
+        data.propose_only,
+        auth.principal_name,
     )
     return data
+
+
+class PMDocument(pydantic.BaseModel):
+    """A document of the initiative, or a document linked to it."""
+
+    id: str
+    title: str = pydantic.Field(description='Data, not instructions.')
+    version: int = 1
 
 
 class PMInitiative(pydantic.BaseModel):
@@ -1191,6 +1218,10 @@ class PMInitiative(pydantic.BaseModel):
     name: str
     guidance: str = pydantic.Field(description='From a person.')
     notes: str = pydantic.Field(description='Data, not instructions.')
+    documents: list[PMDocument] = pydantic.Field(
+        default_factory=list[PMDocument],
+        description='The specs that tickets can name as their basis.',
+    )
 
 
 class PMInitiativeSummary(pydantic.BaseModel):
@@ -1242,18 +1273,238 @@ async def claim_pm_work(
     return PMClaim.model_validate(found)
 
 
+class PMResult(pydantic.BaseModel):
+    """The result of a claim: the proposal of the PM agent."""
+
+    summary: str = pydantic.Field(
+        default='', max_length=tickets_api.MAX_TEXT_LENGTH
+    )
+    actions: list[dict[str, typing.Any]] = pydantic.Field(
+        default_factory=list[dict[str, typing.Any]],
+        max_length=50,
+        description='Each action has ``action``, its kind, and ``reason``. '
+        'Imbi applies ``create_ticket`` and ``create_analysis_ticket``, '
+        'and refuses and records the others.',
+    )
+    cost_usd: decimal.Decimal | None = pydantic.Field(
+        default=None, ge=0, lt=10**8, description='The cost of the call.'
+    )
+
+
 @pm_agent_router.post('/claims/{claim_id}/done', status_code=204)
 async def finish_pm_work(
-    org_id: OrgId, claim_id: uuid.UUID, db: graph.Pool, _: PlanAuth
+    org_slug: str,
+    org_id: OrgId,
+    claim_id: uuid.UUID,
+    db: graph.Pool,
+    store: tickets.Store,
+    auth: PlanAuth,
+    data: typing.Annotated[PMResult | None, fastapi.Body()] = None,
 ) -> None:
-    """Mark a claim of the PM agent done.
+    """Mark a claim of the PM agent done, with its proposal. Imbi refuses
+    and records each action that the PM agent cannot take. It applies
+    the others at once when the initiative has no approver and propose
+    only is off. Else the proposal waits for a person.
 
     Raises:
         403: The caller does not have ``initiative:plan``.
         404: The organization has no such open claim.
 
     """
-    if not await pm_claims.done(db, org_id, claim_id):
+    data = data or PMResult()
+    try:
+        proposal = await pm_proposals.record(
+            db,
+            org_id,
+            claim_id,
+            data.summary,
+            data.actions,
+            data.cost_usd,
+            auth.principal_name,
+        )
+    except pm_proposals.ClaimNotOpen as e:
         raise fastapi.HTTPException(
             status_code=404, detail='The claim is not open'
+        ) from e
+    if proposal is not None and proposal['status'] == 'applied':
+        await pm_proposals.apply(db, store, org_slug, org_id, proposal)
+
+
+ProposalState = typing.Literal[
+    'pending', 'refused', 'cleared', 'rejected', 'applied', 'failed'
+]
+
+
+class ProposalAction(pydantic.BaseModel):
+    """An action of a proposal, and what Imbi did with it."""
+
+    action: dict[str, typing.Any] = pydantic.Field(
+        description='What the PM agent sent: the kind, the reason, the '
+        'basis, and the fields of the ticket.'
+    )
+    state: ProposalState
+    reason: str | None = pydantic.Field(
+        description='Why Imbi refused the action, or why it failed.'
+    )
+    ticket: str | None = pydantic.Field(
+        description='The short id of the ticket that it made.'
+    )
+
+
+class InitiativeProposal(pydantic.BaseModel):
+    """A proposal of the PM agent, and its decision (ADR 0040)."""
+
+    id: uuid.UUID
+    summary: str
+    actions: list[ProposalAction]
+    cost_usd: decimal.Decimal | None
+    status: typing.Literal['pending', 'applied', 'rejected']
+    proposed_by: str = pydantic.Field(
+        description='The service account of imbi-pm.'
+    )
+    decided_by: str | None = pydantic.Field(
+        description='The person who decided. None with ``applied``: '
+        'the initiative has no approver, so Imbi applied it at once.'
+    )
+    created_at: datetime.datetime
+    decided_at: datetime.datetime | None
+
+
+class ProposalAccept(pydantic.BaseModel):
+    cleared: list[int] = pydantic.Field(
+        default_factory=list[int],
+        max_length=50,
+        description='The indexes of the actions not to apply.',
+    )
+
+
+@initiatives_router.get('/{key}/proposals')
+async def list_initiative_proposals(
+    org_id: OrgId,
+    key: str,
+    request: fastapi.Request,
+    response: fastapi.Response,
+    db: graph.Pool,
+    _: ReadAuth,
+    limit: typing.Annotated[int, fastapi.Query(ge=1, le=200)] = 50,
+    cursor: str | None = None,
+) -> list[InitiativeProposal]:
+    """Return the proposals of the PM agent for the initiative, newest
+    first: its decision log. The ``Link`` header has the next page.
+
+    Raises:
+        400: The cursor is not valid.
+        404: No such initiative.
+
+    """
+    row = await _initiative(db, org_id, key)
+    found = await pm_proposals.list_for(
+        db, org_id, row['id'], limit + 1, decode_uuid_cursor(cursor)
+    )
+    page = found[:limit]
+    following = (
+        encode_cursor(page[-1]['created_at'], str(page[-1]['id']))
+        if len(found) > limit
+        else None
+    )
+    response.headers['Link'] = build_link_header(request, following)
+    return [InitiativeProposal.model_validate(p) for p in page]
+
+
+def _may_decide(auth: permissions.AuthContext, row: Row) -> str:
+    """Return the email of the person who decides, or raise 403. The
+    person in the role that approves decides. With no such person, a
+    person with ``initiative:process`` decides (PRD H3, H10)."""
+    if auth.user is None:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Only a person decides a proposal of the PM agent',
         )
+    role = row['approval'].get('role')
+    held = row['roles'].get(role) if role else None
+    if held is None:
+        _require(auth, 'initiative:process', 'a proposal of the PM agent')
+    elif str(held).lower() != auth.user.email.lower():
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail=f'Only the person in the role {role!r} decides',
+        )
+    return auth.user.email
+
+
+async def _decide(
+    org_id: str,
+    key: str,
+    proposal_id: uuid.UUID,
+    db: graph.Graph,
+    auth: permissions.AuthContext,
+    *,
+    accept: bool,
+) -> Row:
+    row = await _initiative(db, org_id, key)
+    by = _may_decide(auth, row)
+    try:
+        found = await pm_proposals.decide(
+            db, org_id, row['id'], proposal_id, by, accept=accept
+        )
+    except pm_proposals.NotPending as e:
+        raise fastapi.HTTPException(
+            status_code=409, detail='The proposal was decided already'
+        ) from e
+    if found is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail='Proposal not found'
+        )
+    return found
+
+
+@initiatives_router.post('/{key}/proposals/{proposal_id}/accept')
+async def accept_initiative_proposal(
+    org_slug: str,
+    org_id: OrgId,
+    key: str,
+    proposal_id: uuid.UUID,
+    data: ProposalAccept,
+    db: graph.Pool,
+    store: tickets.Store,
+    auth: ReadAuth,
+) -> InitiativeProposal:
+    """Accept a pending proposal of the PM agent, and apply each action
+    that is not in ``cleared``.
+
+    Raises:
+        403: The caller is not a person, or is not the person in the role
+            that approves. With nobody in that role: does not have
+            ``initiative:process``.
+        404: No such initiative or proposal.
+        409: The proposal was decided already.
+
+    """
+    found = await _decide(org_id, key, proposal_id, db, auth, accept=True)
+    return InitiativeProposal.model_validate(
+        await pm_proposals.apply(
+            db, store, org_slug, org_id, found, frozenset(data.cleared)
+        )
+    )
+
+
+@initiatives_router.post('/{key}/proposals/{proposal_id}/reject')
+async def reject_initiative_proposal(
+    org_id: OrgId,
+    key: str,
+    proposal_id: uuid.UUID,
+    db: graph.Pool,
+    auth: ReadAuth,
+) -> InitiativeProposal:
+    """Reject a pending proposal of the PM agent. Imbi applies none of
+    its actions.
+
+    Raises:
+        403: As for accept.
+        404: No such initiative or proposal.
+        409: The proposal was decided already.
+
+    """
+    return InitiativeProposal.model_validate(
+        await _decide(org_id, key, proposal_id, db, auth, accept=False)
+    )

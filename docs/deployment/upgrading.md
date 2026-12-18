@@ -82,33 +82,45 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    approver of a stage (ADR 0039), and `initiative:plan`, which lets imbi-pm
    claim the work of the PM agent (ADR 0040). Only the Administrator role
    gets them.
-2. At the first start, Imbi adds the columns `stages` to
+2. At the first start, Imbi adds the table `tickets.initiative_proposals`,
+   and the column `propose_only` to `tickets.pm_agents` and to
+   `tickets.initiatives`. Propose only is on for each organization, also
+   one that turned on the PM agent before. Turn it off with
+   `PUT /organizations/{org}/pm-agent` only when proposals can apply with
+   no person. After you deploy,
+   run `imbi-api setup-prompts`. It adds the `imbi-pm/plan` prompt, which
+   tells the model the kinds of action that Imbi applies. It does not
+   change a prompt that exists: if you ran a build of this release that
+   had the prompt before, add a version from
+   `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
+   the prompt CMS.
+3. At the first start, Imbi adds the columns `stages` to
    `tickets.initiatives`, `approves` and `stage` to `tickets.sessions`, and
    `deciding` and `work_schema` to `tickets.tickets`. Set the stages
    of an initiative only when all the pods have the new release: a pod of the
    earlier release does not stop a ticket at a gate.
-3. The guidance of an initiative now replaces the base prompt of the
+4. The guidance of an initiative now replaces the base prompt of the
    organization for the agents that work its tickets. Before, Imbi only
    kept it. Examine the initiatives that have guidance.
-4. At the first start, Imbi adds the columns `facts` and `skipped_gates`
+5. At the first start, Imbi adds the columns `facts` and `skipped_gates`
    to `tickets.tickets`, and `record_only` to `tickets.initiatives`. A stage
    that waits for a fact moves the tickets each minute. To compare it with the
    workflows that do this now, first select **Only record** in the process.
-5. Before you deploy, run `imbi-api setup-clickhouse` from the image of the
+6. Before you deploy, run `imbi-api setup-clickhouse` from the image of the
    new release, in a one-off container with the environment of imbi-api. It
    adds the column `head_sha` to `pull_requests`. An approval of an open pull
    request that Imbi stored before the pull request synced again does not
    count: approve the pull request again after it syncs. A gate now refuses a
    deployment or a release that has a change with no approval.
-6. At the first start, Imbi adds the table `tickets.merge_checks`. Before you
+7. At the first start, Imbi adds the table `tickets.merge_checks`. Before you
    set a gate before a merge, give the GitHub App of Imbi **Commit statuses:
    Read and write**, and accept the new permission on each installation.
-7. At the first start, Imbi adds the table `tickets.deploy_approvals`. An
+8. At the first start, Imbi adds the table `tickets.deploy_approvals`. An
    environment needs a deploy approval only after a person sets its
    **Approval Team**, so nothing changes until you do. Set it only after
    every imbi-api replica runs this release: an older replica does not
    check the approval.
-8. Workflow `slack` steps now post through imbi-slackbot. **Before you
+9. Workflow `slack` steps now post through imbi-slackbot. **Before you
    deploy imbi-api**, do these steps:
     - If imbi-slackbot does not run, deploy it and connect it to Slack:
       see [Settings](../slackbot/index.md#settings) and
@@ -135,17 +147,17 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    from before the upgrade do not count: the members must approve the
    pending commits again.
 
-8. After you deploy, run `imbi-api setup-permissions`. It adds the
+10. After you deploy, run `imbi-api setup-permissions`. It adds the
    permissions of agent memory (ADR 0036). Each person role can view
    memory, and the Developer role can edit it. Only the Administrator role
    can edit the files of agents, and remove a file with its history. A
    person needs no permission for their own folder.
-9. Deploy imbi-api before the new agent runner image. An agent uses
+11. Deploy imbi-api before the new agent runner image. An agent uses
    memory only when its settings turn it on. See
    [Memory](../admin/agents.md#memory).
-10. Deploy imbi-api before imbi-workflows. The engine runs the new
+12. Deploy imbi-api before imbi-workflows. The engine runs the new
     `memory_read` and `memory_edit` steps through imbi-api.
-11. A new service, `imbi-pm`, does the work of the PM agent (ADR 0040). It
+13. A new service, `imbi-pm`, does the work of the PM agent (ADR 0040). It
     is optional: without it, the wakes of the PM agent wait, and nothing
     else changes. After you deploy imbi-api, run `imbi-api setup-prompts`.
     It adds the `imbi-pm/plan` prompt. Then create the service account of

@@ -70,6 +70,7 @@ class PMWakeTests(test_pm_agent.PMAgentTestCase):
         assert wake is not None
         self.assertEqual(wake['kind'], 'wake')
         self.assertEqual(wake['initiative']['key'], 'LEADS')
+        self.assertEqual(wake['initiative']['documents'], [])
         self.assertEqual(len(wake['reasons']), 1)
         # The open claims are not given again.
         self.assertIsNone(await self.claim())
