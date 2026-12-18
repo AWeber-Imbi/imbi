@@ -1230,6 +1230,62 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.assertIn('memory:read', response.text)
         self.assertEqual(self._version_writes(), [])
 
+    def test_create_checks_memory(self) -> None:
+        self.auth_context.permissions = {'agent:create'}
+        self.mock_db.execute.side_effect = [[{'slug': 'ops', 'id': 'team-1'}]]
+        response = self.client.post(
+            BASE + '/',
+            json={
+                'name': 'T',
+                'slug': 'triage',
+                'team': 'ops',
+                'settings': {'memory': {'enabled': True}},
+            },
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('memory:read', response.text)
+        self.assertEqual(self._version_writes(), [])
+
+    def test_put_checks_memory(self) -> None:
+        self.auth_context.permissions = {'agent:read', 'agent:write'}
+        self.mock_db.execute.side_effect = [[self._row()]]
+        response = self.client.put(
+            BASE + '/triage',
+            json={'settings': {'memory': {'enabled': True}}},
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('memory:read', response.text)
+        self.mock_db._execute_batch.assert_not_awaited()
+
+    def test_patch_checks_memory(self) -> None:
+        self.auth_context.permissions = {'agent:read', 'agent:write'}
+        self.mock_db.execute.side_effect = [[self._row()]]
+        response = self.client.patch(
+            BASE + '/triage',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/settings',
+                    'value': {'memory': {'enabled': True}},
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('memory:read', response.text)
+        self.mock_db._execute_batch.assert_not_awaited()
+
+    def test_put_kept_memory_needs_no_memory_permission(self) -> None:
+        self.auth_context.permissions = {'agent:read', 'agent:write'}
+        settings = json.dumps({'memory': {'enabled': True}})
+        self.mock_db.execute.side_effect = [
+            [self._row(settings=settings)],
+            [self._row(latest=2, settings=settings, name='New')],
+        ]
+        response = self.client.put(BASE + '/triage', json={'name': 'New'})
+        self.assertEqual(response.status_code, 200, response.text)
+        (version,) = self._version_writes()
+        self.assertEqual(version['n'], 2)
+
     def test_restore_requires_write(self) -> None:
         self.auth_context.permissions = {'agent:read'}
         response = self.client.post(BASE + '/triage/versions/1/restore')
