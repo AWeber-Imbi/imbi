@@ -22,6 +22,7 @@ from imbi.common.plugins import base as plugin_base
 
 ERROR = 'deploy_approval_required'
 _EPOCH = datetime.datetime.min.replace(tzinfo=datetime.UTC)
+_NEVER = datetime.datetime.max.replace(tzinfo=datetime.UTC)
 
 _TEAM: typing.LiteralString = """
 MATCH (e:Environment {{slug: {environment}}})
@@ -190,8 +191,10 @@ async def members_since(
     conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> dict[str, datetime.datetime]:
     """When each person of ``emails`` that is a member joined the team.
-    A person who is not a member is not in the result. A member from
-    before Imbi kept the time joins at the start of time."""
+    A person who is not a member is not in the result. A membership with
+    no time (made by a release before this one) joins at the end of
+    time, so none of its approvals count until :func:`stamp_join_times`
+    gives it a time."""
     emails = sorted(set(emails))
     if not emails:
         return {}
@@ -205,9 +208,24 @@ async def members_since(
     for row in found:
         since = graph.parse_agtype(row['since'])
         joined[str(graph.parse_agtype(row['email']))] = (
-            datetime.datetime.fromisoformat(since) if since else _EPOCH
+            datetime.datetime.fromisoformat(since) if since else _NEVER
         )
     return joined
+
+
+async def stamp_join_times(db: graph.Graph) -> int:
+    """Give each team membership with no join time the time now. The
+    approvals that were made before then by these members stop
+    counting, so they approve again. Safe to run again: a membership
+    with a time does not change. Returns the number of memberships."""
+    since = (await database_now(db)).isoformat()
+    stamped = await db.execute(
+        'MATCH (:User)-[m:MEMBER_OF]->(:Team) WHERE m.since IS NULL'
+        ' SET m.since = {since} RETURN m.since AS since',
+        {'since': since},
+        ['since'],
+    )
+    return len(stamped)
 
 
 async def is_member(

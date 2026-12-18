@@ -37,6 +37,7 @@ class DeployApprovalTestCase(ProcessTestCase):
             {'email': self.email},
             ['id'],
         )
+        await deploy_approvals.stamp_join_times(self.graph)
         for name in ('resolve_sha', 'one_commit'):
             patcher = mock.patch.object(
                 release_periods, name, mock.AsyncMock(return_value=SHA)
@@ -577,3 +578,25 @@ class DeployApprovalTestCase(ProcessTestCase):
             graph.parse_agtype(found[0]['since']),
             '9999-12-31T00:00:00+00:00',
         )
+
+    async def test_a_membership_with_no_time_gets_one(self) -> None:
+        self.assertEqual(await self.approve(), 201)
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            ' REMOVE m.since RETURN m AS m',
+            {'email': self.email},
+            ['m'],
+        )
+        # Fails closed before the stamp: no time approves nothing.
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+        self.assertGreaterEqual(
+            await deploy_approvals.stamp_join_times(self.graph), 1
+        )
+        # The approval from before the stamp still does not count.
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+        self.assertEqual(await self.approve(), 201)
+        # A second run does not change a membership that has a time.
+        await deploy_approvals.stamp_join_times(self.graph)
+        self.assertEqual(await self.check(), SHA)

@@ -128,18 +128,10 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    with a line that names the workflow and links to the run. Text written
    in Slack mrkdwn renders differently: `*bold*` is now italic, so change
    it to `**bold**`.
-9. Imbi now keeps the time a person joins a team. A membership from before
-   this release has no time, so an approval by a person who left the team
-   and joined it again before this release still counts. If an environment
-   had an **Approval Team** before this release, reset it after you
-   deploy. Then only approvals from after the reset count:
-    - Make sure that the Approval Team of the environment still exists. If
-      it was deleted, set a team that may approve for the environment, and
-      stop here.
-    - Set the Approval Team to another team whose members may approve for
-      the environment, or pause the deploys of the environment. While the
-      other team is set, its members can approve deploys.
-    - Set the Approval Team back to the first team at once.
+9. At each start, imbi-api gives each team membership that has no join time
+   the time of the start. After the deploy, the approvals of team members
+   from before the upgrade do not count: the members must approve the
+   pending commits again.
 
 ## 2.87.0
 

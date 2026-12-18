@@ -136,6 +136,8 @@ The approval applies to all work, also a deploy with no ticket.
   after a person leaves the team, joins it again or is deleted, the
   commits that the person approved need a new approval. An override
   of an administrator counts also after a later approval of a member.
+  A membership with no join time approves nothing; at each start,
+  imbi-api gives it the time of the start.
 - A promote whose build adds one commit (the version bump) on top of
   the approved commit ships. A build with more commits is refused.
 - The Deployments tab opens the approval from

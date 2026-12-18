@@ -11,6 +11,7 @@ import logging
 from collections import abc
 
 from imbi.api import (
+    deploy_approvals,
     iggy_metrics,
     openapi,
     secret_broker,
@@ -53,6 +54,13 @@ async def _on_graph_startup(db: graph.Graph) -> None:
         await plugin_lifecycle.startup_load_plugins(db)
     except Exception:
         LOGGER.exception('Failed to load plugins')
+    try:
+        # Fails closed: a membership with no time approves nothing.
+        stamped = await deploy_approvals.stamp_join_times(db)
+        if stamped:
+            LOGGER.info('Set the join time of %d team memberships', stamped)
+    except Exception:
+        LOGGER.exception('Failed to set the join time of team memberships')
 
 
 graph.set_on_startup(_on_graph_startup)
