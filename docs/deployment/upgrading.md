@@ -131,9 +131,15 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 9. Imbi now keeps the time a person joins a team. A membership from before
    this release has no time, so an approval by a person who left the team
    and joined it again before this release still counts. If an environment
-   had an **Approval Team** before this release, set its Approval Team again
-   after you deploy (to another team, then back). Then only approvals from
-   after that count.
+   had an **Approval Team** before this release, reset it after you
+   deploy. Then only approvals from after the reset count:
+    - Make sure that the Approval Team of the environment still exists. If
+      it was deleted, set a team that may approve for the environment, and
+      stop here.
+    - Set the Approval Team to another team whose members may approve for
+      the environment, or pause the deploys of the environment. While the
+      other team is set, its members can approve deploys.
+    - Set the Approval Team back to the first team at once.
 
 ## 2.87.0
 
