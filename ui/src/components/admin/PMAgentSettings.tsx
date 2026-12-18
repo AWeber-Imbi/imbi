@@ -44,6 +44,9 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
   const [value, setValue] = useState(saved)
   const save = useMutation({
     mutationFn: (next: PMAgent) => setPmAgent(orgSlug, next),
+    // A reload that started before the save must not replace its result.
+    onMutate: () =>
+      queryClient.cancelQueries({ queryKey: pmAgentKey(orgSlug) }),
     // The PUT returns what it saved.
     onSuccess: (data) => queryClient.setQueryData(pmAgentKey(orgSlug), data),
   })
