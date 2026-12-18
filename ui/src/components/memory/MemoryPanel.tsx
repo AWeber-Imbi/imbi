@@ -53,7 +53,10 @@ const TRUST: Record<
 interface MemoryPanelProps {
   /** A folder such as `projects/billing-api/`. */
   folder: string
-  /** The folder is the caller's own: they edit it with no permission. */
+  /**
+   * The folder is the caller's own: they edit its `preferences.md` and
+   * undo its edits with no permission.
+   */
   own?: boolean
 }
 
@@ -64,9 +67,13 @@ interface MemoryPanelProps {
 export function MemoryPanel({ folder, own = false }: MemoryPanelProps) {
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const canWrite = useHasPermission('memory:write', orgSlug)
-  const canEdit = own || canWrite
   const [params, patch] = useUrlPatch()
   const path = params.get('file') ?? ''
+  // Only the person edits people/<email>/preferences.md (the API rule).
+  const canEdit =
+    folder.startsWith('people/') && path === `${folder}preferences.md`
+      ? own
+      : canWrite
   const raw = params.get('view') as null | View
   const view: View = raw && VIEWS.includes(raw) ? raw : 'read'
   const open = (next: { file?: null | string; view?: View }) =>
@@ -92,7 +99,7 @@ export function MemoryPanel({ folder, own = false }: MemoryPanelProps) {
   return (
     <div className="grid gap-4 md:grid-cols-[18rem_1fr]">
       <aside className="flex flex-col gap-2">
-        {canEdit && (
+        {canWrite && (
           <Button
             className="self-start"
             onClick={() => open({ file: null, view: 'new' })}
@@ -142,6 +149,7 @@ export function MemoryPanel({ folder, own = false }: MemoryPanelProps) {
         ) : path ? (
           <MemoryFileView
             canEdit={canEdit}
+            canRevert={own || canEdit}
             folder={folder}
             onClose={() => open({ file: null, view: 'read' })}
             onView={(next) => open({ view: next })}
@@ -177,10 +185,12 @@ function MemoryEditor({
   const client = useQueryClient()
   const [name, setName] = useState('')
   const [content, setContent] = useState(file?.content ?? NEW_FILE)
+  // Keep the version the draft started from: a newer version from a
+  // refetch must not replace the draft, and the save then gets a conflict.
+  const [version] = useState(file?.version ?? null)
   const target = file?.path ?? `${folder}${name.trim()}`
   const save = useMutation({
-    mutationFn: () =>
-      writeMemoryFile(orgSlug, target, content, file?.version ?? null),
+    mutationFn: () => writeMemoryFile(orgSlug, target, content, version),
     onSuccess: async (saved) => {
       await client.invalidateQueries({ queryKey: queryKeys.memory(orgSlug) })
       onDone(saved.path)
@@ -234,6 +244,7 @@ function MemoryEditor({
 // fallow-ignore-next-line complexity
 function MemoryFileView({
   canEdit,
+  canRevert,
   folder,
   onClose,
   onView,
@@ -242,6 +253,7 @@ function MemoryFileView({
   view,
 }: {
   canEdit: boolean
+  canRevert: boolean
   folder: string
   onClose: () => void
   onView: (view: View) => void
@@ -272,7 +284,8 @@ function MemoryFileView({
     return <ErrorBanner error={file.error} title="Failed to load the file" />
   }
   if (file.isLoading) return <Sk className="h-48" />
-  const data = file.data
+  // A failed refetch keeps the old data: a deleted file has no data.
+  const data = file.isError ? undefined : file.data
   return (
     <div className="flex flex-col gap-3">
       <header className="flex flex-wrap items-start justify-between gap-2">
@@ -321,12 +334,11 @@ function MemoryFileView({
         <ErrorBanner error={remove.error} title="Failed to delete the file" />
       )}
       {view === 'history' ? (
-        <MemoryHistory canEdit={canEdit} orgSlug={orgSlug} path={path} />
+        <MemoryHistory canEdit={canRevert} orgSlug={orgSlug} path={path} />
       ) : view === 'edit' && data ? (
         <MemoryEditor
           file={data}
           folder={folder}
-          key={data.version}
           onDone={() => onView('read')}
           orgSlug={orgSlug}
         />

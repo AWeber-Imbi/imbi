@@ -8,6 +8,13 @@ export function DiffText({
   className?: string
   text: string
 }) {
+  // The `---`/`+++` file header lines come before the first hunk. In a
+  // hunk, `----` is a removed `---` line (a markdown fence or rule).
+  let header = true
+  const lines = text.split('\n').map((line) => {
+    if (line.startsWith('@@')) header = false
+    return { header, line }
+  })
   return (
     <pre
       className={cn(
@@ -15,11 +22,11 @@ export function DiffText({
         className,
       )}
     >
-      {text.split('\n').map((line, i) => (
+      {lines.map(({ header, line }, i) => (
         <div
           className={cn(
-            line.startsWith('+') && !line.startsWith('+++') && 'text-success',
-            line.startsWith('-') && !line.startsWith('---') && 'text-danger',
+            !header && line.startsWith('+') && 'text-success',
+            !header && line.startsWith('-') && 'text-danger',
             line.startsWith('@@') && 'text-tertiary',
           )}
           key={i}

@@ -424,8 +424,10 @@ project, or a team, and on **Settings › Organization › Memory**. The tab
 lists the files of the folder. Open a file to read it, edit it, see its
 history, or undo one edit. A file with text from outside Imbi has the
 **Outside Imbi** badge. **Export all** downloads the files that you can
-read as a zip file. Your own tab needs no permission. Other tabs need
-`memory:read`, and editing needs `memory:write`.
+read as a zip file. You need no permission to read your own tab, to edit
+its `preferences.md`, or to undo its edits. Only you can edit your
+`preferences.md`. Other tabs need `memory:read`, and editing other files
+needs `memory:write`.
 
 ### Narrowing fields
 
