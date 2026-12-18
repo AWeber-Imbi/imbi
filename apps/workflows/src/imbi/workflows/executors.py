@@ -766,14 +766,11 @@ class Executors:
             else _params(memory_edit.Params, call).path
         )
         try:
+            # The read route ignores the key.
             result = await self._ticket_step(
                 call,
                 'memory-read' if reads else 'memory-edit',
-                **(
-                    {}
-                    if reads
-                    else {'headers': {'Idempotency-Key': call.idempotency_key}}
-                ),
+                headers={'Idempotency-Key': call.idempotency_key},
             )
         except StepError as e:
             if e.code not in ('memory_not_found', 'memory_refused'):

@@ -70,7 +70,7 @@ class Params(pydantic.BaseModel):
     @pydantic.model_validator(mode='after')
     def _has_what_the_command_needs(self) -> typing.Self:
         for name in _NEEDS[self.command]:
-            if getattr(self, name) is None:
+            if getattr(self, name) in (None, ''):
                 raise ValueError(f'{self.command} needs {name}')
         return self
 
