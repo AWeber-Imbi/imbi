@@ -85,6 +85,11 @@ class AttachmentRef(pydantic.BaseModel):
     project_types: list[str] = []
 
 
+class DocumentInitiative(pydantic.BaseModel):
+    key: str
+    name: str
+
+
 class DocumentResponse(pydantic.BaseModel):
     id: str
     title: str = ''
@@ -101,6 +106,8 @@ class DocumentResponse(pydantic.BaseModel):
     like_count: int = 0
     liked_by_me: bool = False
     tags: list[org_tags.TagRef] = []
+    #: The initiatives that the document is linked to (A18).
+    initiatives: list[DocumentInitiative] = []
     version: int = 1
 
 
@@ -179,6 +186,13 @@ def _parse_document_row(
     document['project_id'] = project.get('id', '') if project else None
     document['attached_to'] = attached
     document['tags'] = tags
+    linked: list[dict[str, typing.Any]] = (
+        graph.parse_agtype(record.get('linked')) or []
+    )
+    document['initiatives'] = [
+        DocumentInitiative(key=str(i['key']), name=str(i['name']))
+        for i in linked
+    ]
     document['comment_count'] = int(
         graph.parse_agtype(record['comment_count']) or 0
     )
@@ -241,8 +255,14 @@ _ENRICH_TAIL: typing.LiteralString = """
     WITH n, p, team, pt, u, ag, ini, ptype_names, tags, comment_count,
          like_count, count(me) > 0 AS liked_by_me
     OPTIONAL MATCH (author:User {{email: n.created_by}})
+    OPTIONAL MATCH (n)-[:LINKED_TO]->(li:Initiative)
+    WITH n, p, team, pt, u, ag, ini, ptype_names, tags, comment_count,
+         like_count, liked_by_me, author,
+         collect(CASE WHEN li IS NOT NULL
+                      THEN li{{.key, .name}} END) AS raw_linked
     RETURN n, p, team, pt, u, ag, ini, ptype_names, tags, comment_count,
-           like_count, liked_by_me, author
+           like_count, liked_by_me, author,
+           [x IN raw_linked WHERE x IS NOT NULL] AS linked
 """
 
 _DOCUMENT_COLUMNS: list[str] = [
@@ -259,6 +279,7 @@ _DOCUMENT_COLUMNS: list[str] = [
     'like_count',
     'liked_by_me',
     'author',
+    'linked',
 ]
 
 
@@ -585,6 +606,83 @@ async def create_initiative_document(
     )
 
 
+_LINK: typing.LiteralString = """
+MATCH (o:Organization {{slug: {org_slug}}})
+MATCH (i:Initiative {{key: {key}}})-[:BELONGS_TO]->(o)
+MATCH (n:Document {{id: {document_id}}})-[:BELONGS_TO]->(o)
+MERGE (n)-[:LINKED_TO]->(i)
+RETURN n.id AS id
+"""
+
+_UNLINK: typing.LiteralString = """
+MATCH (o:Organization {{slug: {org_slug}}})
+MATCH (n:Document {{id: {document_id}}})-[:BELONGS_TO]->(o)
+MATCH (n)-[e:LINKED_TO]->(:Initiative {{key: {key}}})-[:BELONGS_TO]->(o)
+DELETE e
+RETURN n.id AS id
+"""
+
+
+@documents_initiative_router.put('/{document_id}', status_code=204)
+async def link_initiative_document(
+    org_slug: str,
+    key: str,
+    document_id: str,
+    db: graph.Pool,
+    _auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('initiative:write')),
+    ],
+) -> None:
+    """Link a document of the organization to an initiative (A18). The
+    document stays where it is, and can link to more than one initiative.
+
+    Raises:
+        404: No such initiative or document in the organization.
+
+    """
+    found = await db.execute(
+        _LINK,
+        {'org_slug': org_slug, 'key': key.upper(), 'document_id': document_id},
+        ['id'],
+    )
+    if not found:
+        raise fastapi.HTTPException(
+            status_code=404,
+            detail=f'No document {document_id!r} or initiative {key!r}',
+        )
+
+
+@documents_initiative_router.delete('/{document_id}', status_code=204)
+async def unlink_initiative_document(
+    org_slug: str,
+    key: str,
+    document_id: str,
+    db: graph.Pool,
+    _auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('initiative:write')),
+    ],
+) -> None:
+    """Remove the link of a document to an initiative. The document
+    stays. A document of the initiative itself is not a link.
+
+    Raises:
+        404: The document is not linked to the initiative.
+
+    """
+    found = await db.execute(
+        _UNLINK,
+        {'org_slug': org_slug, 'key': key.upper(), 'document_id': document_id},
+        ['id'],
+    )
+    if not found:
+        raise fastapi.HTTPException(
+            status_code=404,
+            detail=f'Document {document_id!r} is not linked to {key!r}',
+        )
+
+
 async def _list_documents_impl(
     *,
     request: fastapi.Request,
@@ -648,8 +746,9 @@ async def _list_documents_impl(
     initiative_match = ''
     if initiative_key is not None:
         initiative_match = (
-            ' MATCH (n)-[:ATTACHED_TO]->'
-            '(:Initiative {{key: {initiative_key}}})'
+            ' MATCH (li:Initiative {{key: {initiative_key}}})'
+            ' WHERE EXISTS((n)-[:ATTACHED_TO]->(li))'
+            ' OR EXISTS((n)-[:LINKED_TO]->(li))'
         )
         params['initiative_key'] = initiative_key.upper()
     tag_match = ''

@@ -7235,6 +7235,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/initiatives/{key}/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Link Initiative Document
+         * @description Link a document of the organization to an initiative (A18). The
+         *     document stays where it is, and can link to more than one initiative.
+         *
+         *     Raises:
+         *         404: No such initiative or document in the organization.
+         */
+        put: operations["link_initiative_document_api_organizations__org_slug__initiatives__key__documents__document_id__put"];
+        post?: never;
+        /**
+         * Unlink Initiative Document
+         * @description Remove the link of a document to an initiative. The document
+         *     stays. A document of the initiative itself is not a link.
+         *
+         *     Raises:
+         *         404: The document is not linked to the initiative.
+         */
+        delete: operations["unlink_initiative_document_api_organizations__org_slug__initiatives__key__documents__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/documents/{document_id}/comments": {
         parameters: {
             query?: never;
@@ -19726,6 +19758,13 @@ export interface components {
              */
             ttl_seconds: number;
         };
+        /** DocumentInitiative */
+        DocumentInitiative: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+        };
         /** DocumentListResponse */
         DocumentListResponse: {
             /** Data */
@@ -19805,6 +19844,11 @@ export interface components {
              * @default []
              */
             tags: components["schemas"]["TagRef"][];
+            /**
+             * Initiatives
+             * @default []
+             */
+            initiatives: components["schemas"]["DocumentInitiative"][];
             /**
              * Version
              * @default 1
@@ -44606,6 +44650,68 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DocumentResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    link_initiative_document_api_organizations__org_slug__initiatives__key__documents__document_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                key: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    unlink_initiative_document_api_organizations__org_slug__initiatives__key__documents__document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                key: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

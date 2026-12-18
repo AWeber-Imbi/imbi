@@ -43,10 +43,12 @@ export interface DocumentsScope {
   patch: (documentId: string, operations: PatchOperation[]) => Promise<Document>
   projectTypeSlugs?: string[]
   queryKey: readonly unknown[]
-  remove: (documentId: string) => Promise<void>
+  remove: (document: Document) => Promise<void>
   /** Hide the redundant Author column (e.g. a user's own documents). */
   showAuthor?: boolean
   templateContext: 'org' | DocumentAttachment['kind']
+  /** True when `remove` only takes the document off this list. */
+  unlinks?: (document: Document) => boolean
 }
 
 type DocumentsView =
@@ -243,16 +245,18 @@ export function useDocumentsController(
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (documentId: string) => scope.remove(documentId),
+    mutationFn: (document: Document) => scope.remove(document),
     onError: (err) => {
       toast.error(`Delete failed: ${extractApiErrorDetail(err)}`)
     },
-    onSuccess: (_data, documentId) => {
+    onSuccess: (_data, removed) => {
       qc.setQueryData<Document[]>(documentsKey, (prev) =>
-        prev ? prev.filter((n) => n.id !== documentId) : [],
+        prev ? prev.filter((n) => n.id !== removed.id) : [],
       )
       qc.invalidateQueries({ queryKey: documentsKey })
-      toast.success('Document deleted')
+      toast.success(
+        scope.unlinks?.(removed) ? 'Document unlinked' : 'Document deleted',
+      )
       navigateToView({ kind: 'list' })
     },
   })

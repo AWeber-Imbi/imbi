@@ -114,6 +114,37 @@ async def get(db: graph.Graph, org_id: str, key: str) -> Row | None:
     return found[0] if found else None
 
 
+_DOCUMENTS: typing.LiteralString = """
+MATCH (i:Initiative {{id: {id}}})
+OPTIONAL MATCH (i)<-[:ATTACHED_TO]-(a:Document)
+WITH i, collect(CASE WHEN a IS NOT NULL THEN a{{.id, .title}} END) AS own
+OPTIONAL MATCH (i)<-[:LINKED_TO]-(l:Document)
+WITH own, collect(CASE WHEN l IS NOT NULL THEN l{{.id, .title}} END)
+     AS linked
+RETURN own + linked AS documents
+"""
+
+
+async def _documents(db: graph.Graph, task: Row) -> str:
+    """The documents of the initiative of the ticket, and its linked
+    documents (A19), as a list for the prompt."""
+    found = await db.execute(
+        _DOCUMENTS, {'id': str(task['initiative_id'])}, ['documents']
+    )
+    documents: list[dict[str, str]] = (
+        graph.parse_agtype(found[0]['documents']) if found else []
+    )
+    if not documents:
+        return ''
+    documents.sort(key=lambda d: d['title'])
+    lines = [f'- {d["title"]} (`{d["id"]}`)' for d in documents[:50]]
+    return (
+        '# The documents of the initiative\n\n'
+        + '\n'.join(lines)
+        + '\n\nRead one with `get_org_document` when the work needs it.'
+    )
+
+
 async def agent_prompt(db: graph.Graph, task: Row, base: str) -> str:
     """Return what an agent reads before its own prompt: the guidance of
     the initiative of the ticket, else ``base``, the prompt of the
@@ -128,7 +159,7 @@ async def agent_prompt(db: graph.Graph, task: Row, base: str) -> str:
     )
     if not found:
         return base
-    parts = [found[0]['guidance'] or base]
+    parts = [found[0]['guidance'] or base, await _documents(db, task)]
     table = found[0]['stages']
     at = stages.index(table, stages.current(task))
     if at >= 0 and ticket_store.in_process(task):

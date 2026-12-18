@@ -168,7 +168,7 @@ function DocumentsIndexBody({
       patch: (documentId, operations) =>
         patchOrgDocument(orgSlug, documentId, operations),
       queryKey: ['orgDocuments', orgSlug] as const,
-      remove: (documentId) => deleteOrgDocument(orgSlug, documentId),
+      remove: (document) => deleteOrgDocument(orgSlug, document.id),
       templateContext: 'org',
     }),
     [orgSlug, attachTo, currentUserEmail],

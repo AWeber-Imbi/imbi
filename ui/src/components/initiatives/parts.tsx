@@ -100,23 +100,31 @@ export function HealthBadge({ health }: { health: Initiative['health'] }) {
 export function InitiativePicker({
   className,
   disabled,
+  exclude = [],
   none = 'No initiative',
   onChange,
   orgSlug,
+  placeholder,
   value,
 }: {
   className?: string
   disabled?: boolean
+  /** Keys not to offer. */
+  exclude?: string[]
   /** The label of the empty choice. `null`: an initiative is required. */
   none?: null | string
   onChange: (key: string) => void
   orgSlug: string
+  placeholder?: string
   value: string
 }) {
   const id = useId()
   const { data = [] } = useInitiatives(orgSlug)
   const options = data
-    .filter((i) => i.status === 'active' || i.key === value)
+    .filter(
+      (i) =>
+        (i.status === 'active' && !exclude.includes(i.key)) || i.key === value,
+    )
     .map((i) => ({ label: `${i.name} (${i.key})`, value: i.key }))
   return (
     <>
@@ -129,7 +137,7 @@ export function InitiativePicker({
         id={id}
         onChange={onChange}
         options={none ? [{ label: none, value: '' }, ...options] : options}
-        placeholder={none ?? 'Choose an initiative'}
+        placeholder={placeholder ?? none ?? 'Choose an initiative'}
         value={value}
       />
     </>

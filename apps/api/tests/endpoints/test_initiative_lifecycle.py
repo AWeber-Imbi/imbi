@@ -325,6 +325,52 @@ class DocumentTests(LifecycleTestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    async def test_link_a_document(self) -> None:
+        self.permissions |= {'document:create', 'document:read'}
+        made = await self.client.post(
+            self.path('SEARCH/documents/'),
+            json={'title': 'Spec', 'content': 'What to build.'},
+        )
+        self.assertEqual(made.status_code, 201, made.text)
+        doc = made.json()['id']
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (d:Document {{id: {id}}}) DETACH DELETE d RETURN 1 AS ok',
+            {'id': doc},
+            ['ok'],
+        )
+        link = self.path(f'LEADS/documents/{doc}')
+        self.assertEqual((await self.client.put(link)).status_code, 204)
+        self.assertEqual((await self.client.put(link)).status_code, 204)
+        for key in ('LEADS', 'SEARCH'):
+            response = await self.client.get(self.path(f'{key}/documents/'))
+            (found,) = response.json()['data']
+            self.assertEqual(found['attached_to']['id'], 'SEARCH')
+            self.assertEqual(
+                found['initiatives'], [{'key': 'LEADS', 'name': 'Leads'}]
+            )
+        # An agent on a ticket of the initiative gets the list (A19).
+        ticket = await self.ticket(initiative='LEADS')
+        prompt = await initiatives.agent_prompt(
+            self.graph, await self.row(ticket['short_id']), 'Base.'
+        )
+        self.assertIn(f'- Spec (`{doc}`)', prompt)
+        self.assertEqual(
+            (
+                await self.client.put(self.path('LEADS/documents/x'))
+            ).status_code,
+            404,
+        )
+        self.assertEqual((await self.client.delete(link)).status_code, 204)
+        self.assertEqual((await self.client.delete(link)).status_code, 404)
+        response = await self.client.get(self.path('LEADS/documents/'))
+        self.assertEqual(response.json()['data'], [])
+
+    async def test_only_initiative_write_links(self) -> None:
+        self.permissions -= {'initiative:write'}
+        response = await self.client.put(self.path('LEADS/documents/x'))
+        self.assertEqual(response.status_code, 403)
+
 
 class HealthTests(unittest.TestCase):
     def test_at_risk(self) -> None:

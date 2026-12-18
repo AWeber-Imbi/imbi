@@ -38,8 +38,8 @@ export function ProjectDocumentsTab({
         patchProjectDocument(orgSlug, projectId, documentId, operations),
       projectTypeSlugs,
       queryKey: ['projectDocuments', orgSlug, projectId] as const,
-      remove: (documentId) =>
-        deleteProjectDocument(orgSlug, projectId, documentId),
+      remove: (document) =>
+        deleteProjectDocument(orgSlug, projectId, document.id),
       templateContext: 'project',
     }),
     [basePath, orgSlug, projectId, projectTypeSlugs],
