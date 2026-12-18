@@ -334,6 +334,26 @@ class ApprovalTestCase(ProcessTestCase):
         )
         await self.refuses('review', environment=None)
 
+    async def test_a_refused_build_is_no_baseline(self) -> None:
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {project_id}}})'
+            ' CREATE (p)-[:HAS_RELEASE]->(:Release {{id: {id},'
+            " tag: 'v1', committish: 'abc', created_at: 'now'}})",
+            {'project_id': self.project_id, 'id': 'r1'},
+            [],
+        )
+        await self.stages(
+            decision('review', role='product-owner'),
+            fact('released', stage='release'),
+        )
+        await self.refuses('review', environment=None, release_id='r1')
+        found = await self.graph.execute(
+            stage_approvals._RELEASES,
+            {'project_id': self.project_id, 'tag': 'v2'},
+            ['committish'],
+        )
+        self.assertEqual(found, [])
+
     async def test_record_only_refuses_nothing(self) -> None:
         await self.stages(*self.table, record_only=True)
         self.assertIsNone(await self.check())

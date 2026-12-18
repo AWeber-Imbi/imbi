@@ -5990,6 +5990,7 @@ async def complete_promote_build(
             new_tag=tag,
             built=True,
             contains=_contains(db, org_slug, project_id),
+            release_id=release_id,
         )
         LOGGER.info(
             'release-promote finished build-only release %s for project %s',
@@ -6054,6 +6055,7 @@ async def complete_promote_build(
         new_tag=tag,
         built=True,
         contains=_contains(db, org_slug, project_id),
+        release_id=release_id,
     )
 
     # Look up before the dispatch: a failed lookup must stop the promote

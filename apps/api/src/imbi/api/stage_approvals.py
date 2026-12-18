@@ -41,6 +41,7 @@ LOGGER = logging.getLogger(__name__)
 _RELEASES: typing.LiteralString = """
 MATCH (p:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
 WHERE r.tag <> {tag} AND r.created_at IS NOT NULL
+  AND r.gate_refused IS NULL
 RETURN r.committish AS committish ORDER BY r.created_at DESC LIMIT 1
 """
 
@@ -147,6 +148,12 @@ def _ships_by_time(target: Target, row: Row) -> bool:
     )
 
 
+#: A release that the gate refused is not the baseline of a later one.
+_REFUSED: typing.LiteralString = """
+MATCH (r:Release {{id: {release_id}}}) SET r.gate_refused = true
+"""
+
+
 async def assert_approved(
     db: graph.Graph,
     project_id: str,
@@ -156,6 +163,7 @@ async def assert_approved(
     new_tag: str | None = None,
     built: bool = False,
     contains: Contains | None = None,
+    release_id: str | None = None,
 ) -> str | None:
     """Raise 409 ``stage_approval_required`` when the action ships a change
     of a ticket that a gate did not approve.
@@ -165,7 +173,9 @@ async def assert_approved(
     :func:`release_periods.assert_not_in_release_period`. ``built``: a
     build made the commit, so it can be too new for Imbi to know it.
     ``contains``: git, to find the changes that the action ships. With
-    none, Imbi compares the times of the commits.
+    none, Imbi compares the times of the commits. ``release_id``: the
+    release that a build made. A refusal marks it, so a later release
+    does not take it as the commit that is there now.
 
     Returns the full sha that it checked, or ``None`` when no gate covers
     the project. The caller dispatches the name of a ref, so it must check
@@ -231,6 +241,8 @@ async def assert_approved(
     ]
     if not refused:
         return sha
+    if release_id:
+        await db.execute(_REFUSED, {'release_id': release_id}, [])
     names = '; '.join(
         f'{r["ticket"]} waits at {r["stage"]!r}: {r["reason"]}'
         for r in refused[:5]
