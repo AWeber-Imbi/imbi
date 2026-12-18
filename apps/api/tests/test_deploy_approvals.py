@@ -446,3 +446,14 @@ class DeployApprovalTestCase(ProcessTestCase):
             )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['reason'], 'Urgent')
+
+    async def test_a_locked_team_refuses_at_once(self) -> None:
+        self.permissions |= {'team:delete'}
+        async with deploy_approvals.team_lock(
+            self.graph, self.org, 'security'
+        ):
+            response = await self.client.delete(
+                f'/organizations/{self.org}/teams/security'
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('in progress', response.text)

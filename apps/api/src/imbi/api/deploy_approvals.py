@@ -123,15 +123,27 @@ async def team_lock(
     """Hold the lock of an Approval Team while a change commits. A change
     of the team (slug, delete, members) and an environment that names
     the team check each other under this lock, so neither misses the
-    other. No team: no lock."""
+    other. No team: no lock. A team that is locked: 409."""
     if not team:
         yield
         return
     async with db.pool.connection() as conn, conn.transaction():
-        await conn.execute(
-            'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+        cursor = await conn.execute(
+            'SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))',
             (f'approval-team:{org_slug}:{team}',),
         )
+        row = await cursor.fetchone()
+        # The guarded work takes a second connection. A request that
+        # waited here would hold a connection of the pool, and many of
+        # them could leave none for the holder: refuse at once instead.
+        if not (row and row[0]):
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail=(
+                    f'Another change of the team {team!r} is in progress; '
+                    'try again'
+                ),
+            )
         yield
 
 
