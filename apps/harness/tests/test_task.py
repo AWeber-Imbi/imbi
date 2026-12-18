@@ -3888,6 +3888,27 @@ class MemoryTestCase(TaskTestCase):
             ),
         )
 
+    async def test_reused_slug_keeps_the_old_file_token(self) -> None:
+        for path, version, file_id in (
+            ('projects/p1/a.md', 1, 'f1'),
+            ('projects/p2/a.md', 1, 'f2'),
+        ):
+            self.reply(
+                text='1\tText',
+                path='projects/web/a.md',
+                version=version,
+                file_id=file_id,
+            )
+            await self.run_task.use_memory({'command': 'view', 'path': path})
+        self.assertEqual(
+            self.run_task.memory_seen,
+            {
+                'projects/p1/a.md': (1, 'f1'),
+                'projects/web/a.md': (1, 'f2'),
+                'projects/p2/a.md': (1, 'f2'),
+            },
+        )
+
     async def test_errors(self) -> None:
         self.reply(text='View the file', error=True)
         result = await self.run_task.use_memory({'command': 'delete'})

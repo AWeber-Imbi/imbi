@@ -3527,8 +3527,18 @@ class TaskRun:
             file = self.memory_files.get(path, path)
             joined = {file, self.memory_files.get(shown, shown)}
             self.memory_files |= {path: file, shown: file}
+            file_id = result.get('file_id')
             for name, other in self.memory_files.items():
                 if other not in joined:
+                    continue
+                seen_id = self.memory_seen.get(name, (None, None))[1]
+                if (
+                    name not in (path, shown)
+                    and None not in (file_id, seen_id)
+                    and seen_id != file_id
+                ):
+                    # A slug change put another file at the shown path:
+                    # this name still identifies its own file.
                     continue
                 self.memory_files[name] = file
                 if result.get('version') is None:
