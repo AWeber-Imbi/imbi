@@ -18845,6 +18845,8 @@ export interface components {
             query?: string | null;
             /** Version */
             version?: number | null;
+            /** File Id */
+            file_id?: string | null;
         };
         /** CommentBodyCreate */
         CommentBodyCreate: {
@@ -27497,6 +27499,8 @@ export interface components {
             path?: string | null;
             /** Version */
             version?: number | null;
+            /** File Id */
+            file_id?: string | null;
         };
         /**
          * ResumePoint

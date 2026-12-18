@@ -30,9 +30,10 @@ class Command(pydantic.BaseModel):
     insert_text: str | None = None
     #: ``search``
     query: str | None = pydantic.Field(default=None, max_length=2000)
-    #: The version of the file that the agent saw last. The harness adds
-    #: it, not the model.
+    #: The version and the id of the file that the agent saw last. The
+    #: harness adds them, not the model.
     version: int | None = None
+    file_id: str | None = None
 
 
 class Result(pydantic.BaseModel):
@@ -40,10 +41,11 @@ class Result(pydantic.BaseModel):
 
     text: str
     error: bool = False
-    #: The file now. ``version`` is ``None`` after a delete, and when the
-    #: command was not about one file.
+    #: The file now. ``version`` and ``file_id`` are ``None`` after a
+    #: delete, and when the command was not about one file.
     path: str | None = None
     version: int | None = None
+    file_id: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -153,6 +155,7 @@ async def _view(db: graph.Graph, access: Access, command: Command) -> Result:
         ),
         path=row['path'],
         version=row['version'],
+        file_id=str(row['id']),
     )
 
 
@@ -240,7 +243,14 @@ async def _write(
 ) -> Result:
     author, path = await _writable(db, access, command.path)
     row = await memory.edit(
-        db, access.org_id, path, change, author, version, by_id=True
+        db,
+        access.org_id,
+        path,
+        change,
+        author,
+        version,
+        by_id=True,
+        file_id=command.file_id,
     )
     if row is None:
         return Result(text=f'Deleted {command.path}.', path=command.path)
@@ -254,7 +264,12 @@ async def _write(
             f' {near} has similar text. If both files say the same, keep it'
             ' in one of them.'
         )
-    return Result(text=text, path=row['path'], version=row['version'])
+    return Result(
+        text=text,
+        path=row['path'],
+        version=row['version'],
+        file_id=str(row['id']),
+    )
 
 
 _COMMANDS = {

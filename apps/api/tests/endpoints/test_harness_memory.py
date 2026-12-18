@@ -37,6 +37,7 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
         self.project = f'projects/{self.project_id}'
         self.preferences = f'people/{self.email}/preferences.md'
         self.seen: dict[str, int | None] = {}
+        self.file_ids: dict[str, str | None] = {}
         await self.store.associate_project(
             self.org,
             'T-1',
@@ -109,11 +110,13 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
                 'command': command,
                 'path': path,
                 'version': self.seen.get(path),
+                'file_id': self.file_ids.get(path),
                 **args,
             },
         )
         if result['path']:
             self.seen[path] = result['version']
+            self.file_ids[path] = result['file_id']
         return result
 
     async def ok(self, *args: typing.Any, **kwargs: typing.Any) -> str:
@@ -257,6 +260,62 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
         await self.ok('view', path)
         await self.ok('delete', path)
         self.assertIn('no file', await self.refused('view', path))
+
+    async def new_project(self, slug: str) -> str:
+        """Create a project of the team, and return its id."""
+        project_id = f'px-{uuid.uuid4().hex[:8]}'
+        await self.graph.execute(
+            """
+            MATCH (t:Team {{id: {team}}})
+            CREATE (p:Project {{id: {id}, slug: {slug}, name: {slug}}})
+            CREATE (p)-[:OWNED_BY]->(t)
+            RETURN p.id AS id
+            """,
+            {'team': self.team_id, 'id': project_id, 'slug': slug},
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
+            {'id': project_id},
+            ['ok'],
+        )
+        return project_id
+
+    async def test_an_edit_needs_the_file_that_it_viewed(self) -> None:
+        slug = f'old-{uuid.uuid4().hex[:8]}'
+        first = await self.new_project(slug)
+        second = await self.new_project(f'new-{uuid.uuid4().hex[:8]}')
+        for project_id in (first, second):
+            await self.person(
+                f'projects/{project_id}/x.md', text(f'About {project_id}.')
+            )
+        await self.turn_on(write=[f'projects/{first}/', f'projects/{second}/'])
+        path = f'projects/{slug}/x.md'
+        self.assertIn(f'About {first}.', await self.ok('view', path))
+        # The first project gets a new slug, and the second takes its
+        # old one: the path now names another file, at the same version.
+        for project_id, new in ((first, f'renamed-{slug}'), (second, slug)):
+            await self.graph.execute(
+                'MATCH (p:Project {{id: {id}}}) SET p.slug = {slug}'
+                ' RETURN p.id AS id',
+                {'id': project_id, 'slug': new},
+                ['id'],
+            )
+        self.assertIn(
+            'changed',
+            await self.refused(
+                'str_replace', path, old_str='About', new_str='Not'
+            ),
+        )
+        row = await memory.read(
+            self.graph, self.org, f'projects/{second}/x.md'
+        )
+        assert row is not None
+        self.assertEqual(row['version'], 1)
+        # After a view of the file at the path, the edit is done.
+        self.assertIn(f'About {second}.', await self.ok('view', path))
+        await self.ok('str_replace', path, old_str='About', new_str='Not')
 
     async def test_edits_the_checked_path_by_id(self) -> None:
         path = f'agents/{self.slug}/notes.md'

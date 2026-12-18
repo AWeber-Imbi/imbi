@@ -1197,9 +1197,10 @@ class TaskRun:
         #: the agent uses memory.
         self.memory = ''
         self.memory_on = False
-        #: The version of each memory file that the model saw last, by
-        #: path: an edit of a later version is refused.
-        self.memory_seen: dict[str, int] = {}
+        #: The version and the id of each memory file that the model saw
+        #: last, by path: an edit of a later version, or of another file
+        #: that a slug change put at the path, is refused.
+        self.memory_seen: dict[str, tuple[int, str | None]] = {}
         #: The file of each memory path that the model used, by the path
         #: that Imbi showed first for it.
         self.memory_files: dict[str, str] = {}
@@ -3508,7 +3509,8 @@ class TaskRun:
             for k, v in args.items()
             if k in _MEMORY_SCHEMA['properties'] and v is not None
         }
-        command |= {'path': path, 'version': self.memory_seen.get(path)}
+        version, file_id = self.memory_seen.get(path, (None, None))
+        command |= {'path': path, 'version': version, 'file_id': file_id}
         try:
             result = await self.api.memory(command)
         except api.Refused as err:
@@ -3532,7 +3534,12 @@ class TaskRun:
                 if result.get('version') is None:
                     self.memory_seen.pop(name, None)
                 else:
-                    self.memory_seen[name] = int(result['version'])
+                    # An older imbi-api gives no file_id: it checks the
+                    # version only.
+                    self.memory_seen[name] = (
+                        int(result['version']),
+                        result.get('file_id'),
+                    )
         text = str(result['text'])
         if command.get('command') in ('view', 'search'):
             text = safeguards.untrusted(text, 'memory')
