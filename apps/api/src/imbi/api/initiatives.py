@@ -76,8 +76,10 @@ _SELECT: typing.LiteralString = (
     ' WHERE d.organization_id = i.organization_id'
     ' AND d.initiative_id = i.id) AS depends_on'
     ' FROM tickets.initiatives AS i'
-    ' CROSS JOIN LATERAL (SELECT count(*) AS tickets,'
-    " count(*) FILTER (WHERE t.status <> 'closed') AS open_tickets,"
+    # The tickets of the PM agent do not count, but their cost does.
+    ' CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE NOT t.hidden)'
+    ' AS tickets, count(*) FILTER'
+    " (WHERE t.status <> 'closed' AND NOT t.hidden) AS open_tickets,"
     ' coalesce(sum(t.cost_total), 0) AS cost_total'
     ' FROM tickets.tickets AS t'
     ' WHERE t.organization_id = i.organization_id'
@@ -357,7 +359,7 @@ async def set_status(
             cursor = await conn.execute(
                 'SELECT count(*) FROM tickets.tickets'
                 ' WHERE organization_id = %s AND initiative_id = %s'
-                " AND status <> 'closed'",
+                " AND status <> 'closed' AND NOT hidden",
                 (org_id, current['id']),
             )
             (count,) = await cursor.fetchone() or (0,)
@@ -505,3 +507,35 @@ async def _event(
             pg_json.Jsonb(changes),
         ),
     )
+
+
+async def pm_agent(db: graph.Graph, org_id: str) -> Row | None:
+    """Return the PM agent row of the organization: ``agent_id`` and
+    ``paused``. None: it was never set."""
+    found = await _all(
+        db,
+        'SELECT agent_id, paused FROM tickets.pm_agents'
+        ' WHERE organization_id = %s',
+        (org_id,),
+    )
+    return found[0] if found else None
+
+
+async def set_pm_agent(
+    db: graph.Graph,
+    org_id: str,
+    agent_id: str | None,
+    paused: bool,
+    by: str,
+) -> None:
+    """Set the PM agent of the organization, and its pause."""
+    async with db.pool.connection() as conn:
+        await conn.execute(
+            'INSERT INTO tickets.pm_agents'
+            ' (organization_id, agent_id, paused, updated_by)'
+            ' VALUES (%s, %s, %s, %s) ON CONFLICT (organization_id)'
+            ' DO UPDATE SET agent_id = excluded.agent_id,'
+            ' paused = excluded.paused, updated_by = excluded.updated_by,'
+            ' updated_at = now()',
+            (org_id, agent_id, paused, by),
+        )

@@ -63,7 +63,7 @@ from .documents import (
 from .egress_destinations import egress_destinations_router
 from .environments import environments_router
 from .events import events_project_router
-from .initiatives import initiatives_router
+from .initiatives import initiatives_router, pm_agent_router
 from .integration_workflow_steps import integration_workflow_steps_router
 from .integrations import integrations_router
 from .link_definitions import link_definitions_router
@@ -431,6 +431,10 @@ org_router.include_router(
 org_router.include_router(
     memory_router,
     prefix='/memory',
+)
+org_router.include_router(
+    pm_agent_router,
+    prefix='/pm-agent',
 )
 org_router.include_router(
     swarms_router,
@@ -1310,6 +1314,7 @@ _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
     ('tickets', 'ticket_prefixes'),
     ('tickets', 'initiatives'),
     ('tickets', 'merge_checks'),
+    ('tickets', 'pm_agents'),
     ('tickets', 'deploy_approvals'),
     ('tickets', 'share_pools'),
     ('tickets', 'ticket_id_sequences'),

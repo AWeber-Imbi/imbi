@@ -51,6 +51,7 @@ OrgId = organizations.MemberOrgId
 Row = initiatives.Row
 
 initiatives_router = fastapi.APIRouter(tags=['Initiatives'])
+pm_agent_router = fastapi.APIRouter(tags=['Initiatives'])
 
 ReadAuth = typing.Annotated[
     permissions.AuthContext,
@@ -78,6 +79,9 @@ _PERSON_FIELDS = {
     'guidance': 'the guidance',
     'stages': 'the stages',
     'record_only': 'the setting that only records',
+    # The PM agent reads the notes: text from an agent would go into
+    # its prompt. The PM agent changes them by a proposal (ADR 0040).
+    'notes': 'the notes',
 }
 
 # --- Schemas -----------------------------------------------------------
@@ -291,6 +295,12 @@ class InitiativeWrite(pydantic.BaseModel):
         description='Imbi does not use the stages. It only records in the '
         'activity of each ticket where a fact would move it.',
     )
+    notes: _Text = pydantic.Field(
+        default='',
+        max_length=tickets_api.MAX_TEXT_LENGTH,
+        description='What the PM agent keeps from one wake to the next. '
+        'Data, not instructions.',
+    )
 
     @pydantic.field_validator('name')
     @classmethod
@@ -326,7 +336,8 @@ class Initiative(InitiativeWrite):
 
     id: uuid.UUID
     status: initiatives.Status
-    #: All the tickets, and those that are not closed.
+    #: All the tickets, and those that are not closed. The hidden
+    #: tickets of the PM agent are not in them.
     tickets: int
     open_tickets: int
     #: The cost of the agents that worked its tickets, in US dollars.
@@ -1124,3 +1135,60 @@ async def list_initiative_events(
     )
     response.headers['Link'] = build_link_header(request, following)
     return [InitiativeEvent.model_validate(event) for event in page]
+
+
+class PMAgent(pydantic.BaseModel):
+    """The PM agent of the organization (ADR 0040)."""
+
+    agent: _Slug | None = pydantic.Field(
+        default=None,
+        description='The slug of an agent of the org. Null: no PM agent. '
+        'An agent that was deleted shows as its id.',
+    )
+    paused: bool = pydantic.Field(
+        default=False,
+        description='The PM agent does not wake. Tickets keep moving by '
+        'the order of work and their processes.',
+    )
+
+
+@pm_agent_router.get('')
+async def get_pm_agent(org_id: OrgId, db: graph.Pool, _: ReadAuth) -> PMAgent:
+    """Return the PM agent of the organization and its pause."""
+    row = await initiatives.pm_agent(db, org_id)
+    if row is None:
+        return PMAgent()
+    agent: str | None = row['agent_id']
+    if agent is not None:
+        slugs = await agent_refs.slugs_by_id(db, org_id, {agent})
+        agent = slugs.get(agent, agent)
+    return PMAgent(agent=agent, paused=row['paused'])
+
+
+@pm_agent_router.put('')
+async def set_pm_agent(
+    org_id: OrgId, data: PMAgent, db: graph.Pool, auth: ReadAuth
+) -> PMAgent:
+    """Set the PM agent of the organization and its pause.
+
+    Raises:
+        403: The caller is not a person with ``initiative:weights``. The
+            PM agent and its pause are limits on agents (ADR 0040).
+        422: The agent is not in the org.
+
+    """
+    if auth.user is None:
+        raise fastapi.HTTPException(
+            status_code=403, detail='Only a person can change the PM agent'
+        )
+    _require(auth, 'initiative:weights', 'the PM agent')
+    agent_id = None
+    if data.agent is not None:
+        ids = await agent_refs.ids_by_slug(db, org_id, {data.agent})
+        if data.agent not in ids:
+            raise _unprocessable(f'Agent {data.agent!r} is not in the org')
+        agent_id = ids[data.agent]
+    await initiatives.set_pm_agent(
+        db, org_id, agent_id, data.paused, auth.principal_name
+    )
+    return data

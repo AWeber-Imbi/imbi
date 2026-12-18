@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { updateOrganization } from '@/api/endpoints'
+import { setPmAgent, updateOrganization } from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
 import type { Organization } from '@/types'
 
@@ -9,7 +9,12 @@ import { OrderOfWorkSettings } from '../OrderOfWorkSettings'
 const held = vi.hoisted(() => ({ weights: true }))
 
 // fallow-ignore-next-line unresolved-import
-vi.mock('@/api/endpoints', () => ({ updateOrganization: vi.fn() }))
+vi.mock('@/api/endpoints', () => ({
+  getPmAgent: vi.fn().mockResolvedValue({ agent: null, paused: false }),
+  listAgents: vi.fn().mockResolvedValue([]),
+  setPmAgent: vi.fn(),
+  updateOrganization: vi.fn(),
+}))
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
@@ -60,6 +65,19 @@ describe('OrderOfWorkSettings', () => {
       target: { value: '0' },
     })
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+  })
+
+  it('pauses the PM agent', async () => {
+    vi.mocked(setPmAgent).mockResolvedValue({ agent: null, paused: true })
+    render(<OrderOfWorkSettings />)
+    fireEvent.click(await screen.findByLabelText('Paused'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
+    await waitFor(() =>
+      expect(setPmAgent).toHaveBeenCalledWith('acme', {
+        agent: null,
+        paused: true,
+      }),
+    )
   })
 
   it('locks the weights without initiative:weights', () => {

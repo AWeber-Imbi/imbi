@@ -731,6 +731,9 @@ progress_note = "TEXT CHECK (char_length(progress_note) <= 120)"
 # The initiative of the ticket (ADR 0038). A ticket with a parent has
 # the initiative of its parent. NULL: no initiative.
 initiative_id = "UUID"
+# A ticket of the PM agent (ADR 0040). The ticket lists, To do, and
+# Waiting on Me do not show it. It opens from a direct link.
+hidden = "BOOLEAN NOT NULL DEFAULT FALSE"
 
 [tables.primary_key]
 columns = ["id"]
@@ -1181,6 +1184,8 @@ approval = "JSONB NOT NULL"
 stages = "JSONB NOT NULL DEFAULT '[]'"
 # Imbi only records the moves that it would make from facts.
 record_only = "BOOLEAN NOT NULL DEFAULT FALSE"
+# What the PM agent keeps from one wake to the next (ADR 0040).
+notes = "TEXT NOT NULL DEFAULT ''"
 created_by = "TEXT NOT NULL"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
@@ -1316,6 +1321,22 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"
 
 [tables.primary_key]
 columns = ["project_id", "environment", "sha", "team"]
+
+# The PM agent of each organization (ADR 0040). `agent_id` is the id of
+# an agent of the organization; NULL is no PM agent. When `paused`, the
+# PM agent does not wake.
+[[tables]]
+name = "pm_agents"
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+agent_id = "TEXT"
+paused = "BOOLEAN NOT NULL DEFAULT FALSE"
+updated_by = "TEXT NOT NULL"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"
+
+[tables.primary_key]
+columns = ["organization_id"]
 
 [[tables]]
 name = "merge_checks"

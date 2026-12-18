@@ -1382,6 +1382,7 @@ export interface IncidentView {
 }
 
 export type Initiative = Schemas['Initiative']
+export type PMAgent = Schemas['PMAgent']
 
 export type InitiativeEvent = Schemas['InitiativeEvent']
 
