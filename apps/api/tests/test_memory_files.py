@@ -71,6 +71,13 @@ class ParseTests(unittest.TestCase):
             datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC),
         )
 
+    def test_keeps_date_keys(self) -> None:
+        text = (
+            '---\ntype: A\ndescription: B\nx-history:\n'
+            '  2026-12-17: reviewed\n---\n'
+        )
+        self.assertEqual(files.parse(text)[0], text)
+
     def test_drops_the_keys_of_imbi(self) -> None:
         content, _ = files.parse(
             '---\ntype: A\nverified:\n- by: human:me\n  at: 2026-01-01\n'
@@ -103,6 +110,9 @@ class ParseTests(unittest.TestCase):
             + 'A' * 36
             + '"\nx-note: ordinary\n---\n',
             '---\ntype: A\ndescription: B\nx: {<<: {k: 1}, k: 2}\n---\n',
+            '---\ntype: A\ndescription: B\nx:\n  2026-12-17: "\\x67hp_'
+            + 'A' * 36
+            + '"\n---\n',
         ):
             with self.subTest(text=text), self.assertRaises(files.Invalid):
                 files.parse(text)

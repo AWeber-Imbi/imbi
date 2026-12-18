@@ -177,6 +177,16 @@ class _NoAliases(yaml.SafeLoader):
         return mapping
 
 
+def _pairs(value: typing.Any) -> typing.Any:
+    """Return the value with each mapping as a list of key and value
+    pairs. JSON cannot use a key such as a date."""
+    if isinstance(value, dict):
+        return [[_pairs(k), _pairs(v)] for k, v in value.items()]  # pyright: ignore[reportUnknownVariableType]
+    if isinstance(value, list):
+        return [_pairs(v) for v in value]  # pyright: ignore[reportUnknownVariableType]
+    return value
+
+
 def parse(content: str) -> tuple[str, Meta]:
     """Return the content as Imbi stores it, and its frontmatter.
 
@@ -227,7 +237,7 @@ def parse(content: str) -> tuple[str, Meta]:
     # The decoded frontmatter too, with the keys that Meta does not
     # read: YAML escapes can hide a credential.
     if found := redact.find_credential(content) or redact.find_credential(
-        json.dumps(values, default=str, ensure_ascii=False)
+        json.dumps(_pairs(values), default=str, ensure_ascii=False)
     ):
         raise Invalid(
             f'{found!r} looks like a credential, so nothing was saved. Do '
