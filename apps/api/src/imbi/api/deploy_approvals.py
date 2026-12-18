@@ -150,13 +150,17 @@ async def approve(
         conn.cursor(row_factory=rows.class_row(DeployApproval)) as cursor,
     ):
         await cursor.execute(
+            # The team time is from the clock of the API: an approval
+            # after it is never earlier, also when the clocks differ.
             'INSERT INTO tickets.deploy_approvals AS a (organization_id,'
             ' project_id, environment, sha, team, approved_by, reason,'
-            ' override) VALUES (%(org)s, %(project)s, %(environment)s,'
-            ' %(sha)s, %(team)s, %(approved_by)s, %(reason)s, %(override)s)'
+            ' override, created_at) VALUES (%(org)s, %(project)s,'
+            ' %(environment)s, %(sha)s, %(team)s, %(approved_by)s,'
+            ' %(reason)s, %(override)s, greatest(now(), %(since)s))'
             ' ON CONFLICT (project_id, environment, sha, team) DO UPDATE SET'
             ' approved_by = excluded.approved_by, reason = excluded.reason,'
-            ' override = excluded.override, created_at = now()'
+            ' override = excluded.override,'
+            ' created_at = excluded.created_at'
             ' WHERE a.created_at < %(since)s'
             ' RETURNING environment, sha, team, approved_by, reason,'
             ' override',

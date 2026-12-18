@@ -1,5 +1,6 @@
 """Tests for the approval of each deploy to an environment (J24)."""
 
+import datetime
 from unittest import mock
 
 import fastapi
@@ -96,6 +97,19 @@ class DeployApprovalTestCase(ProcessTestCase):
         self.assertEqual(await self.check(), SHA)
         response = await self.client.get(self.approvals_url())
         self.assertEqual(response.json()[0]['override'], False)
+
+    async def test_an_api_clock_ahead_still_counts(self) -> None:
+        ahead = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+            minutes=5
+        )
+        await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            ' SET e.approval_team_since = {ahead} RETURN e.slug AS slug',
+            {'ahead': ahead.isoformat()},
+            ['slug'],
+        )
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.check(), SHA)
 
     async def test_a_new_team_needs_a_new_approval(self) -> None:
         self.assertEqual(await self.approve(), 201)
