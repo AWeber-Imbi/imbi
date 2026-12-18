@@ -1289,11 +1289,13 @@ async def apply_document_update(
             ),
         )
 
-    if content_changed:
+    if text_changed:
         # A new version of a spec wakes the PM agent of its initiatives.
+        # A change of the tags only does not.
         await initiatives.wake_for_document(
-            db, document_id, title, new_version
+            db, org_slug, existing, title, new_version
         )
+    if content_changed:
         # Snapshot capture is best-effort and independent of the
         # response, so run it after the response instead of adding
         # ClickHouse latency (or outage stalls) to the save path.

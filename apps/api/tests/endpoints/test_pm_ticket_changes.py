@@ -263,7 +263,8 @@ class ChangeTests(PMTicketChangeTestCase):
 
 
 class DocumentWakeTests(PMTicketChangeTestCase):
-    async def test_a_new_version_of_a_spec_wakes_the_pm_agent(self) -> None:
+    async def spec(self) -> str:
+        """Make a spec of LEADS. Return the URL of the document."""
         self.permissions |= {
             'document:create',
             'document:read',
@@ -282,9 +283,34 @@ class DocumentWakeTests(PMTicketChangeTestCase):
             ['ok'],
         )
         await self.clear_wakes()
+        return f'/organizations/{self.org}/documents/{document}'
+
+    async def test_a_new_version_of_a_spec_wakes_the_pm_agent(self) -> None:
         response = await self.client.patch(
-            f'/organizations/{self.org}/documents/{document}',
+            await self.spec(),
             json=[{'op': 'replace', 'path': '/content', 'value': 'More.'}],
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(await self.wakes(), [['document.changed Spec v2']])
+
+    async def test_a_change_of_the_tags_only_does_not_wake(self) -> None:
+        url = await self.spec()
+        self.permissions |= {'tag:create'}
+        tag = await self.client.post(
+            f'/organizations/{self.org}/tags/', json={'name': 'Runbook'}
+        )
+        self.assertEqual(tag.status_code, 201, tag.text)
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (t:Tag {{slug: {slug}}})-[:BELONGS_TO]->'
+            '(:Organization {{slug: {org}}}) DETACH DELETE t RETURN 1 AS ok',
+            {'slug': 'runbook', 'org': self.org},
+            ['ok'],
+        )
+        response = await self.client.patch(
+            url,
+            json=[{'op': 'replace', 'path': '/tags', 'value': ['runbook']}],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['version'], 2)
+        self.assertEqual(await self.wakes(), [])

@@ -146,7 +146,12 @@ class TicketChange(_TicketAction):
     #: The short ids of the prerequisites to add, with commas between
     #: them. ponytail: the PM agent only adds prerequisites; a remove
     #: is a new field when it needs one.
-    prerequisites: str = ''
+    prerequisites: typing.Annotated[
+        list[ShortId],
+        pydantic.BeforeValidator(
+            lambda v: _split(v) if isinstance(v, str) else v
+        ),
+    ] = []
 
     @pydantic.model_validator(mode='after')
     def _some(self) -> typing.Self:
@@ -154,7 +159,7 @@ class TicketChange(_TicketAction):
             self.title
             or self.description
             or self.assignee
-            or _split(self.prerequisites)
+            or self.prerequisites
         ):
             raise ValueError('a change needs a field to change')
         return self
@@ -198,67 +203,71 @@ _ACTIONS: pydantic.TypeAdapter[Action] = pydantic.TypeAdapter(
 )
 
 
-_ON_TICKET = frozenset({'change_ticket', 'close_ticket', 'rank_ticket'})
-
-
-def _tickets_named(action: Row) -> set[str]:
+def _tickets_named(action: Action) -> set[str]:
     """The short ids of the tickets that a ticket action names, to look
     up."""
-    if action.get('action') not in _ON_TICKET:
+    if isinstance(action, NewTicket | LevelRecommendation):
         return set()
-    return {
-        _short_id(str(action[field]))
-        for field in ('ticket', 'after')
-        if action.get(field)
-    } | set(map(_short_id, _split(str(action.get('prerequisites') or ''))))
+    after = getattr(action, 'after', None)
+    prerequisites = getattr(action, 'prerequisites', [])
+    return {action.ticket, *prerequisites, *([after] if after else [])}
 
 
-def _refusal(
-    action: Row, initiative: Row | None, in_initiative: dict[str, str]
-) -> str | None:
-    """Why Imbi refuses the action, or None. ``in_initiative`` maps the
-    short ids of the tickets of the initiative that the actions name to
-    their origin kind."""
+def _parse(
+    action: Row, initiative: Row | None
+) -> tuple[Action | None, str | None]:
+    """The action as its model, or why Imbi refuses it before it looks
+    at any ticket."""
     kind = str(action.get('action'))
     if kind not in KINDS:
-        return (
+        return None, (
             f'{kind!r} is not an action of the PM agent. It cannot change '
             'an approval or a limit, pass a gate, answer a request, or act '
             'as a person (PRD section H)'
         )
     if initiative is None:
-        return 'The daily pass proposes nothing: a wake of one initiative does'
+        return None, (
+            'The daily pass proposes nothing: a wake of one initiative does'
+        )
     try:
-        new = _ACTIONS.validate_python(action)
+        return _ACTIONS.validate_python(action), None
     except pydantic.ValidationError as e:
-        return '; '.join(
+        return None, '; '.join(
             f'{".".join(map(str, error["loc"]))}: {error["msg"]}'
             for error in e.errors(include_url=False)
         )
+
+
+def _refusal(
+    new: Action, initiative: Row, named: dict[str, Row]
+) -> str | None:
+    """Why Imbi refuses the parsed action, or None. ``named`` maps the
+    short ids of the tickets of the initiative that the actions name to
+    their rows."""
     if isinstance(new, LevelRecommendation):
         return None
-    if not isinstance(new, NewTicket):
-        for short_id in _tickets_named(action):
-            if short_id not in in_initiative:
-                return f'The ticket {short_id} is not in the initiative'
-        assignee = getattr(new, 'assignee', None)
-        if assignee and '@' in assignee:
-            analysis = ticket_store.PM_ANALYSIS_ORIGIN
-            if in_initiative[new.ticket] == analysis:
-                return 'An analysis ticket goes to an agent'
-        elif assignee and initiative['waits_on']:
-            return WAITS_ON  # an agent assignee starts agent work
-        return None
-    if new.action == 'create_analysis_ticket' and (
-        new.assignee is None or '@' in new.assignee
-    ):
+    for short_id in _tickets_named(new):
+        if short_id not in named:
+            return f'The ticket {short_id} is not in the initiative'
+    if isinstance(new, NewTicket):
+        analysis = new.action == 'create_analysis_ticket'
+        # With no assignee, the ticket goes to a team of people.
+        assignee = new.assignee or '@'
+        starts_work = not analysis
+    else:
+        origin = named[new.ticket]['origin_kind']
+        analysis = origin == ticket_store.PM_ANALYSIS_ORIGIN
+        assignee = getattr(new, 'assignee', None) or ''
+        # A new agent assignee starts agent work.
+        starts_work = bool(assignee) and '@' not in assignee
+    if analysis and '@' in assignee:
         return 'An analysis ticket goes to an agent'
-    if new.action == 'create_analysis_ticket' and _split(new.projects):
+    if analysis and _split(getattr(new, 'projects', '')):
         # It skips the process, so it has no gates. With no projects,
         # the runner clones no repository and the agent gets no grant
         # that is scoped to a project.
         return 'An analysis ticket has no projects: it only reads'
-    if new.action == 'create_ticket' and initiative['waits_on']:
+    if starts_work and initiative['waits_on']:
         return WAITS_ON
     return None
 
@@ -290,18 +299,20 @@ async def _in_initiative(
     org_id: str,
     initiative_id: uuid.UUID | None,
     short_ids: set[str],
-) -> dict[str, str]:
-    """The short ids of ``short_ids`` that are tickets of the
-    initiative, each with its origin kind."""
+) -> dict[str, Row]:
+    """The tickets of ``short_ids`` that are tickets of the initiative,
+    by short id."""
     if initiative_id is None or not short_ids:
         return {}
-    cursor = await conn.execute(
-        'SELECT short_id, origin_kind FROM tickets.tickets'
-        ' WHERE organization_id = %s AND initiative_id = %s'
-        ' AND short_id = ANY(%s)',
-        (org_id, initiative_id, sorted(short_ids)),
-    )
-    return {row[0]: row[1] for row in await cursor.fetchall()}
+    async with conn.cursor(row_factory=rows.dict_row) as cursor:
+        await cursor.execute(
+            'SELECT t.*, '  # noqa: S608
+            + ticket_store.READ_COLUMNS
+            + ' FROM tickets.tickets AS t WHERE t.organization_id = %s'
+            ' AND t.initiative_id = %s AND t.short_id = ANY(%s)',
+            (org_id, initiative_id, sorted(short_ids)),
+        )
+        return {row['short_id']: row for row in await cursor.fetchall()}
 
 
 def _state(action: Row, refusal: str | None) -> str:
@@ -348,11 +359,12 @@ async def record(
         if not actions:
             return None
         initiative = await _initiative(conn, org_id, done.initiative_id)
+        parsed = [_parse(action, initiative) for action in actions]
         named = await _in_initiative(
             conn,
             org_id,
             done.initiative_id,
-            set[str]().union(*map(_tickets_named, actions)),
+            set[str]().union(*(_tickets_named(n) for n, _ in parsed if n)),
         )
         checked = [
             {
@@ -361,8 +373,12 @@ async def record(
                 'reason': reason,
                 'ticket': None,
             }
-            for action in actions
-            for reason in [_refusal(action, initiative, named)]
+            for action, (new, why) in zip(actions, parsed, strict=True)
+            for reason in [
+                why
+                if new is None or initiative is None
+                else _refusal(new, initiative, named)
+            ]
         ]
         pending = any(item['state'] == 'pending' for item in checked)
         status = (
@@ -484,21 +500,38 @@ async def apply(
     ``pending`` in an applied proposal; the idempotency keys make a retry
     safe if one is added (#1620).
     """
+    actions: list[Row] = proposal['actions']
+    # A recommendation is never pending, so each pending action makes or
+    # changes a ticket.
+    pending = {
+        index: action
+        for index, item in enumerate(actions)
+        if item['state'] == 'pending'
+        for action in [_ACTIONS.validate_python(item['action'])]
+        if isinstance(action, NewTicket | _TicketAction)
+    }
+    # The check again: a decision can come after the initiative starts
+    # to wait, or after a ticket moves to another initiative.
+    # ponytail: no lock between this check and the writes; a ticket
+    # that moves in that window is changed. Lock the rows if it matters.
     async with db.pool.connection() as conn:
         initiative = await _initiative(conn, org_id, proposal['initiative_id'])
+        named = await _in_initiative(
+            conn,
+            org_id,
+            proposal['initiative_id'],
+            set[str]().union(*map(_tickets_named, pending.values())),
+        )
     if initiative is None:  # pragma: no cover - the rows go with it
         return proposal
-    actions: list[Row] = proposal['actions']
     made: dict[int, str] = {}
-    for index, item in enumerate(actions):
-        if item['state'] != 'pending':
-            continue
+    for index, action in pending.items():
+        item = actions[index]
         if index in cleared:
             item['state'] = 'cleared'
-        elif reason := await _recheck(db, org_id, initiative, item):
+        elif reason := _refusal(action, initiative, named):
             item.update(state='refused', reason=reason)
         else:
-            action = _ACTIONS.validate_python(item['action'])
             try:
                 if isinstance(action, NewTicket):
                     made[index] = item['ticket'] = await _make(
@@ -511,32 +544,21 @@ async def apply(
                         action,
                         made,
                     )
-                elif not isinstance(action, LevelRecommendation):
+                else:
                     await _on_ticket(
-                        db, store, org_slug, org_id, proposal, item, action
+                        db,
+                        store,
+                        org_slug,
+                        named[action.ticket],
+                        proposal,
+                        item,
+                        action,
                     )
                 item['state'] = 'applied'
             except _Failed as e:
                 item.update(state='failed', reason=str(e))
         proposal = await _save(db, org_id, proposal, actions)
     return proposal
-
-
-async def _recheck(
-    db: graph.Graph, org_id: str, initiative: Row, item: Row
-) -> str | None:
-    """Check the action again before it applies: a decision can come
-    after the initiative starts to wait, or after a ticket moves to
-    another initiative.
-
-    ponytail: no lock between this check and the write; a ticket that
-    moves in that window is changed. Lock the ticket row if it matters.
-    """
-    async with db.pool.connection() as conn:
-        named = await _in_initiative(
-            conn, org_id, initiative['id'], _tickets_named(item['action'])
-        )
-    return _refusal(item['action'], initiative, named)
 
 
 async def _save(
@@ -699,33 +721,48 @@ async def _on_ticket(
     db: graph.Graph,
     store: tickets.TicketStore,
     org_slug: str,
-    org_id: str,
+    task: Row,
     proposal: Row,
     item: Row,
-    action: TicketChange | TicketClose | TicketRank,
+    action: _TicketAction,
 ) -> None:
-    """Apply a change, a close, or a rank of a ticket. Record each value
+    """Apply a change, a close, or a rank of ``task``. Record each value
     before and after in ``item['changes']`` as it changes, so that a
     later failure does not hide a change that was made (PRD F7)."""
     item['ticket'] = short_id = action.ticket
-    task = await store.get(org_id, short_id)
-    if task is None:
-        raise _Failed(f'The ticket {short_id} is gone')
     changes: Row = {}
     item['changes'] = changes
     actor = _actor(proposal)
     with _failures(short_id):
         if isinstance(action, TicketRank):
-            await store.rank(org_id, short_id, action.after, actor)
+            await _rank(store, task, action.after, actor)
             changes['rank'] = {
                 'from': task['backlog_rank'],
                 'to': f'after {action.after}' if action.after else 'first',
             }
-        elif isinstance(action, TicketClose):
+        elif isinstance(action, TicketChange):
+            await _change(db, store, org_slug, task, action, actor, changes)
+        else:
             await _close(store, task, action.reason, actor)
             changes['status'] = {'from': task['status'], 'to': 'closed'}
-        else:
-            await _change(db, store, org_slug, task, action, actor, changes)
+
+
+async def _rank(
+    store: tickets.TicketStore,
+    task: Row,
+    after: str | None,
+    actor: tickets.Actor,
+) -> None:
+    """Rank the ticket, with the message of the rank route when ``after``
+    is not in the backlog."""
+    try:
+        await store.rank(
+            task['organization_id'], task['short_id'], after, actor
+        )
+    except tickets.TaskNotFound as e:
+        if after is None or str(e) != after:
+            raise
+        raise _Failed(f'{after!r} is not in the backlog') from e
 
 
 async def _close(
@@ -781,9 +818,11 @@ async def _change(
             'from': task['assignee'] or task['agent_id'],
             'to': action.assignee,
         }
-    for prerequisite in _split(action.prerequisites):
-        if await store.add_dependency(
-            org_id, short_id, _short_id(prerequisite), actor
-        ):
+    for prerequisite in action.prerequisites:
+        with tickets_api.relation_errors():
+            added = await store.add_dependency(
+                org_id, short_id, prerequisite, actor
+            )
+        if added:
             changes.setdefault('prerequisites', {'from': None, 'to': []})
-            changes['prerequisites']['to'].append(_short_id(prerequisite))
+            changes['prerequisites']['to'].append(prerequisite)

@@ -154,42 +154,42 @@ async def documents(
     return graph.parse_agtype(found[0]['documents']) if found else []
 
 
-_DOCUMENT_INITIATIVES: typing.LiteralString = """
-MATCH (d:Document {{id: {id}}})
-OPTIONAL MATCH (d)-[:ATTACHED_TO]->(a:Initiative)
-WITH d, collect(CASE WHEN a IS NOT NULL THEN a.id END) AS own
-OPTIONAL MATCH (d)-[:LINKED_TO]->(l:Initiative)
-WITH own, collect(CASE WHEN l IS NOT NULL THEN l.id END) AS linked
-RETURN own + linked AS ids
-"""
+_ORG_ID: typing.LiteralString = (
+    'MATCH (o:Organization {{slug: {slug}}}) RETURN o.id AS id'
+)
 
 
 async def wake_for_document(
-    db: graph.Graph, document_id: str, title: str, version: int
+    db: graph.Graph, org_slug: str, document: Row, title: str, version: int
 ) -> None:
-    """Wake the PM agent for each initiative that the document is
+    """Wake the PM agent for each initiative that ``document`` is
     attached or linked to: a new version of a spec (plan 3.3).
+    ``document`` is the document before the change, as
+    ``fetch_document`` returns it.
 
     ponytail: the wake commits after the graph write of the version, not
     with it. A crash between the two loses one wake; the daily pass
     still sees the initiative.
     """
-    found = await db.execute(
-        _DOCUMENT_INITIATIVES, {'id': document_id}, ['ids']
-    )
-    ids = (
-        [i for i in graph.parse_agtype(found[0]['ids']) if i] if found else []
-    )
-    if not ids:
+    linked: list[typing.Any] = document.get('initiatives') or []
+    keys = [str(i.key) for i in linked]
+    attached: Row = document.get('attached_to') or {}
+    if attached.get('kind') == 'initiative':
+        keys.append(str(attached['id']))
+    if not keys:
         return
+    found = await db.execute(_ORG_ID, {'slug': org_slug}, ['id'])
+    if not found:  # pragma: no cover - the document is in the org
+        return
+    org_id = str(graph.parse_agtype(found[0]['id']))
     reason = f'document.changed {_title(title)} v{version}'
     async with db.pool.connection() as conn:
         cursor = await conn.execute(
-            'SELECT organization_id, id FROM tickets.initiatives'
-            ' WHERE id::text = ANY(%s)',
-            (ids,),
+            'SELECT id FROM tickets.initiatives'
+            ' WHERE organization_id = %s AND key = ANY(%s)',
+            (org_id, keys),
         )
-        for org_id, initiative_id in await cursor.fetchall():
+        for (initiative_id,) in await cursor.fetchall():
             await wakes.wake(conn, org_id, initiative_id, reason)
 
 
