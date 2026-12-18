@@ -61,19 +61,20 @@ async def start(
     agent_id: str,
     people: frozenset[str],
     project_ids: list[str],
+    team_id: str | None,
     speaker: str | None,
 ) -> Session:
     """Return what the agent can read and write on a ticket."""
     if speaker:
         people |= {speaker}
+    team_ids = set(await teams.owner_ids(db, org_id, project_ids))
+    if team_id:
+        team_ids.add(team_id)
     own = f'agents/{agent_id}/'
     folders = (
         *(f'people/{email}/' for email in sorted(people)),
         *(f'projects/{id_}/' for id_ in project_ids),
-        *(
-            f'teams/{id_}/'
-            for id_ in sorted(await teams.owner_ids(db, org_id, project_ids))
-        ),
+        *(f'teams/{id_}/' for id_ in sorted(team_ids)),
         'org/',
         own,
     )

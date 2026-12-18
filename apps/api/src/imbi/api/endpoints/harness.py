@@ -2272,6 +2272,7 @@ async def _memory_session(
             {task['owner'], *ticket_store.effective_roles(task).values()}
         ),
         project_ids=[p['project_id'] for p in task['projects']],
+        team_id=task['team_id'],
         speaker=None if outside else await store.speaker(task),
     )
 

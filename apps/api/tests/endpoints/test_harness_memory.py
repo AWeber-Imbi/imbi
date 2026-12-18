@@ -201,6 +201,30 @@ class HarnessMemoryTests(test_harness.RunnerTestCase):
         await self.turn_on(read=[f'projects/{gone}/'])
         self.assertNotIn('Other project.', (await self.call('GET'))['text'])
 
+    async def test_block_has_the_team_of_the_ticket(self) -> None:
+        team = f'team-{uuid.uuid4().hex[:8]}'
+        await self.graph.execute(
+            'MATCH (o:Organization {{id: {org}}})'
+            ' CREATE (t:Team {{id: {team}, slug: {team}, name: {team}}})'
+            ' CREATE (t)-[:BELONGS_TO]->(o) RETURN t.id AS id',
+            {'org': self.org, 'team': team},
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (t:Team {{id: {id}}}) DETACH DELETE t RETURN 1 AS ok',
+            {'id': team},
+            ['ok'],
+        )
+        await self.person(f'teams/{team}/a.md', text(description='Team.'))
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET team_id = %s'
+                ' WHERE organization_id = %s',
+                (team, self.org),
+            )
+        self.assertIn('[A](a.md) - Team.', (await self.call('GET'))['text'])
+
     async def test_block_cuts_indexes_first(self) -> None:
         await self.person(self.preferences, text('Short days.'))
         for n in range(5):
