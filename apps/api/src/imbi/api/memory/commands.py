@@ -97,8 +97,10 @@ async def _readable(db: graph.Graph, access: Access, path: str) -> list[str]:
 
 async def _writable(
     db: graph.Graph, access: Access, path: str
-) -> memory.Author:
-    """Return the author of an edit of the file.
+) -> tuple[memory.Author, str]:
+    """Return the author of an edit of the file, and the path to edit:
+    the one that was checked, with the id of its subject, so that a
+    rename after the check cannot change the file.
 
     Raises:
         files.Invalid: The agent cannot edit it.
@@ -111,11 +113,11 @@ async def _writable(
                 'Only the words of that person in the current turn can go'
                 ' to their preferences.md'
             )
-        return access.author._replace(trust='person')
+        return access.author._replace(trust='person'), path
     stored, _ = await subjects.resolve(db, access.org_id, path)
     if not files.contains(access.write, stored):
         raise files.Invalid(f'You cannot write to {path}')
-    return access.author
+    return access.author, stored
 
 
 async def _view(db: graph.Graph, access: Access, command: Command) -> Result:
@@ -124,7 +126,9 @@ async def _view(db: graph.Graph, access: Access, command: Command) -> Result:
     if not path.endswith('.md'):
         rows = await memory.listing(db, access.org_id, folders)
         return Result(text=memory.index('', rows))
-    row = await memory.read(db, access.org_id, path)
+    # The checked path, with the id: a rename after the check cannot
+    # change the file.
+    row = await memory.read(db, access.org_id, folders[0])
     if row is None:
         raise files.Invalid(f'There is no file {path}')
     trust: list[str] = row['line_trust']
@@ -233,10 +237,8 @@ async def _write(
     version: int | None,
     added: str = '',
 ) -> Result:
-    author = await _writable(db, access, command.path)
-    row = await memory.edit(
-        db, access.org_id, command.path, change, author, version
-    )
+    author, path = await _writable(db, access, command.path)
+    row = await memory.edit(db, access.org_id, path, change, author, version)
     if row is None:
         return Result(text=f'Deleted {command.path}.', path=command.path)
     text = f'Saved {row["path"]}.'
