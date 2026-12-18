@@ -740,6 +740,8 @@ class RegistryTestCase(unittest.TestCase):
                 'get_ticket',
                 'update_ticket',
                 'create_ticket',
+                'memory_read',
+                'memory_edit',
                 'deploy',
                 'release',
                 'rollback',

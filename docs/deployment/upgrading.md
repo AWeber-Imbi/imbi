@@ -137,6 +137,8 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 9. Deploy imbi-api before the new agent runner image. An agent uses
    memory only when its settings turn it on. See
    [Memory](../admin/agents.md#memory).
+10. Deploy imbi-api before imbi-workflows. The engine runs the new
+    `memory_read` and `memory_edit` steps through imbi-api.
 
 ## 2.87.0
 

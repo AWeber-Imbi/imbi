@@ -114,7 +114,7 @@ the agent:
 - `person`: the person the file is about wrote it, directly or through
   an agent that relays their words.
 - `member`: another person in the organization, or a workflow run that
-  a person started.
+  a person started, when the step's text is literal in the workflow.
 - `agent`: an agent wrote it from its own work.
 - `external`: it came from a webhook run or other outside text.
 
@@ -166,10 +166,12 @@ takes effect. The agent decides whether to merge the two.
 
 - Two workflow steps, `memory_read` (a file, a listing, or a search)
   and `memory_edit` (the same commands as the tool). A run that a
-  person started writes with trust `member`; a webhook run writes with
-  `external`.
+  person started writes with trust `member` when the step's text is
+  literal; templated text and all other runs write with `external`.
 - A tool for the Slack bot's assistant. "Remember that I am out
-  Friday" edits the speaker's own folder with trust `person`.
+  Friday" edits the speaker's own folder with trust `person`. The bot
+  and the assistant already get a tool for each imbi-api operation, as
+  the person who asks, so the memory API is this tool.
 - A Memory tab on every person, project, team, and organization page:
   the files, edit in place, the history with the author and trust of
   each revision, and revert.

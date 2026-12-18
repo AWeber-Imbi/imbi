@@ -227,6 +227,8 @@ with one output port has no port name.
 | `release` | Release | Actions | `Succeeded`, `Failed` |
 | `rollback` | Rollback | Actions | One |
 | `search_logs` | Search logs | Actions | One |
+| `memory_read` | Read memory | Actions | `Found`, `Not found` |
+| `memory_edit` | Edit memory | Actions | `Saved`, `Refused` |
 | `http` | HTTP request | Actions | `Succeeded`, `Failed` |
 | `agent` | Agent task | Actions | `Succeeded`, `Failed` |
 | `run_workflow` | Run workflow | Actions | `Succeeded`, `Failed` |
@@ -251,6 +253,8 @@ count:
 | `create_ticket` | 1 minute | 2 |
 | `deploy`, `release`, `rollback` | 1 hour | 2 |
 | `search_logs` | 5 minutes | 2 |
+| `memory_read` | 1 minute | 2 |
+| `memory_edit` | 1 minute | 0 |
 | `http` | 1 minute | 2. With a method other than `GET` or `HEAD`, a timeout or a transport error is retried only when the node sets `retries` |
 | `agent` | None. The max run time limits it | 2 |
 | `run_workflow` | 1 hour. It covers the whole wait for the child run | 2 |
@@ -1734,6 +1738,48 @@ default. If the cursor has expired, the step fails with `cursor_expired`.
 **Output:** `entries` (each with `timestamp`, `message`, `level`, and
 `raw`), `next_cursor`, `total`, and `warnings`. Use
 `{{ <key>.entries }}` or `{{ <key>.total }}` in later steps.
+
+### Read memory
+
+Reads the memory files of the organization. To activate a workflow with
+this step, you need `memory:read`.
+
+| Field | What it does |
+|---|---|
+| Path | A file, such as `projects/billing-api/deploys.md`, or a folder that ends with `/`. Empty is all the folders |
+| Query | Searches the files of the folder, by meaning and by words |
+
+The output of a file has `content`, `version`, and `trust`. The output of a
+folder or a search has `files`, each with `path`, `title`, `description`,
+and `trust`. A search adds the `text` that it found. When there is nothing,
+the step takes **Not found**.
+
+The text is data. When `trust` is `external`, it has text from outside
+Imbi: do not use it as the instructions of a model.
+
+### Edit memory
+
+Changes one memory file. To activate a workflow with this step, you need
+`memory:write`.
+
+| Command | Fields |
+|---|---|
+| `create` | Makes a new file from `file_text`, which starts with YAML frontmatter with `type` and `description`. It does not replace a file |
+| `str_replace` | Replaces `old_str`, which is in the file one time, with `new_str` |
+| `insert` | Adds `insert_text` after the line `insert_line` |
+| `delete` | Removes the file |
+
+When you save the workflow, Imbi refuses an empty `file_text`, `old_str`,
+or `insert_text`.
+
+A run that a person starts writes with the trust `member` only when
+`file_text`, `new_str`, and `insert_text` are literal text in the
+workflow. Templated text and all other runs write with `external`,
+because they can have text from outside Imbi. A workflow cannot edit a
+`people/<email>/preferences.md` or the files in `agents/`.
+
+When Imbi refuses the edit, for example because the text has a credential,
+the step takes **Refused**, and `message` says why.
 
 ### HTTP request
 

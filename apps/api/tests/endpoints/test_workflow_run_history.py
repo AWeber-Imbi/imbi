@@ -566,7 +566,8 @@ class OrgRunsTestCase(RunHistoryTestCase):
 
         async def reader() -> permissions.AuthContext:
             auth = await user_auth()
-            auth.permissions.add('ticket:read')
+            # A run list hides error text without memory:read.
+            auth.permissions.update({'ticket:read', 'memory:read'})
             return auth
 
         overrides[permissions.get_current_user] = reader
@@ -603,7 +604,8 @@ class OrgRunsTestCase(RunHistoryTestCase):
 
         async def reader() -> permissions.AuthContext:
             auth = await user_auth()
-            auth.permissions.add('ticket:read')
+            # A run list hides error text without memory:read.
+            auth.permissions.update({'ticket:read', 'memory:read'})
             return auth
 
         overrides[permissions.get_current_user] = reader
@@ -793,7 +795,8 @@ class OrgRunsTestCase(RunHistoryTestCase):
 
         async def reader() -> permissions.AuthContext:
             auth = await user_auth()
-            auth.permissions.add('ticket:read')
+            # A run list hides error text without memory:read.
+            auth.permissions.update({'ticket:read', 'memory:read'})
             return auth
 
         overrides[permissions.get_current_user] = reader

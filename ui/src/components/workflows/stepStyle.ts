@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Bot,
   BrainCircuit,
   Clock,
@@ -38,6 +39,8 @@ const ICONS: Record<string, LucideIcon> = {
   http: Globe,
   llm_call: BrainCircuit,
   manual: Play,
+  memory_edit: BookOpen,
+  memory_read: BookOpen,
   model_decision: Sparkles,
   release: Tag,
   rollback: RotateCcw,
@@ -76,6 +79,7 @@ export const PURPOSES = [
     label: 'Tickets',
     types: ['assign_ticket', 'create_ticket', 'get_ticket', 'update_ticket'],
   },
+  { label: 'Memory', types: ['memory_edit', 'memory_read'] },
   { label: 'Notify', types: ['email', 'slack'] },
   { label: 'Deploy and release', types: ['deploy', 'release', 'rollback'] },
   { label: 'Observe', types: ['search_logs'] },

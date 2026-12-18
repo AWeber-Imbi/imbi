@@ -9978,7 +9978,8 @@ export interface paths {
          *     ``output``. For a run that a closed task started or that has an
          *     agent step, only a caller who can read agent tasks
          *     (``ticket:read``) gets the step ``input`` and ``output``, the
-         *     dedupe key, and the ticket attributes of the payload.
+         *     dedupe key, and the ticket attributes of the payload. For a run
+         *     with a memory step, the caller also needs ``memory:read``.
          *
          *     Raises:
          *         404: No such workflow or run.
@@ -10167,6 +10168,61 @@ export interface paths {
          *         503: ``pull_requests_unavailable``: ClickHouse did not answer.
          */
         post: operations["get_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__get_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/memory-read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read Step Memory
+         * @description Read memory for a running memory_read step. Engine only.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a running memory_read step.
+         *         422: ``memory_not_found``: no such file or folder, or the search
+         *             found nothing.
+         */
+        post: operations["read_step_memory_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__memory_read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/memory-edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit Step Memory
+         * @description Edit memory for a running memory_edit step. Engine only.
+         *
+         *     A repeat with the same ``Idempotency-Key`` returns the first result
+         *     and changes nothing.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a running memory_edit step, or a call with
+         *             this key did not finish (``outcome_unknown``).
+         *         422: ``memory_refused``: the edit is not valid.
+         */
+        post: operations["edit_step_memory_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__memory_edit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11103,6 +11159,10 @@ export interface paths {
         /**
          * List Memory
          * @description List the memory files of a folder, with its index.
+         *
+         *     Memory is what Imbi remembers about people (``people/<email>/``),
+         *     projects (``projects/<slug>/``), teams (``teams/<slug>/``), and the
+         *     organization (``org/``).
          */
         get: operations["list_memory_api_organizations__org_slug__memory__get"];
         put?: never;
@@ -11140,6 +11200,17 @@ export interface paths {
         /**
          * Write Memory File
          * @description Create a memory file, or replace its content.
+         *
+         *     Use this when a person asks you to remember something, for example
+         *     "remember that I am out Friday". What is about that person goes in
+         *     ``people/<email>/``, and how to contact them goes in
+         *     ``people/<email>/preferences.md``. List the folder first, and add to
+         *     the file for the topic before you make a new one.
+         *
+         *     The content starts with YAML frontmatter between ``---`` lines, with
+         *     ``type`` (such as ``Reference``, ``Playbook``, or ``Preference``) and
+         *     ``description`` (one sentence). A line that ends with
+         *     ``(until 2027-01-31)`` is removed after that date.
          *
          *     Do not write secrets: an edit with text that looks like a credential
          *     is refused.
@@ -20991,6 +21062,22 @@ export interface components {
             slug: string;
             /** Label */
             label: string;
+        };
+        /**
+         * File
+         * @description A file of a folder, or a part of a file that a search found.
+         */
+        File: {
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /** Description */
+            description: string;
+            /** Trust */
+            trust: string;
+            /** Text */
+            text?: string | null;
         };
         /**
          * FilterableAttribute
@@ -32635,6 +32722,31 @@ export interface components {
             result?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** Output */
+        imbi__common__workflows__registry__memory_edit__Output: {
+            /** Path */
+            path: string;
+            /** Version */
+            version?: number | null;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+        };
+        /** Output */
+        imbi__common__workflows__registry__memory_read__Output: {
+            /** Path */
+            path: string;
+            /** Content */
+            content?: string | null;
+            /** Version */
+            version?: number | null;
+            /** Trust */
+            trust?: string | null;
+            /** Files */
+            files?: components["schemas"]["File"][];
         };
         /** Output */
         imbi__common__workflows__registry__script__Output: {
@@ -49408,6 +49520,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["imbi__common__workflows__registry__get_ticket__Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    read_step_memory_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__memory_read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                run_id: string;
+                node_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["imbi__common__workflows__registry__memory_read__Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    edit_step_memory_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__memory_edit_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                slug: string;
+                run_id: string;
+                node_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["imbi__common__workflows__registry__memory_edit__Output"];
                 };
             };
             /** @description Validation Error */

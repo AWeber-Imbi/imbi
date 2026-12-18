@@ -255,6 +255,13 @@ with the matching projects, and applies the change only after you
 confirm in the thread. If the matches change between the reply and your
 confirmation, nothing changes and the bot asks again.
 
+Ask the bot to remember something, for example: "@imbi remember that I am
+out Friday". It writes to your own [memory](../GLOSSARY.md#memory) folder, as you,
+so agents and workflows can read it. Without `memory:write`, you can edit
+only your own `people/<email>/preferences.md`. The other files in your
+folder need `memory:write`. If you do not have it, Imbi refuses (403)
+when the bot saves a topic file.
+
 The bot also has the tools of each enabled MCP server at
 **Admin > &lt;Org&gt; Admin > MCP Servers**, the same as the
 assistant. See

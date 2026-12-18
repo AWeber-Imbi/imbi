@@ -66,6 +66,7 @@ from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import (
     http_calls,
     manual,
+    memory_steps,
     ticket_steps,
     ticket_trigger,
 )
@@ -83,6 +84,8 @@ from imbi.common.workflows.registry import create_ticket as create_step
 from imbi.common.workflows.registry import email as email_step
 from imbi.common.workflows.registry import get_ticket as get_step
 from imbi.common.workflows.registry import http as http_step
+from imbi.common.workflows.registry import memory_edit as edit_memory_step
+from imbi.common.workflows.registry import memory_read as read_memory_step
 from imbi.common.workflows.registry import run_swarm as run_swarm_step
 from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import slack as slack_step
@@ -1073,6 +1076,18 @@ _TICKET_STEPS = frozenset(
 )
 
 
+#: The step types whose input or output holds memory content.
+_MEMORY_STEPS = frozenset(
+    {read_memory_step.STEP.type, edit_memory_step.STEP.type}
+)
+
+
+def _can_read_memory(auth: permissions.AuthContext) -> bool:
+    return auth.is_admin or common_permissions.holds(
+        'memory:read', auth.permissions
+    )
+
+
 def _without_ticket(output: dict[str, typing.Any]) -> dict[str, typing.Any]:
     return {k: v for k, v in output.items() if k in _TICKET_PAYLOAD_PUBLIC}
 
@@ -1110,6 +1125,12 @@ def _run_for(
     without ``steps`` cannot show the content of an agent step. The
     run error can, and a list cannot see the agent steps, so a list
     keeps only the code of the run error of each run.
+
+    A run with a ``memory_read`` or ``memory_edit`` step holds memory
+    content: for a caller without ``memory:read``, remove the same
+    values. The payload stays, because it comes from the trigger. A
+    list cannot see the memory steps, so for such a caller a list
+    keeps only the code of the run error of each run.
     """
     found = list(steps or [])
     from_task = run['origin_kind'] in (
@@ -1127,15 +1148,27 @@ def _run_for(
         or child
         or any(s['node_type'] in _TICKET_STEPS for s in found)
     )
-    if _can_read_tasks(auth) or (steps is not None and not task_content):
-        return run if steps is None else {**run, 'steps': found}
+    can_read_tasks = _can_read_tasks(auth)
+    memory_content = not _can_read_memory(auth) and any(
+        s['node_type'] in _MEMORY_STEPS for s in found
+    )
+    if not memory_content and (
+        can_read_tasks or (steps is not None and not task_content)
+    ):
+        if steps is not None:
+            return {**run, 'steps': found}
+        # A list cannot see the memory steps: keep only the code of the
+        # run error for a caller without memory:read.
+        if _can_read_memory(auth):
+            return run
+        return {**run, 'error': _error_code(run['error'])}
     hidden = {**run, 'error': _error_code(run['error'])}
-    if not task_content:
+    if not task_content and not memory_content:
         return hidden
     hidden |= {'dedupe_key': None, 'concurrency_key': None}
-    if from_task:
+    if from_task and not can_read_tasks:
         hidden['payload'] = _without_ticket(run['payload'])
-    elif child:
+    elif child and not can_read_tasks:
         hidden['payload'] = {}
     if steps is not None:
         hidden['steps'] = [
@@ -1424,7 +1457,8 @@ async def get_run(
     ``output``. For a run that a closed task started or that has an
     agent step, only a caller who can read agent tasks
     (``ticket:read``) gets the step ``input`` and ``output``, the
-    dedupe key, and the ticket attributes of the payload.
+    dedupe key, and the ticket attributes of the payload. For a run
+    with a memory step, the caller also needs ``memory:read``.
 
     Raises:
         404: No such workflow or run.
@@ -1611,7 +1645,8 @@ async def count_org_runs(
             )
         except Exception:
             LOGGER.exception('Could not read archived failed steps')
-    task_content = _can_read_tasks(auth)
+    # The counts cannot see the memory steps of a run.
+    task_content = _can_read_tasks(auth) and _can_read_memory(auth)
     groups: dict[tuple[typing.Any, ...], dict[str, typing.Any]] = {}
     for row in found:
         archived_id = row.pop('archived_id')
@@ -1728,7 +1763,8 @@ async def _with_failures(
     steps |= {
         str(r['id']): r['failed_step'] for r in found if r['failed_step']
     }
-    task_content = _can_read_tasks(auth)
+    # A list cannot see the memory steps of a run.
+    task_content = _can_read_tasks(auth) and _can_read_memory(auth)
     return [
         {
             **_run_for(auth, r),
@@ -2410,6 +2446,91 @@ async def get_step_ticket(
         )
     params = get_step.Params.model_validate(step['input'])
     return await ticket_steps.read(db, tasks, org_id, params.ticket)
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/memory-read',
+    response_model=read_memory_step.Output,
+)
+async def read_step_memory(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    _auth: EngineAuth,
+) -> dict[str, typing.Any]:
+    """Read memory for a running memory_read step. Engine only.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a running memory_read step.
+        422: ``memory_not_found``: no such file or folder, or the search
+            found nothing.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != read_memory_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running memory_read step',
+        )
+    params = read_memory_step.Params.model_validate(step['input'])
+    return await memory_steps.read(db, org_id, params)
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/memory-edit',
+    response_model=edit_memory_step.Output,
+)
+async def edit_step_memory(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    auth: EngineAuth,
+    idempotency_key: IdempotencyKey,
+) -> dict[str, typing.Any]:
+    """Edit memory for a running memory_edit step. Engine only.
+
+    A repeat with the same ``Idempotency-Key`` returns the first result
+    and changes nothing.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a running memory_edit step, or a call with
+            this key did not finish (``outcome_unknown``).
+        422: ``memory_refused``: the edit is not valid.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != edit_memory_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running memory_edit step',
+        )
+    params = edit_memory_step.Params.model_validate(step['input'])
+    run = await _run(runs, await _workflow(store, org_id, slug), run_id)
+    # A person writes the text only when it is literal in the workflow.
+    raw = await _pinned_params(store, org_id, slug, run, step)
+    literal = run['origin_kind'] == 'human' and not any(
+        _is_template(str(raw.get(field) or ''))
+        for field in ('file_text', 'new_str', 'insert_text')
+    )
+
+    async def call() -> dict[str, typing.Any]:
+        return await memory_steps.edit(
+            db, org_id, slug, run, params, literal=literal
+        )
+
+    return await runs.once(
+        auth.principal_name, 'step-memory-edit', idempotency_key, call
+    )
 
 
 @workflow_runs_router.post(
