@@ -395,16 +395,24 @@ class PlatformTests(MemoryTestCase):
     async def test_search_reindex(self) -> None:
         await self.made('org/a.md')
         async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT id::text FROM memory.files WHERE organization_id = %s',
+                (self.org,),
+            )
+            (file_id,) = await cursor.fetchone() or ('',)
             await conn.execute(
-                "DELETE FROM public.embeddings WHERE node_label = 'MemoryFile'"
+                'DELETE FROM public.embeddings'
+                " WHERE node_label = 'MemoryFile'"
+                " AND split_part(node_id, '@', 1) = %s",
+                (file_id,),
             )
         self.assertEqual(await self.found('search', q='Text'), [])
         items = [
             item
             for item in await operations.enumerate_embeddable_nodes(self.graph)
-            if item.startswith('MemoryFile')
+            if item.startswith('MemoryFile') and item.endswith(file_id)
         ]
-        self.assertTrue(items)
+        self.assertEqual(len(items), 1)
         for item in items:
             await operations.execute_search_reindex(
                 self.graph, mock.Mock(), item, ctx=mock.Mock()
