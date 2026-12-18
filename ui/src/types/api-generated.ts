@@ -10032,23 +10032,33 @@ export interface paths {
          *             ``invalid_thread_ts``: the thread is not a Slack message
          *             timestamp, or ``ticket_not_found``: the ticket is not a
          *             task of the organization.
+         *         429: ``slack_ratelimited``: nothing was posted, and the key is
+         *             released.
          *         502: ``slack_unreachable``: the call to Slack failed, and Slack
          *             may have posted the message.
-         *         503: ``slack_not_configured``: imbi-api has no bot token, or
+         *         503: ``slack_not_configured``: imbi-api has no imbi-slackbot
+         *             URL, or imbi-slackbot is not connected to Slack, or
          *             ``slack_lookup_failed``: the lookup of the user or of a
-         *             mentioned person failed, and nothing was posted.
+         *             mentioned person failed, or ``slackbot_unavailable``:
+         *             imbi-slackbot did not answer the lookup. Nothing was posted.
          *
          *     A refusal from Slack is not an error here: the response has its
          *     code in ``error``, and the engine fails the step. ``no_slack_user``
          *     is not a failure: the step takes its ``No Slack user`` port.
          *
-         *     Each ``<@email>`` in the text becomes a mention of the person
-         *     (:func:`_with_mentions`). When Slack has no active person for the
-         *     email, or refuses the lookup, the text keeps the bare email, which
-         *     notifies no one. A step with a ``ticket`` shows the ticket
-         *     below the message (see :func:`workflow_tickets.with_ticket_block`).
-         *     A step with a ``user`` sends a direct message
-         *     (:func:`_send_step_slack_user`).
+         *     imbi-slackbot talks to Slack (:mod:`imbi.common.slack_messages`).
+         *     Its lookups run before the key is taken, so a failed lookup posted
+         *     nothing; the post runs with the key taken.
+         *
+         *     Each ``<@email>`` in the text becomes a mention of the person. When
+         *     Slack has no active person for the email, or refuses the lookup,
+         *     the text keeps the bare email, which notifies no one. A step with a
+         *     ``ticket`` shows the ticket below the message (see
+         *     :func:`workflow_tickets.with_ticket_block`). A step with a ``user``
+         *     sends a direct message; with a ``ticket`` too, it goes in the thread
+         *     of the person for the ticket (:mod:`imbi.common.slack_threads`),
+         *     and a new thread shows the ticket. The first line of each message
+         *     names the workflow and links to the run (:func:`_sender_line`).
          */
         post: operations["send_step_slack_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__slack_post"];
         delete?: never;
