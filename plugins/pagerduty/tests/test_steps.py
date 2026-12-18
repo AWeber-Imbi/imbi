@@ -84,7 +84,7 @@ def _oncalls(*entries: dict[str, typing.Any]) -> respx.Route:
 
 
 async def _run(
-    ctx: base.PluginContext, level: int = 1, policy_id: str = ''
+    ctx: base.PluginContext, level: int = 1, policy_id: str | None = ''
 ) -> tuple[str, steps.OnCallOutput]:
     params = steps.OnCallParams(
         escalation_level=level, escalation_policy_id=policy_id
@@ -139,6 +139,31 @@ class OnCallTestCase(unittest.IsolatedAsyncioTestCase):
         port, output = await _run(_ctx(options={}), policy_id='PXXXXXX')
         self.assertEqual(port, 'No one on call')
         self.assertEqual(output.escalation_policy_id, 'PXXXXXX')
+
+    @respx.mock
+    async def test_blank_or_null_override_uses_project_policy(self) -> None:
+        _no_service()
+        route = _oncalls(_entry('PUSER1'))
+        for policy_id in (None, '   '):
+            with self.subTest(policy_id=policy_id):
+                _, output = await _run(_ctx(), policy_id=policy_id)
+                self.assertEqual(output.escalation_policy_id, 'PTEAM')
+                self.assertEqual(
+                    route.calls.last.request.url.params[
+                        'escalation_policy_ids[]'
+                    ],
+                    'PTEAM',
+                )
+
+    @respx.mock
+    async def test_override_is_stripped(self) -> None:
+        route = _oncalls(_entry('PUSER1'))
+        _, output = await _run(_ctx(options={}), policy_id=' PXXXXXX ')
+        self.assertEqual(output.escalation_policy_id, 'PXXXXXX')
+        self.assertEqual(
+            route.calls.last.request.url.params['escalation_policy_ids[]'],
+            'PXXXXXX',
+        )
 
     @respx.mock
     async def test_service_from_project_link(self) -> None:

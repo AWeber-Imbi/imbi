@@ -23,7 +23,7 @@ class OnCallParams(pydantic.BaseModel):
         ge=1,
         description='The escalation policy level to look up.',
     )
-    escalation_policy_id: str = pydantic.Field(
+    escalation_policy_id: str | None = pydantic.Field(
         default='',
         description=(
             'A PagerDuty escalation policy id to look up instead of the '
@@ -50,9 +50,9 @@ async def on_call(
     """Find who is on call at a level of the project's escalation policy."""
     level = params.escalation_level
     async with _client.client(credentials) as client:
-        policy_id = params.escalation_policy_id or await _policy_id(
-            client, ctx
-        )
+        # A template that renders blank or null leaves the override unset.
+        override = (params.escalation_policy_id or '').strip()
+        policy_id = override or await _policy_id(client, ctx)
         if policy_id is None:
             return _no_one(None, level)
         response = await client.get(
