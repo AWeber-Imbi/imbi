@@ -716,7 +716,7 @@ async def add_team_member(
         # A new membership first gets a join time in the future, so no
         # approval of the person counts. A membership that is there
         # does not change.
-        created = await db.execute(
+        await db.execute(
             match + ' WHERE NOT EXISTS((u)-[:MEMBER_OF]->(t))'
             ' CREATE (u)-[:MEMBER_OF {{since: {since}}}]->(t)'
             ' RETURN u.email AS email',
@@ -727,10 +727,11 @@ async def add_team_member(
         records = await db.execute(
             match + ' RETURN u, t', params, columns=['u', 't'], conn=conn
         )
-    if created:
+    if records:
         # The join time is read after the membership commits. An
         # approval that started before then, while the person was not
         # a member, was made before the join time and does not count.
+        # A retry finishes a membership that has no join time yet.
         since = await deploy_approvals.database_now(db)
         await db.execute(
             'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->'

@@ -513,3 +513,20 @@ class DeployApprovalTestCase(ProcessTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         with self.assertRaises(fastapi.HTTPException):
             await self.check()
+
+    async def test_a_repeated_add_finishes_the_join_time(self) -> None:
+        self.permissions |= {'team:update'}
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)'
+            " SET m.since = '9999-12-31T00:00:00+00:00'"
+            ' RETURN m.since AS since',
+            {'email': self.email},
+            ['since'],
+        )
+        response = await self.client.post(
+            f'/organizations/{self.org}/teams/ops/members',
+            json={'email': self.email},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.check(), SHA)
