@@ -14,7 +14,8 @@ import psycopg
 from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
-from imbi.api.tickets import prefixes
+from imbi.api.tickets import prefixes, stages
+from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, relational
 
 type Row = dict[str, typing.Any]
@@ -111,6 +112,40 @@ async def get(db: graph.Graph, org_id: str, key: str) -> Row | None:
         (org_id, key),
     )
     return found[0] if found else None
+
+
+async def agent_prompt(db: graph.Graph, task: Row, base: str) -> str:
+    """Return what an agent reads before its own prompt: the guidance of
+    the initiative of the ticket, else ``base``, the prompt of the
+    organization. Then what the agent must do in the stage of the ticket
+    (ADR 0039)."""
+    if task['initiative_id'] is None:
+        return base
+    found = await _all(
+        db,
+        'SELECT guidance, stages FROM tickets.initiatives WHERE id = %s',
+        (task['initiative_id'],),
+    )
+    if not found:
+        return base
+    parts = [found[0]['guidance'] or base]
+    table = found[0]['stages']
+    at = stages.index(table, stages.current(task))
+    if at >= 0 and ticket_store.in_process(task):
+        stage = table[at]
+        parts.append(
+            f'# The stage of this ticket: {stage["stage"]}\n\n'
+            f'{stage["instructions"]}'
+        )
+        parts.append(
+            'You decide this stage. Change nothing. Return `yes` when the '
+            'ticket can go on, `no` when it cannot, or `needs_person` when '
+            'a person must decide, and the reason.'
+            if task['deciding']
+            else 'Do only the work of this stage. When you finish, Imbi '
+            'gives the ticket to the next stage.'
+        )
+    return '\n\n'.join(part.strip() for part in parts if part.strip())
 
 
 async def refs(
@@ -406,7 +441,10 @@ async def _write(
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(
             query,
-            [pg_json.Jsonb(v) if isinstance(v, dict) else v for v in values],
+            [
+                pg_json.Jsonb(v) if isinstance(v, (dict, list)) else v
+                for v in values
+            ],
         )
         return await cursor.fetchone()
 

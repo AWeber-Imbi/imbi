@@ -22,11 +22,10 @@ from collections import abc
 import fastapi
 import pydantic
 
-from imbi.api import blueprint_values
 from imbi.api import tickets as ticket_store
 from imbi.api.endpoints import pull_requests as pr_endpoints
 from imbi.api.endpoints import tickets as ticket_routes
-from imbi.api.tickets import custom_fields, owners
+from imbi.api.tickets import custom_fields, owners, stages
 from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import clickhouse, graph
@@ -86,13 +85,6 @@ def not_found(ticket: str) -> fastapi.HTTPException:
     )
 
 
-def stage_of(task: dict[str, typing.Any]) -> str | None:
-    """Return the ``stage`` custom field of a ticket."""
-    fields: dict[str, typing.Any] = task.get('custom_fields') or {}
-    value = fields.get(STAGE_FIELD)
-    return None if value is None else str(value)
-
-
 # --- get_ticket ---------------------------------------------------------
 
 
@@ -127,7 +119,7 @@ async def read(
             'owner': task['owner'],
             'assignee_kind': task['assignee_kind'],
             'assignee': task['assignee'],
-            'stage': stage_of(task),
+            'stage': stages.current(task),
             'session_open': session_open,
             'workflow_run_status': run_status,
             'pull_requests': found,
@@ -366,6 +358,7 @@ _WRITE_ERRORS: dict[type[Exception], str] = {
     ticket_store.WrongAssigneeKind: 'agent_ticket',
     ticket_store.TaskChanged: 'ticket_changed',
     ticket_store.TaskOpen: 'not_closed',
+    stages.GateOpen: 'gate_open',
 }
 
 
@@ -438,7 +431,7 @@ async def _plan(
                 'invalid_due_date', f'{params.due_date!r} is not a date'
             ) from e
     values: dict[str, typing.Any] = dict(params.custom_fields)
-    current = stage_of(task) or ''
+    current = stages.current(task) or ''
     if params.stage is not None and (
         not params.stage_from or current in params.stage_from
     ):
@@ -447,8 +440,11 @@ async def _plan(
         matches = await custom_fields.matched(
             db, task['type'], task['priority'], labels
         )
-        changes['custom_fields'] = blueprint_values.validate(
-            matches, values, partial=True
+        changes['custom_fields'] = custom_fields.validate(
+            matches,
+            values,
+            partial=True,
+            process=ticket_rows.in_process(task),
         )
     return _Plan(changes, roles_read, roles)
 
@@ -639,7 +635,11 @@ def _stale_check(
             row['labels'] or []
         ) != labels:
             return False
-        if staged and stage_from and (stage_of(row) or '') not in stage_from:
+        if (
+            staged
+            and stage_from
+            and (stages.current(row) or '') not in stage_from
+        ):
             return False
         return not fields or (row['type'], row['priority']) == (
             task['type'],
@@ -706,14 +706,17 @@ async def _apply(
     # ``changed`` comes from each locked write, not from the rows read
     # before it.
     if plan.changes:
-        progress.task, wrote = await tasks.set_fields_changed(
-            org_id,
-            short_id,
-            plan.changes,
-            actor,
-            roles_read=plan.roles_read,
-            check=_stale_check(planned, plan, params.stage_from),
-        )
+        try:
+            progress.task, wrote = await tasks.set_fields_changed(
+                org_id,
+                short_id,
+                plan.changes,
+                actor,
+                roles_read=plan.roles_read,
+                check=_stale_check(planned, plan, params.stage_from),
+            )
+        except stages.StageRefused as e:
+            raise _Refused('stage_refused', str(e)) from e
         progress.changed |= wrote
     key = params.comment_key or comment_key
     if params.comment and not await tasks.has_comment(
@@ -876,7 +879,7 @@ def _output(
     task = progress.task
     return update_step.Output(
         task_id=task['short_id'],
-        stage=stage_of(task),
+        stage=stages.current(task),
         status=task['status'],
         custom_fields=task.get('custom_fields') or {},
         assignee=task['assignee'],
@@ -967,6 +970,11 @@ async def update(
     except _Refused as e:
         if progress.changed:
             return _output(progress, params, target, e.code)
+        if e.code == 'stage_refused':
+            # The process of the ticket does not permit the stage.
+            output = _output(progress, params, None)
+            output.update(handed_off=None, stage_refused=True)
+            return output
         if e.code == 'ticket_not_found':
             raise not_found(params.ticket) from e
         raise _conflict(e.code, str(e)) from e
@@ -980,7 +988,7 @@ def _stage_refused(
     It guards the whole step, also one that sets no stage."""
     return (
         bool(params.stage_from)
-        and (stage_of(task) or '') not in params.stage_from
+        and (stages.current(task) or '') not in params.stage_from
     )
 
 
@@ -1023,7 +1031,7 @@ async def _created(
             'owner': task['owner'],
             'assignee_kind': task['assignee_kind'],
             'assignee': task['assignee'],
-            'stage': stage_of(task),
+            'stage': stages.current(task),
         }
     ).model_dump(mode='json')
 

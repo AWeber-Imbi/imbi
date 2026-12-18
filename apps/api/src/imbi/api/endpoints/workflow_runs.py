@@ -65,7 +65,7 @@ from imbi.api.plugins.resolution import ResolvedCapability
 from imbi.api.secret_broker import broker as secrets_broker
 from imbi.api.secret_broker import providers as secret_providers
 from imbi.api.swarms import service as swarm_service
-from imbi.api.tickets import owners
+from imbi.api.tickets import owners, stages
 from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import (
     http_calls,
@@ -2482,6 +2482,7 @@ async def assign_step_ticket(
             ticket_store.ChainPinned: 'chain_pinned',
             ticket_store.CancelPending: 'cancel_pending',
             ticket_store.RolesChanged: 'roles_changed',
+            stages.GateOpen: 'gate_open',
         }
         try:
             # The roles are read again under the lock, so a person who

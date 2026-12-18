@@ -263,7 +263,7 @@ class TaskApiTestCase(unittest.IsolatedAsyncioTestCase):
         await self.api.close_session('s', 'stopped')
         await self.api.append_events('s', [{'type': 'turn'}])
         await self.api.report_usage({'model_id': 'm'})
-        await self.api.set_outcome('done_acted', None)
+        await self.api.set_outcome('s', 'done_acted', None)
         await self.api.create_resolution({'purpose': 'p'})
         for route in routes.values():
             request = route.calls.last.request

@@ -13,6 +13,7 @@ from collections import abc
 import pydantic
 
 from imbi.api import blueprint_attributes, blueprint_sections, blueprint_values
+from imbi.api.tickets import stages
 from imbi.common import blueprints, graph, models
 
 
@@ -59,13 +60,40 @@ async def for_new(
     priority: str,
     labels: abc.Sequence[str],
     values: dict[str, typing.Any],
+    *,
+    process: bool = False,
 ) -> dict[str, typing.Any]:
     """Return the clean custom fields of a new ticket, with the defaults
     of the blueprints that match it, or raise 422 (see
-    :func:`blueprint_values.validate`)."""
-    return blueprint_values.validate(
-        await matched(db, type, priority, labels), values, partial=False
+    :func:`blueprint_values.validate`). ``process``: see
+    :func:`validate`."""
+    return validate(
+        await matched(db, type, priority, labels),
+        values,
+        partial=False,
+        process=process,
     )
+
+
+def validate(
+    matches: list[models.Blueprint],
+    values: dict[str, typing.Any],
+    *,
+    partial: bool,
+    process: bool,
+) -> dict[str, typing.Any]:
+    """Return the clean values; see :func:`blueprint_values.validate`.
+    ``process``: the ticket follows a process, whose table and not a
+    blueprint says which stages there are (ADR 0039)."""
+    if not process:
+        return blueprint_values.validate(matches, values, partial=partial)
+    rest, _ = stages.split(values)
+    clean = blueprint_values.validate(
+        matches, rest, partial=partial, skip=stages.FIELD
+    )
+    if stages.FIELD in values:
+        clean[stages.FIELD] = values[stages.FIELD]
+    return clean
 
 
 async def declared_values(

@@ -263,6 +263,12 @@ class OutcomeSet(pydantic.BaseModel):
         description='The structured output that the agent returned, for '
         'a task with an output schema.',
     )
+    session_id: uuid.UUID | None = pydantic.Field(
+        default=None,
+        description='The session that did the work. In a process, when '
+        'it is closed, the call changes nothing: a repeat cannot finish '
+        'the next stage.',
+    )
 
     @pydantic.model_validator(mode='after')
     def _reason_required(self) -> typing.Self:
@@ -814,13 +820,14 @@ async def hand_off_agent_task_session(
         db, org_slug, data.assignee or owners.owner_person(task)
     )
     try:
-        row = await store.hand_off(
-            org_id,
-            task['short_id'],
-            dataclasses.replace(person, note=data.note),
-            _agent_actor(task),
-            session_id=session_id,
-        )
+        with tasks_api.process_errors():
+            row = await store.hand_off(
+                org_id,
+                task['short_id'],
+                dataclasses.replace(person, note=data.note),
+                _agent_actor(task),
+                session_id=session_id,
+            )
     except _STORE_ERRORS as err:
         raise _translate(err, task['short_id']) from err
     return task_state(row)
@@ -1172,6 +1179,7 @@ async def set_agent_task_outcome(
             _agent_actor(task),
             output,
             agent_id=task['agent_id'],
+            session_id=data.session_id,
         )
     except _STORE_ERRORS as err:
         raise _translate(err, task['short_id']) from err

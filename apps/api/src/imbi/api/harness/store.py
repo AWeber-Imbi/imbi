@@ -734,9 +734,12 @@ class HarnessStore:
     async def finish(self, runner_id: uuid.UUID) -> Row | None:
         """End the work of a runner; return its chain, if it had one.
 
-        A chain with no open task is ``done``. A chain with an open
-        task goes to ``fencing``, as if the lease expired, so it goes
-        back to the queue only after the fencers succeed.
+        A chain with no open task is ``done``. When the process of an
+        initiative handed each open task on to an agent (ADR 0039), the
+        runner did its work, and the chain goes back to the queue. A chain
+        with another open task goes to ``fencing``, as if the lease
+        expired, so it goes back to the queue only after the fencers
+        succeed.
 
         The runner row is read under a lock, not taken from the caller:
         a claim can pin a chain to the runner after authentication read
@@ -761,20 +764,29 @@ class HarnessStore:
                     (live['chain_id'], runner_id),
                 )
             if chain is not None:
-                if await _chain_open(conn, chain['root_ticket_id']):
-                    state = 'fenced'
+                if not await _chain_open(conn, chain['root_ticket_id']):
                     chain = await _fetch_one(
                         conn,
-                        "UPDATE harness.chains SET state = 'fencing',"
-                        ' attempt = attempt + 1, fenced_at = NOW(),'
+                        "UPDATE harness.chains SET state = 'done',"
+                        ' updated_at = NOW() WHERE root_ticket_id = %s'
+                        ' RETURNING *',
+                        (chain['root_ticket_id'],),
+                    )
+                elif await _handed_on(conn, chain):
+                    chain = await _fetch_one(
+                        conn,
+                        "UPDATE harness.chains SET state = 'queued',"
+                        ' attempt = attempt + 1, runner_id = NULL,'
                         ' updated_at = NOW() WHERE root_ticket_id = %s'
                         ' RETURNING *',
                         (chain['root_ticket_id'],),
                     )
                 else:
+                    state = 'fenced'
                     chain = await _fetch_one(
                         conn,
-                        "UPDATE harness.chains SET state = 'done',"
+                        "UPDATE harness.chains SET state = 'fencing',"
+                        ' attempt = attempt + 1, fenced_at = NOW(),'
                         ' updated_at = NOW() WHERE root_ticket_id = %s'
                         ' RETURNING *',
                         (chain['root_ticket_id'],),
@@ -1598,6 +1610,26 @@ def _jsonable(row: Row) -> Row:
         for key, value in row.items()
         if key != 'organization_ids'
     }
+
+
+async def _handed_on(conn: Conn, chain: Row) -> bool:
+    """Whether each open agent task of the chain went to an agent after
+    the runner claimed the chain, and that agent has no session. The
+    runner never worked it for that agent, so nothing of it needs a
+    fence."""
+    cursor = await conn.execute(
+        'SELECT NOT EXISTS (SELECT 1 FROM tickets.tickets AS t'
+        ' WHERE (t.chain_id = %(id)s'
+        ' OR (t.chain_id IS NULL AND t.id = %(id)s))'
+        " AND t.status <> 'closed' AND t.assignee_kind = 'agent'"
+        ' AND (coalesce(t.period_started_at <= %(claimed)s, true)'
+        ' OR EXISTS (SELECT 1 FROM tickets.sessions AS s'
+        ' WHERE s.ticket_id = t.id'
+        ' AND s.opened_at >= t.period_started_at)))',
+        {'id': chain['root_ticket_id'], 'claimed': chain['claimed_at']},
+    )
+    row = await cursor.fetchone()
+    return bool(row and row[0])
 
 
 async def _chain_open(conn: Conn, chain_id: uuid.UUID) -> bool:
