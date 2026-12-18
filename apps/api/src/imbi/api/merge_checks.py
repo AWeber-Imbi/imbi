@@ -157,7 +157,12 @@ async def reconcile(db: graph.Graph, store: tickets.TicketStore) -> None:
             link: _waiting(project.org_id, waiting.get(status.sha), status)
             for link, status in project.statuses.items()
         }
-        await _project(db, project._replace(statuses=statuses), writes)
+        try:
+            await _project(db, project._replace(statuses=statuses), writes)
+        except Exception:  # the next round tries again
+            LOGGER.exception(
+                'No merge checks for project %s', project.project_id
+            )
 
 
 def _waiting(
@@ -185,8 +190,8 @@ async def _organization(
     # The endpoints import this module, and it imports the endpoints.
     from imbi.api import stage_approvals
 
-    linked = {
-        row['link']: row
+    rows = [
+        row
         for row in (
             await initiative_facts.pull_requests(
                 url for task in gated for url in task['pr_urls']
@@ -195,15 +200,18 @@ async def _organization(
             else []
         )
         if not row['merged'] and row['state'] != 'closed'
-    }
+    ]
     # A ticket can link a repository of a different organization.
     projects = await initiative_facts.projects_of(
-        db,
-        org_slug,
-        {row['project_id'] for row in linked.values()} | known.keys(),
+        db, org_slug, {row['project_id'] for row in rows} | known.keys()
     )
     if not projects:
         return []
+    #: The rows of each link, in the projects of the organization.
+    linked: dict[str, list[Row]] = {}
+    for row in rows:
+        if row['project_id'] in projects:
+            linked.setdefault(row['link'], []).append(row)
     decisions = await store.decisions(task['id'] for task in gated)
     waits: dict[str, tuple[str, str]] = {}
     #: The commit of each linked pull request that the gates checked.
@@ -214,12 +222,14 @@ async def _organization(
     initiatives: dict[str, set[uuid.UUID]] = {}
     for task in gated:
         for link in {tickets.url_key(url) for url in task['pr_urls']}:
-            if (row := linked.get(link)) is None:
+            if not (found := linked.get(link)):
                 continue
+            row = found[0]
             checked[link] = row['head_sha']
-            initiatives.setdefault(row['project_id'], set()).add(
-                task['initiative_id']
-            )
+            for each in found:
+                initiatives.setdefault(each['project_id'], set()).add(
+                    task['initiative_id']
+                )
             for stage, reason in stage_approvals.open_gates(
                 task,
                 decisions.get(task['id'], {}),
@@ -280,7 +290,6 @@ async def _project(
     stored: dict[str, list[typing.Any]] = known['sent'] if known else {}
     old = {k: Status(*v) for k, v in stored.items()}
     sent = {k: v for k, v in old.items() if k in wanted}
-    changed = [k for k, v in wanted.items() if old.get(k) != v]
     checked_at = known['checked_at'] if known else _EPOCH
     blocked = problem in ('no_permission', 'unsupported')
     # A repository that GitHub may wait for is asked again before Imbi
@@ -289,6 +298,9 @@ async def _project(
         now - checked_at
         > (RECHECK_DONE if problem in (None, 'unsupported') else RECHECK)
     )
+    # A recheck sends each check again: GitHub can have lost one, for
+    # example when the project changes its GitHub App.
+    changed = [k for k, v in wanted.items() if due or old.get(k) != v]
 
     async def save() -> None:
         async with db.pool.connection() as conn:
@@ -326,25 +338,42 @@ async def _project(
             ) = await project_deployments.watcher_capability(
                 db, org_slug, project_id
             )
+            wrote = False
             for link, _ in zip(changed, writes, strict=False):
                 status = wanted[link]
-                await plugins.call_with_timeout(
-                    handler.set_commit_status(
-                        ctx,
-                        credentials,
-                        status.sha,
-                        state=status.state,
-                        context=CONTEXT,
-                        description=status.description,
-                        target_url=status.url,
+                try:
+                    await plugins.call_with_timeout(
+                        handler.set_commit_status(
+                            ctx,
+                            credentials,
+                            status.sha,
+                            state=status.state,
+                            context=CONTEXT,
+                            description=status.description,
+                            target_url=status.url,
+                        )
                     )
-                )
+                except (
+                    NotImplementedError,
+                    plugin_errors.PluginPermissionMissing,
+                ):
+                    raise
+                except Exception:  # the next round sends it again
+                    LOGGER.exception(
+                        'No merge check for %s of project %s',
+                        link,
+                        project_id,
+                    )
+                    continue
                 sent[link] = status
+                wrote = True
             if due:
                 found = await plugins.call_with_timeout(
                     handler.requires_status(ctx, credentials, CONTEXT)
                 )
-                problem = None if found == 'required' else found
+                # Only a write tells that the permission is back.
+                if problem != 'no_permission' or wrote:
+                    problem = None if found == 'required' else found
                 checked_at = now
         except NotImplementedError:
             problem, checked_at = 'unsupported', now

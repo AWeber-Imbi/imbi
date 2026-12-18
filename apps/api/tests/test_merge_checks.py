@@ -168,8 +168,10 @@ class MergeCheckTestCase(ProcessTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.open[PR.format(3)] = 'd' * 40
         # GitHub gets success, and Imbi asks once more before it forgets.
+        # A recheck sends each check again.
         self.assertEqual(
-            await self.sent(), {NEW: 'success', 'd' * 40: 'success'}
+            await self.sent(),
+            {OLD: 'success', NEW: 'success', 'd' * 40: 'success'},
         )
         self.handler.requires_status.assert_awaited()
         self.handler.requires_status.reset_mock()
@@ -252,6 +254,13 @@ class MergeCheckTestCase(ProcessTestCase):
         self.handler.set_commit_status.side_effect = None
         await self.wait()
         self.assertEqual(len(await self.sent()), 2)
+
+    async def test_one_failed_write_does_not_stop_the_rest(self) -> None:
+        self.handler.set_commit_status.side_effect = [RuntimeError(), None]
+        with self.assertLogs(merge_checks.LOGGER, 'ERROR'):
+            self.assertEqual(len(await self.sent()), 2)
+        self.handler.set_commit_status.side_effect = None
+        self.assertEqual(len(await self.sent()), 1)
 
     async def test_an_error_tries_again(self) -> None:
         self.handler.set_commit_status.side_effect = [None, RuntimeError()]
