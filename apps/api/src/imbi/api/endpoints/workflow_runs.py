@@ -663,11 +663,13 @@ async def _slackbot(
             detail={'error': 'slackbot_unavailable', 'retry': True},
         )
     )
+    limit = _POST_TIMEOUT if posts else _RESOLVE_TIMEOUT
     try:
-        # A total limit: the timeout of httpx is for each read.
+        # A total limit. The httpx timeout is for each read, and its
+        # default of five seconds is shorter than this limit.
         async with (
-            asyncio.timeout(_POST_TIMEOUT if posts else _RESOLVE_TIMEOUT),
-            httpx.AsyncClient() as client,
+            asyncio.timeout(limit),
+            httpx.AsyncClient(timeout=limit) as client,
         ):
             response = await client.post(
                 f'{url}{path}',
