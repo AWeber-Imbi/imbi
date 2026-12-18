@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 
 import {
   getInitiative,
+  linkInitiativeDocument,
   listInitiativeMergeChecks,
   listInitiatives,
   listPoolShares,
@@ -97,6 +98,21 @@ export function useInitiatives(orgSlug: string, enabled = true) {
     queryFn: ({ signal }) => listInitiatives(orgSlug, signal),
     queryKey: queryKeys.initiatives(orgSlug),
   })
+}
+
+/** Link a document to an initiative (A18). Every documents list can show
+ * it, so each one refreshes: their keys end in `Documents`. */
+export function useLinkInitiativeDocument(orgSlug: string) {
+  const queryClient = useQueryClient()
+  return useInitiativeMutation(
+    orgSlug,
+    ({ documentId, key }: { documentId: string; key: string }) =>
+      linkInitiativeDocument(orgSlug, key, documentId).then(() =>
+        queryClient.invalidateQueries({
+          predicate: (q) => String(q.queryKey[0]).endsWith('Documents'),
+        }),
+      ),
+  )
 }
 
 /** The shares of a team (a slug), or of all the agents, for 30 days. */

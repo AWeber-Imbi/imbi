@@ -40,7 +40,7 @@ export function AgentDocumentsTab({
       patch: (documentId, operations) =>
         patchOrgDocument(orgSlug, documentId, operations),
       queryKey: ['agentDocuments', orgSlug, agentSlug] as const,
-      remove: (documentId) => deleteOrgDocument(orgSlug, documentId),
+      remove: (document) => deleteOrgDocument(orgSlug, document.id),
       templateContext: 'agent',
     }),
     [orgSlug, agentSlug],

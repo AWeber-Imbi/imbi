@@ -858,6 +858,24 @@ and a ticket is open. Otherwise it is `on_track`.
 `GET` and `POST` on `/organizations/{org}/initiatives/{key}/documents/`
 list and make documents, such as a specification.
 
+An initiative can also use a document that belongs to a project, to the
+organization, or to another initiative. Link it with **Link a document**
+on the **Documents** tab, or with **Link to an initiative** on the
+document. The document then shows in both places, and each initiative
+it is linked to shows as a chip on it. On the initiative's **Documents**
+tab, **Delete** on a linked document only removes the link; the document
+stays where it belongs. On the **Documents** tab of the project (or other
+owner), **Delete** deletes the document, also when an initiative links it.
+
+- `PUT /organizations/{org}/initiatives/{key}/documents/{document_id}`
+  makes the link, and `DELETE` on the same path removes it. Both need
+  `initiative:write`. Agents cannot call them.
+- Each document in the API has `initiatives`: the initiatives that it is
+  linked to.
+- The prompt of an agent that works a ticket of the initiative lists the
+  titles and ids of the initiative's documents, its own and linked, up to
+  50. The agent reads one with `get_org_document`.
+
 ## Labels
 
 A label groups tickets across projects. Imbi stores each label in one

@@ -138,7 +138,7 @@ export function DocumentsTab({
         onAcknowledgeComment={ctl.comments.onAcknowledge}
         onBack={() => ctl.navigateToView({ kind: 'list' })}
         onCreateThread={ctl.comments.onCreateThread}
-        onDelete={() => ctl.deleteDocument(document.id)}
+        onDelete={() => ctl.deleteDocument(document)}
         onDeleteComment={ctl.comments.onDelete}
         onEdit={() =>
           ctl.navigateToView({ documentId: document.id, kind: 'editing' })
@@ -155,6 +155,7 @@ export function DocumentsTab({
         projectId={scope.commentsProjectId}
         restorePending={ctl.restorePending}
         showAttachment={scope.templateContext === 'org'}
+        unlinks={scope.unlinks?.(document)}
       />
     )
   }

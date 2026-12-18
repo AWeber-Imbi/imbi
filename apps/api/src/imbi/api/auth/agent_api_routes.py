@@ -363,6 +363,8 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PUT /organizations/{org_slug}/initiatives/{key}/status',
         'PUT /organizations/{org_slug}/initiatives/{key}/depends-on/{other}',
         'DELETE /organizations/{org_slug}/initiatives/{key}/depends-on/{other}',
+        'PUT /organizations/{org_slug}/initiatives/{key}/documents/{document_id}',
+        'DELETE /organizations/{org_slug}/initiatives/{key}/documents/{document_id}',
         # Tickets: an agent works on its tickets through the harness routes only, so it cannot answer its own approval or question, reassign, or start another agent outside its chain
         'DELETE /organizations/{org_slug}/tickets/{short_id}',
         'DELETE /organizations/{org_slug}/tickets/{short_id}/attachments/{attachment_id}',

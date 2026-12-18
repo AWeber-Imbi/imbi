@@ -2832,6 +2832,26 @@ export const createInitiativeDocument = (
 ) =>
   apiClient.post<Document>(`${initiativePath(orgSlug, key)}/documents/`, data)
 
+/** Link a document of the org to an initiative (A18). */
+export const linkInitiativeDocument = (
+  orgSlug: string,
+  key: string,
+  documentId: string,
+) =>
+  apiClient.put<void>(
+    `${initiativePath(orgSlug, key)}/documents/${encodeURIComponent(documentId)}`,
+  )
+
+/** Remove the link of a document to an initiative. The document stays. */
+export const unlinkInitiativeDocument = (
+  orgSlug: string,
+  key: string,
+  documentId: string,
+) =>
+  apiClient.delete<void>(
+    `${initiativePath(orgSlug, key)}/documents/${encodeURIComponent(documentId)}`,
+  )
+
 // Documents attached to a project type.
 export const createProjectTypeDocument = (
   orgSlug: string,
