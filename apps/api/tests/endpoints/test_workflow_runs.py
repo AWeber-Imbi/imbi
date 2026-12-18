@@ -1084,6 +1084,10 @@ class EngineEmailTestCase(WorkflowRunTestCase):
         self.assertNotIn('secret task content', self.sent[0].html_body)
 
 
+#: The first line of each message of the slack step in these tests.
+SENT = '_Sent by workflow Deploy guard_\n'
+
+
 class EngineSlackTestCase(WorkflowRunTestCase):
     """The engine-only Slack route."""
 
@@ -1154,6 +1158,42 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.addAsyncCleanup(self._cleanup_tasks)
         overrides[tickets._inject_store] = lambda: self.tasks
 
+    def _linked(self, ticket: str = '') -> str:
+        """Return the first line of a message when ``IMBI_UI_URL`` is
+        set: the workflow links to the run, ``ticket`` to the ticket."""
+        base = 'https://imbi.example.com'
+        line = (
+            f'Sent by workflow [Deploy guard]({base}/agents/workflows/'
+            f'deploy-guard/runs/{self.run_id})'
+        )
+        if ticket:
+            line += f' for [{ticket}]({base}/tickets/{self.org}/{ticket})'
+        return f'_{line}_\n'
+
+    async def test_ticket_run_links_the_ticket(self) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET origin_kind = %s,'
+                ' origin = %s WHERE id = %s',
+                (
+                    'ticket_state_changed',
+                    workflows.runs.pg_json.Jsonb({'task_id': 'T-7'}),
+                    self.run_id,
+                ),
+            )
+        config = mock.Mock(ui_url='https://imbi.example.com')
+        with mock.patch.object(
+            workflow_tickets.settings, 'get_server_config', return_value=config
+        ):
+            response = await self.client.post(
+                self.post_url, headers=self.headers
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            self.slack.chat_postMessage.await_args.kwargs['markdown_text'],
+            self._linked('T-7') + '*Shipped* 1',
+        )
+
     async def _cleanup_tasks(self) -> None:
         async with self.task_pool.connection() as conn:
             for table in (
@@ -1219,11 +1259,11 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.slack.chat_postMessage.assert_awaited_once_with(
             channel='C0123456789',
-            text='*Done*\n\n*<https://imbi.example.com/tickets/'
-            f'{self.org}/{short_id}|{short_id}: &lt;!channel&gt; &amp; fix>*'
+            markdown_text=self._linked()
+            + f'*Done*\n\n**[{short_id}: &lt;!channel&gt; &amp; fix]'
+            f'(https://imbi.example.com/tickets/{self.org}/{short_id})**'
             f'\nStatus: queued | Outcome: none | Project: {self.project}',
             thread_ts=None,
-            unfurl_links=False,
         )
 
     async def test_missing_ticket_fails(self) -> None:
@@ -1263,9 +1303,8 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         )
         self.slack.chat_postMessage.assert_awaited_once_with(
             channel='C0123456789',
-            text='*Shipped* 1',
+            markdown_text=SENT + '*Shipped* 1',
             thread_ts=None,
-            unfurl_links=False,
         )
         self.slack.chat_getPermalink.assert_awaited_once_with(
             channel='C0123456789', message_ts='1700000000.000100'
@@ -1367,6 +1406,25 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.assertEqual(response.json()['ts'], '1.2')
         self.assertEqual(self.slack.chat_postMessage.await_count, 2)
 
+    async def test_failed_later_part_keeps_the_key(self) -> None:
+        """A failure after the first part was posted is a 502: a retry
+        would post the first part again."""
+        self.slack.chat_postMessage.side_effect = [
+            {'ok': True, 'channel': 'C0123456789', 'ts': '1.1'},
+            slack_errors.SlackApiError(
+                'limited', {'ok': False, 'error': 'ratelimited'}
+            ),
+        ]
+        paragraph = 'x' * 7000
+        response = await self._post_to_channel(
+            text=f'{paragraph}\n\n{paragraph}'
+        )
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(
+            response.json()['detail'], {'error': 'slack_unreachable'}
+        )
+        self.assertEqual(self.slack.chat_postMessage.await_count, 2)
+
     async def test_429_without_a_code_releases_the_key(self) -> None:
         response = mock.Mock(status_code=429)
         response.get.return_value = None
@@ -1439,9 +1497,8 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.slack.chat_postMessage.assert_awaited_once_with(
             channel='C0123456789',
-            text='Hi',
+            markdown_text=SENT + 'Hi',
             thread_ts='1699999999.000200',
-            unfurl_links=False,
         )
 
     async def test_null_thread_ts_posts_to_the_channel(self) -> None:
@@ -1449,9 +1506,8 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.slack.chat_postMessage.assert_awaited_once_with(
             channel='C0123456789',
-            text='Hi',
+            markdown_text=SENT + 'Hi',
             thread_ts=None,
-            unfurl_links=False,
         )
 
     async def test_invalid_thread_ts(self) -> None:
@@ -1584,9 +1640,8 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.slack.conversations_open.assert_awaited_once_with(users='U1')
         self.slack.chat_postMessage.assert_awaited_once_with(
             channel='D0123456789',
-            text='Hi',
+            markdown_text=self._linked() + 'Hi',
             thread_ts=None,
-            unfurl_links=False,
         )
 
     async def test_user_with_a_ticket_posts_in_its_thread(self) -> None:
@@ -1607,7 +1662,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         # The first message starts the thread, with the ticket block.
         first = self.slack.chat_postMessage.await_args.kwargs
         self.assertIsNone(first['thread_ts'])
-        self.assertIn(f'{short_id}: Fix it', first['text'])
+        self.assertIn(f'{short_id}: Fix it', first['markdown_text'])
         self.assertEqual(
             await slack_threads.get(
                 client, str(task['id']), 'Ada@example.com'
@@ -1629,9 +1684,8 @@ class EngineSlackTestCase(WorkflowRunTestCase):
             self.slack.chat_postMessage.await_args.kwargs,
             {
                 'channel': 'D0123456789',
-                'text': 'Hi',
+                'markdown_text': self._linked() + 'Hi',
                 'thread_ts': '1700000000.000100',
-                'unfurl_links': False,
             },
         )
 
@@ -1731,9 +1785,8 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.slack.conversations_open.assert_awaited_once_with(users='U1')
         self.slack.chat_postMessage.assert_awaited_once_with(
             channel='D0123456789',
-            text='Review <@U2>',
+            markdown_text=self._linked() + 'Review <@U2>',
             thread_ts=None,
-            unfurl_links=False,
         )
 
     def _mentioned(self, **users: typing.Any) -> None:
@@ -1767,10 +1820,10 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.assertEqual(self.slack.users_lookupByEmail.await_count, 5)
         self.slack.chat_postMessage.assert_awaited_once_with(
             channel='C0123456789',
-            text='<@U1> bot@example.com gone@example.com scope@example.com'
+            markdown_text=SENT
+            + '<@U1> bot@example.com gone@example.com scope@example.com'
             ' nobody@example.com <@U1>',
             thread_ts=None,
-            unfurl_links=False,
         )
 
     async def test_mention_repeat_returns_the_first_result(self) -> None:
@@ -1823,9 +1876,8 @@ class EngineSlackTestCase(WorkflowRunTestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 self.slack.chat_postMessage.assert_awaited_once_with(
                     channel='C0123456789',
-                    text='<@U1>',
+                    markdown_text=SENT + '<@U1>',
                     thread_ts=None,
-                    unfurl_links=False,
                 )
 
     async def test_rate_limited_mention_lookup_is_retried(self) -> None:
@@ -1846,7 +1898,8 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         response = await self._post_to_channel(text='<@ada@example.com>')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
-            self.slack.chat_postMessage.await_args.kwargs['text'], '<@U1>'
+            self.slack.chat_postMessage.await_args.kwargs['markdown_text'],
+            SENT + '<@U1>',
         )
 
 

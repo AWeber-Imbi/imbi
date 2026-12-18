@@ -1202,7 +1202,7 @@ as the Imbi bot. Set `channel` or `user`, not both.
 |---|---|
 | `channel` | The channel ID, for example `C0123456789`, or one plain reference such as `{{ trigger.channel }}`. Not the channel name |
 | `user` | A person to send a direct message to: an email address, or one plain reference such as `{{ trigger.assignee }}` |
-| `text` | The message, in Slack mrkdwn, up to 40,000 characters. Templates are allowed |
+| `text` | The message, in Markdown, up to 40,000 characters. Text over 12,000 characters is sent as more than one message. Templates are allowed |
 | `ticket` | Optional. An agent task (a ticket) to show below the message: a short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` or `{{ ask.task_id }}`. With `user`, it also picks the thread (see below) |
 | `thread_ts` | Optional, with `channel` only. A message of the channel to reply to in its thread: the timestamp of the message, for example `1700000000.000100`, or one plain reference such as `{{ tell.ts }}` |
 

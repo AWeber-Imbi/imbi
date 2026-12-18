@@ -81,7 +81,7 @@ class Params(pydantic.BaseModel):
     text: str = pydantic.Field(
         min_length=1,
         max_length=MAX_TEXT,
-        description='The message, in Slack mrkdwn. Templates are allowed. '
+        description='The message, in Markdown. Templates are allowed. '
         'To mention a person, write their email address in <@ and >, for '
         'example <@{{ trigger.assignee }}>.',
     )

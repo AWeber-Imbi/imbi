@@ -51,6 +51,7 @@ import psycopg
 import pydantic
 from slack_sdk import errors as slack_errors
 from slack_sdk.web import async_client as slack_client
+from slackwright import render
 
 from imbi.api import email, harness, secret_broker, swarms, workflows
 from imbi.api import settings as api_settings
@@ -690,29 +691,36 @@ def _slack_refusal(error: slack_errors.SlackApiError) -> str | None:
 async def _post_slack(
     token: str, channel: str, text: str, thread_ts: str | None = None
 ) -> SlackResult:
-    """Post ``text`` to ``channel``, then ask for its permalink.
+    """Post the Markdown ``text`` to ``channel`` with
+    :func:`slackwright.render.post_markdown`, then ask for the permalink
+    of the first message.
 
     With ``thread_ts``, the message is a reply in the thread of the
-    message that has this timestamp.
+    message that has this timestamp. Text over Slack's Markdown limit
+    is sent as more than one message.
 
     The client does not retry: a retry after a lost response could post
     the message two times. A refusal from Slack posted nothing, so it is
     a result with ``error``, except ``ratelimited``: a ``429`` releases
     the key, and the engine tries again. A transport error, or a Slack
     answer that may come after it posted (:func:`_slack_refusal`), is a
-    ``502`` and the idempotency key stays.
+    ``502`` and the idempotency key stays. A failure of text in more
+    than one part is a ``502`` too: the earlier parts can be posted.
     """
     client: SlackClient = slack_client.AsyncWebClient(
         token=token, timeout=_SLACK_TIMEOUT, retry_handlers=[]
     )
+    unreachable = fastapi.HTTPException(
+        status_code=502, detail={'error': 'slack_unreachable'}
+    )
+    multipart = len(render.split_markdown(text)) > 1
     try:
-        posted = await client.chat_postMessage(
-            channel=channel,
-            text=text,
-            thread_ts=thread_ts,
-            unfurl_links=False,
+        timestamps = await render.post_markdown(
+            client, channel, thread_ts, text
         )
     except slack_errors.SlackApiError as e:
+        if multipart:
+            raise unreachable from None
         refusal = _slack_refusal(e)
         if refusal == 'ratelimited':
             raise fastapi.HTTPException(
@@ -720,15 +728,13 @@ async def _post_slack(
             ) from None
         if refusal is not None:
             return SlackResult(channel=channel, error=refusal)
-        raise fastapi.HTTPException(
-            status_code=502, detail={'error': 'slack_unreachable'}
-        ) from None
+        raise unreachable from None
     except _SLACK_TRANSPORT_ERRORS:
-        raise fastapi.HTTPException(
-            status_code=502, detail={'error': 'slack_unreachable'}
-        ) from None
-    ts = str(posted['ts'])
-    channel = str(posted.get('channel') or channel)
+        raise unreachable from None
+    if not timestamps:
+        # The text was one block over the limit: Slack has it as a file.
+        return SlackResult(channel=channel)
+    ts = str(timestamps[0])
     return SlackResult(
         channel=channel,
         ts=ts,
@@ -2017,8 +2023,24 @@ async def _running_step(
         409: The step is not running.
 
     """
+    _, _, step = await _running_step_of(
+        store, runs, org_id, slug, run_id, node_id
+    )
+    return step
+
+
+async def _running_step_of(
+    store: workflows.WorkflowStore,
+    runs: workflows.RunStore,
+    org_id: str,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+) -> tuple[workflows.Row, workflows.Row, workflows.Row]:
+    """Return the workflow, the run, and the step of the run, if the
+    step is running. Raises as :func:`_running_step` does."""
     workflow = await _workflow(store, org_id, slug)
-    await _run(runs, workflow, run_id)
+    run = await _run(runs, workflow, run_id)
     step = next(
         (s for s in await runs.steps(run_id) if s['node_id'] == node_id),
         None,
@@ -2033,7 +2055,7 @@ async def _running_step(
             detail=f'Step {node_id!r} is not a running '
             f'{step["node_type"]} step',
         )
-    return step
+    return workflow, run, step
 
 
 @workflow_runs_router.post(
@@ -2137,10 +2159,13 @@ async def send_step_slack(
     notifies no one. A step with a ``ticket`` shows the ticket
     below the message (see :func:`workflow_tickets.with_ticket_block`).
     A step with a ``user`` sends a direct message
-    (:func:`_send_step_slack_user`).
+    (:func:`_send_step_slack_user`). The first line of each message
+    names the workflow and links to the run (:func:`_sender_line`).
 
     """
-    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    workflow, run, step = await _running_step_of(
+        store, runs, org_id, slug, run_id, node_id
+    )
     if step['node_type'] != 'slack':
         raise fastapi.HTTPException(
             status_code=409,
@@ -2183,7 +2208,10 @@ async def send_step_slack(
     )
     if recorded is not None:
         return recorded
-    text = await _with_mentions(token, params.text)
+    text = _sender_line(workflow['name'], slug, run, org_slug) + (
+        await _with_mentions(token, params.text)
+    )
+    text = text[: slack_step.MAX_TEXT]
     if params.user is not None:
         return await _send_step_slack_user(
             token,
@@ -2207,6 +2235,49 @@ async def send_step_slack(
     return await runs.once(
         auth.principal_name, 'step-slack', idempotency_key, call
     )
+
+
+def _sender_line(
+    name: str, slug: str, run: workflows.Row, org_slug: str
+) -> str:
+    """Return the first line of a slack step message: the workflow that
+    sent it, linked to the run, and the ticket that started the run,
+    linked to the ticket. No links when ``IMBI_UI_URL`` is not set."""
+    label = slack_step.escape(name)
+    run_url = _run_url(slug, run)
+    line = (
+        f'Sent by workflow [{label}]({run_url})'
+        if run_url
+        else f'Sent by workflow {label}'
+    )
+    if short_id := _origin_ticket(run):
+        ticket = slack_step.escape(short_id)
+        link = workflow_tickets.url(org_slug, short_id)
+        line += f' for [{ticket}]({link})' if link else f' for {ticket}'
+    return f'_{line}_\n'
+
+
+def _run_url(slug: str, run: workflows.Row) -> str | None:
+    """Return the UI link of a run. ``None`` when ``IMBI_UI_URL`` is
+    not set."""
+    ui_url = api_settings.get_server_config().ui_url
+    return (
+        f'{ui_url}/agents/workflows/{slug}/runs/{run["id"]}'
+        if ui_url
+        else None
+    )
+
+
+def _origin_ticket(run: workflows.Row) -> str | None:
+    """Return the short id of the ticket that started ``run``, if a
+    ticket trigger started it."""
+    origin: dict[str, typing.Any] = run['origin'] or {}
+    short_id = origin.get('task_id')
+    if run['origin_kind'] in ticket_trigger.KINDS and isinstance(
+        short_id, str
+    ):
+        return short_id
+    return None
 
 
 type _Once = abc.Callable[
@@ -2771,13 +2842,10 @@ def _failure_notice(
             ('Outcome', failure['outcome']),
         ]
     code = (failure or {}).get('error') or _error_code(run['error'])
-    ui_url = api_settings.get_server_config().ui_url
+    run_url = _run_url(slug, run)
     action: dict[str, str] = {}
-    if ui_url:
-        action = {
-            'action_label': 'View run',
-            'action_url': f'{ui_url}/agents/workflows/{slug}/runs/{run["id"]}',
-        }
+    if run_url:
+        action = {'action_label': 'View run', 'action_url': run_url}
     return common_email.EmailContent(
         subject=f'Workflow {name} failed',
         label='Workflow alert',
@@ -2829,13 +2897,11 @@ async def send_ticket_failure_notice(
     workflow = await _workflow(store, org_id, slug)
     run = await _run(runs, workflow, run_id)
     _, settings = await _version_graph(store, org_id, slug, run['version'])
-    origin: dict[str, typing.Any] = run['origin'] or {}
-    short_id = origin.get('task_id')
+    short_id = _origin_ticket(run)
     if (
         run['status'] not in ('failed', 'timed_out')
         or not settings.notify_ticket_on_failure
-        or run['origin_kind'] not in ticket_trigger.KINDS
-        or not isinstance(short_id, str)
+        or short_id is None
     ):
         raise fastapi.HTTPException(
             status_code=409, detail='No ticket failure notice for this run'
@@ -2884,9 +2950,8 @@ def _ticket_failure_notice(
         f'{what} The run will not do anything more for this ticket,'
         ' so retry the run or take the next step on the ticket yourself.'
     )
-    ui_url = api_settings.get_server_config().ui_url
-    if ui_url:
-        text += f'\n\nRun: {ui_url}/agents/workflows/{slug}/runs/{run["id"]}'
+    if run_url := _run_url(slug, run):
+        text += f'\n\nRun: {run_url}'
     return text
 
 

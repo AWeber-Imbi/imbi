@@ -46,6 +46,7 @@ dependencies = [
   "qrcode>=8.0",
   "sentry-sdk>=2.48.0,<3",
   "slack-sdk>=3.43",
+  "slackwright>=0.2.0",
   "slowapi==0.1.9",
   "tomli-w~=1.2",
   "typer",
