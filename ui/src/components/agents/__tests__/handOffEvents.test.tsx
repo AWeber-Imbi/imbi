@@ -138,7 +138,7 @@ describe('hand-off events', () => {
         }),
         nameOf,
       ),
-    ).toBe('Build → done: the stage does not apply to its projects')
+    ).toBe('Build → the end: the stage does not apply to its projects')
   })
 
   it('says when a rollback moved the ticket back', () => {

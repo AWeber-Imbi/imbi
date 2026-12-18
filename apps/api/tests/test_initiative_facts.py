@@ -317,6 +317,19 @@ class ReconcileTestCase(ProcessTestCase):
             (row['status'], row['outcome']), ('closed', 'done_acted')
         )
 
+    async def test_a_skipped_gate_goes_back_to_a_fact_that_ended(
+        self,
+    ) -> None:
+        self.serve(MERGED)
+        await self.sweep('merged')
+        done = {'status': 'closed', 'outcome': 'done_acted'}
+        await self.client.post(self.url(f'{self.lead}/status'), json=done)
+        await self.at(self.lead, 'review', 'needs_review', self.member)
+        # The ticket now has a pull request that is not merged.
+        await self.sweep('open')
+        await self.decide(self.lead, 'review')
+        await self.at(self.lead, 'merge', 'open', self.email)
+
     async def test_a_rollback_before_the_decision_of_a_skipped_gate(
         self,
     ) -> None:

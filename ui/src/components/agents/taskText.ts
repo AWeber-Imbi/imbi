@@ -219,7 +219,7 @@ function observedText(p: TicketEvent['payload']): string {
   if (p.rollback)
     return `${words(String(p.from ?? 'start'))} → ${words(String(p.to))}: a rollback, ${fact.replace('is ', 'is not ')} now${only}`
   return [
-    `${words(String(p.from ?? 'start'))} → ${p.to ? words(String(p.to)) : gates ? 'the end' : 'done'}: ${fact}`,
+    `${words(String(p.from ?? 'start'))} → ${p.to ? words(String(p.to)) : 'the end'}: ${fact}`,
     gates && `. No decision yet for ${gates}`,
     only,
   ]

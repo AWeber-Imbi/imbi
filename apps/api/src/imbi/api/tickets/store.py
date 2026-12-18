@@ -6991,8 +6991,18 @@ async def _decide(
     await _set_deciding(write, False)
     skipped = stages.skipped(process['stages'], write.task)
     if decision == 'yes' and at in skipped:
-        # The work after it is already done.
-        end = len(process['stages'])
+        # The work after it is already done, while its facts still hold.
+        table = process['stages']
+        known = write.task['facts'] or ()
+        end = next(
+            (
+                i
+                for i in range(at + 1, len(table))
+                if stages.fact_key(table[i])
+                and not stages.seen(table, i, known)
+            ),
+            len(table),
+        )
         await _enter(write, process, end, actor, note, skipped=skipped - {at})
     elif decision == 'yes':
         await _enter(write, process, at + 1, actor, note)
