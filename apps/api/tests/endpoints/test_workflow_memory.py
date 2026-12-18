@@ -229,6 +229,63 @@ class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
             assert row is not None
             self.assertTrue(row['content'].endswith(text), row['content'])
 
+    async def test_edit_does_not_follow_a_deleted_subject(self) -> None:
+        # The project of the file is deleted between the read of the
+        # step and its write, and another project gets its id as slug.
+        ids = [f'{self.project}-c', f'{self.project}-d']
+        await self.graph.execute(
+            """
+            MATCH (t:Team {{id: {team}}})
+            CREATE (:Project {{id: {a}, slug: 'mem-c', name: 'C'}})
+                   -[:OWNED_BY]->(t)
+            CREATE (:Project {{id: {b}, slug: 'mem-d', name: 'D'}})
+                   -[:OWNED_BY]->(t)
+            RETURN 1 AS ok
+            """,
+            {'team': self.team, 'a': ids[0], 'b': ids[1]},
+            ['ok'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (n:Project) WHERE n.id IN {ids} DETACH DELETE n'
+            ' RETURN 1 AS ok',
+            {'ids': ids},
+            ['ok'],
+        )
+        for slug in ('mem-c', 'mem-d'):
+            await self.edit(
+                command='create', path=f'projects/{slug}/a.md', file_text=TEXT
+            )
+        read = memory.read
+
+        async def read_then_delete(*args: typing.Any, **kwargs: typing.Any):
+            row = await read(*args, **kwargs)
+            await self.graph.execute(
+                """
+                MATCH (a:Project {{id: {a}}}) DETACH DELETE a
+                WITH 1 AS one
+                MATCH (b:Project {{id: {b}}}) SET b.slug = {a}
+                RETURN 1 AS ok
+                """,
+                {'a': ids[0], 'b': ids[1]},
+                ['ok'],
+            )
+            return row
+
+        with mock.patch.object(memory_steps.memory, 'read', read_then_delete):
+            await self.refused(
+                'memory_edit',
+                command='str_replace',
+                path='projects/mem-c/a.md',
+                old_str='One',
+                new_str='1',
+            )
+        row = await memory.read(
+            self.graph, self.org, f'projects/{ids[1]}/a.md'
+        )
+        assert row is not None
+        self.assertTrue(row['content'].endswith('\nOne\n'), row['content'])
+
     async def test_reads(self) -> None:
         await self.edit(command='create', path='org/a.md', file_text=TEXT)
         listed = (await self.call('memory_read', path='org/')).json()

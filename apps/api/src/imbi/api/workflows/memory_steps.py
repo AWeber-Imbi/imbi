@@ -1,6 +1,7 @@
 """The reads and the edits of the ``memory_read`` and ``memory_edit``
 workflow steps (ADR 0036)."""
 
+import dataclasses
 import typing
 
 import fastapi
@@ -95,6 +96,9 @@ async def edit(
         if row is None:
             raise _refused('memory_refused', f'There is no file {params.path}')
         command.version = row['version']
+        # Write only to that file: if its subject is deleted, the slug
+        # match of the id path cannot move the edit to another subject.
+        access = dataclasses.replace(access, write=(command.path,))
     result = await commands.run(db, access, command)
     if result.error:
         raise _refused('memory_refused', result.text)
