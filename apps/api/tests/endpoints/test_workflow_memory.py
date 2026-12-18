@@ -39,8 +39,15 @@ class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
         overrides = self.test_app.dependency_overrides
         overrides[permissions.get_current_user] = lambda: engine
         overrides[organizations.member_org_id] = lambda: self.org
-        self.slug = f'mem-{uuid.uuid4().hex[:8]}'
         self.agent = 'triage'
+        await self.new_workflow()
+
+    async def new_workflow(
+        self, params: dict[str, typing.Any] | None = None
+    ) -> None:
+        """Make a workflow whose step ``make`` has ``params``, and a
+        run of it."""
+        self.slug = f'mem-{uuid.uuid4().hex[:8]}'
         await self.store.create(
             self.org,
             self.slug,
@@ -51,7 +58,9 @@ class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
                 graph={
                     'nodes': [
                         test_workflow_runs._node('start', 'manual'),
-                        test_workflow_runs._node('make', 'memory_read'),
+                        test_workflow_runs._node(
+                            'make', 'memory_edit', params
+                        ),
                     ],
                     'edges': [
                         {'source': 'start', 'port': 0, 'target': 'make'}
@@ -179,6 +188,12 @@ class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
             path = f'org/{n}.md'
             await self.edit(command='create', path=path, file_text=TEXT)
             self.assertEqual(await self.trust(path), 'external')
+
+    async def test_templated_text_is_external(self) -> None:
+        await self.new_workflow({'file_text': '{{ trigger.text }}'})
+        path = 'org/templated.md'
+        await self.edit(command='create', path=path, file_text=TEXT)
+        self.assertEqual(await self.trust(path), 'external')
 
     async def test_refusals(self) -> None:
         for path in (

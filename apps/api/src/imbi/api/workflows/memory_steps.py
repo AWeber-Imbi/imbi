@@ -58,8 +58,13 @@ async def edit(
     slug: str,
     run: dict[str, typing.Any],
     params: memory_edit.Params,
+    *,
+    literal: bool,
 ) -> dict[str, typing.Any]:
     """Make the edit of a ``memory_edit`` step and return its output.
+
+    ``literal`` is true when a person started the run and the step's
+    text is literal in the workflow; only then is the write ``member``.
 
     Raises:
         422: ``memory_refused``.
@@ -69,9 +74,7 @@ async def edit(
         org_id,
         memory.Author(
             slug,
-            # A child run and a run that a ticket started can have text
-            # from a webhook, so only a run of a person is not external.
-            'member' if run['origin_kind'] == 'human' else 'external',
+            'member' if literal else 'external',
             {'kind': 'workflow', 'workflow': slug, 'run_id': str(run['id'])},
         ),
         read=('',),

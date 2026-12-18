@@ -2634,9 +2634,17 @@ async def edit_step_memory(
         )
     params = edit_memory_step.Params.model_validate(step['input'])
     run = await _run(runs, await _workflow(store, org_id, slug), run_id)
+    # A person writes the text only when it is literal in the workflow.
+    raw = await _pinned_params(store, org_id, slug, run, step)
+    literal = run['origin_kind'] == 'human' and not any(
+        _is_template(str(raw.get(field) or ''))
+        for field in ('file_text', 'new_str', 'insert_text')
+    )
 
     async def call() -> dict[str, typing.Any]:
-        return await memory_steps.edit(db, org_id, slug, run, params)
+        return await memory_steps.edit(
+            db, org_id, slug, run, params, literal=literal
+        )
 
     return await runs.once(
         auth.principal_name, 'step-memory-edit', idempotency_key, call
