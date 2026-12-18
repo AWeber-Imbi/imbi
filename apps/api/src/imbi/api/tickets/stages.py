@@ -168,6 +168,16 @@ def gate_at(table: abc.Sequence[Row], stage: str | None) -> int | None:
     return at if at >= 0 and is_gate(table[at]) else None
 
 
+def covering(table: abc.Sequence[Row], keys: abc.Container[str]) -> list[int]:
+    """The gates before the last stage that waits for a fact of ``keys``.
+    They cover the action that makes the fact true."""
+    end = max(
+        (i for i, s in enumerate(table) if (fact_key(s) or '') in keys),
+        default=0,
+    )
+    return [i for i in range(end) if is_gate(table[i])]
+
+
 def gate_between(table: abc.Sequence[Row], start: int, end: int) -> str | None:
     """The first gate that a move from the place ``start`` to ``end``
     passes."""

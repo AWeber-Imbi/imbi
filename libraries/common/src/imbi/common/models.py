@@ -3112,6 +3112,9 @@ class PullRequestRecord(pydantic.BaseModel):
     #: The commit that the merge made on the base branch; empty until
     #: the PR is merged.
     merge_commit_sha: str = ''
+    #: The newest commit of the head branch. An approval covers it
+    #: (ADR 0039).
+    head_sha: str = ''
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )

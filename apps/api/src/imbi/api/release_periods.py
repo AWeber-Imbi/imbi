@@ -330,18 +330,14 @@ async def assert_promote_can_ship(
     )
 
 
-async def _assert_approved(
-    db: graph.Graph,
-    org: OrgPeriods,
+async def one_commit(
     project_id: str,
-    environment: str,
     refs: collections.abc.Sequence[str],
-    new_tag: str | None,
+    new_tag: str | None = None,
 ) -> str | None:
-    """The gate of :func:`assert_not_in_release_period` on ``org``."""
-    periods = org.active(environment)
-    if not periods:
-        return None
+    """The full sha that all of ``refs`` name, or ``None`` when they do
+    not name exactly one. ``new_tag``: see
+    :func:`assert_not_in_release_period`."""
     resolved = await asyncio.gather(
         *(resolve_sha(project_id, ref) for ref in refs if ref)
     )
@@ -356,7 +352,22 @@ async def _assert_approved(
         shas |= tagged
         if len(tagged) > 1:
             shas.add(None)
-    sha = shas.pop() if len(shas) == 1 else None
+    return shas.pop() if len(shas) == 1 else None
+
+
+async def _assert_approved(
+    db: graph.Graph,
+    org: OrgPeriods,
+    project_id: str,
+    environment: str,
+    refs: collections.abc.Sequence[str],
+    new_tag: str | None,
+) -> str | None:
+    """The gate of :func:`assert_not_in_release_period` on ``org``."""
+    periods = org.active(environment)
+    if not periods:
+        return None
+    sha = await one_commit(project_id, refs, new_tag)
     if sha is not None and covers(
         await approvals(db, org.org_id, project_id=project_id),
         environment,

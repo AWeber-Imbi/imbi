@@ -133,6 +133,16 @@ ADD COLUMN IF NOT EXISTS merge_commit_sha String DEFAULT '';
 """
 enabled = true
 
+# Adds the newest commit of the pull request. An approval of a ticket
+# covers it. Rows written before the column are empty until the PR syncs
+# again, and an approval of an open PR does not count until then.
+[pull_requests_head_sha]
+query = """
+ALTER TABLE imbi.pull_requests {on_cluster}
+ADD COLUMN IF NOT EXISTS head_sha String DEFAULT '';
+"""
+enabled = true
+
 # As `events_organization_id`.
 [pull_requests_organization_id]
 query = """
