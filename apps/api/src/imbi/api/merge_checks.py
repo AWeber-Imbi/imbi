@@ -144,17 +144,24 @@ async def reconcile(db: graph.Graph, store: tickets.TicketStore) -> None:
             )
         except Exception:  # the next round tries again
             LOGGER.exception('No merge checks for organization %s', org_id)
-    # GitHub keeps one status for each commit, also when two pull requests,
-    # projects, or organizations have it: one that waits is enough.
-    waiting: dict[str, tuple[str, Status]] = {}
+    # GitHub keeps one status for each commit of a repository, also when
+    # two pull requests, projects, or organizations have it: one that waits
+    # is enough. A fork is a different repository.
+    waiting: dict[tuple[str, str], tuple[str, Status]] = {}
     for project in found:
-        for status in project.statuses.values():
+        for link, status in project.statuses.items():
             if status.state == 'pending':
-                waiting.setdefault(status.sha, (project.org_id, status))
+                waiting.setdefault(
+                    (_repository(link), status.sha), (project.org_id, status)
+                )
     writes = iter(range(MAX_WRITES))
     for project in found:
         statuses = {
-            link: _waiting(project.org_id, waiting.get(status.sha), status)
+            link: _waiting(
+                project.org_id,
+                waiting.get((_repository(link), status.sha)),
+                status,
+            )
             for link, status in project.statuses.items()
         }
         try:
@@ -163,6 +170,11 @@ async def reconcile(db: graph.Graph, store: tickets.TicketStore) -> None:
             LOGGER.exception(
                 'No merge checks for project %s', project.project_id
             )
+
+
+def _repository(link: str) -> str:
+    """The repository of the link of a pull request."""
+    return link.rsplit('/pull/', 1)[0]
 
 
 def _waiting(

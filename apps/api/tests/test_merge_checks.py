@@ -150,6 +150,18 @@ class MergeCheckTestCase(ProcessTestCase):
         for call in self.handler.set_commit_status.await_args_list:
             self.assertTrue(call.kwargs['description'].startswith(self.lead))
 
+    async def test_a_fork_with_the_commit_is_not_held(self) -> None:
+        self.open['https://github.com/fork/web/pull/2'] = NEW
+        await self.sent()
+        self.assertEqual(
+            sorted(
+                call.kwargs['state']
+                for call in self.handler.set_commit_status.await_args_list
+                if call.args[2] == NEW
+            ),
+            ['pending', 'success'],
+        )
+
     async def test_each_open_pull_request_keeps_a_check(self) -> None:
         self.handler.requires_status.return_value = 'required'
         await self.sent()
