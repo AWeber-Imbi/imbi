@@ -183,7 +183,11 @@ def assert_person(auth: permissions.AuthContext, detail: str) -> None:
 
 
 async def members_since(
-    db: graph.Graph, org_slug: str, team: str, emails: abc.Iterable[str]
+    db: graph.Graph,
+    org_slug: str,
+    team: str,
+    emails: abc.Iterable[str],
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> dict[str, datetime.datetime]:
     """When each person of ``emails`` that is a member joined the team.
     A person who is not a member is not in the result. A member from
@@ -195,6 +199,7 @@ async def members_since(
         _MEMBER,
         {'emails': emails, 'team': team, 'org_slug': org_slug},
         ['email', 'since'],
+        conn=conn,
     )
     joined: dict[str, datetime.datetime] = {}
     for row in found:
@@ -216,13 +221,14 @@ async def _counting(
     org_slug: str,
     team: str,
     found: list[dict[str, typing.Any]],
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> list[dict[str, typing.Any]]:
     """The approvals of ``found`` that count. An override counts. The
     approval of a member counts only when the person is a member now and
     was one when the approval was made, so a person who left and joined
     again needs a new approval."""
     joined = await members_since(
-        db, org_slug, team, (r['approved_by'] for r in found)
+        db, org_slug, team, (r['approved_by'] for r in found), conn
     )
     return [
         row
@@ -305,7 +311,7 @@ async def approve(
     ):
         await cursor.execute(_APPROVAL, key)
         kept = await cursor.fetchall()
-        if not await _counting(db, org_slug, approval.team, kept):
+        if not await _counting(db, org_slug, approval.team, kept, conn):
             await cursor.execute(
                 'INSERT INTO tickets.deploy_approvals AS a (organization_id,'
                 ' project_id, environment, sha, team, approved_by, reason,'

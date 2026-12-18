@@ -363,6 +363,9 @@ async def _assert_approves_nothing(
         )
 
 
+_NOT_YET = '9999-12-31T00:00:00+00:00'
+
+
 @contextlib.asynccontextmanager
 async def _member_change(
     db: graph.Pool,
@@ -710,20 +713,33 @@ async def add_team_member(
     """
     params = {'email': email, 'slug': slug, 'org_slug': org_slug}
     async with _member_change(db, org_slug, slug, auth) as conn:
-        # A new membership gets the join time: an approval of the
-        # person counts only after it. A membership that is there
+        # A new membership first gets a join time in the future, so no
+        # approval of the person counts. A membership that is there
         # does not change.
-        since = await deploy_approvals.database_now(db, conn)
-        await db.execute(
+        created = await db.execute(
             match + ' WHERE NOT EXISTS((u)-[:MEMBER_OF]->(t))'
             ' CREATE (u)-[:MEMBER_OF {{since: {since}}}]->(t)'
             ' RETURN u.email AS email',
-            params | {'since': since.isoformat()},
+            params | {'since': _NOT_YET},
             ['email'],
             conn=conn,
         )
         records = await db.execute(
             match + ' RETURN u, t', params, columns=['u', 't'], conn=conn
+        )
+    if created:
+        # The join time is read after the membership commits. An
+        # approval that started before then, while the person was not
+        # a member, was made before the join time and does not count.
+        since = await deploy_approvals.database_now(db)
+        await db.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->'
+            '(:Team {{slug: {slug}}})'
+            '-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
+            ' WHERE m.since = {not_yet} SET m.since = {since}'
+            ' RETURN m.since AS since',
+            params | {'since': since.isoformat(), 'not_yet': _NOT_YET},
+            ['since'],
         )
 
     if not records:

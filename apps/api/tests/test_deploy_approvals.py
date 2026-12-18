@@ -481,3 +481,35 @@ class DeployApprovalTestCase(ProcessTestCase):
                 json=[{'op': 'add', 'path': '/description', 'value': 'Live'}],
             )
         self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_an_approval_saved_while_absent_does_not_count(
+        self,
+    ) -> None:
+        self.permissions |= {'team:update'}
+        members = f'/organizations/{self.org}/teams/ops/members'
+        response = await self.client.delete(f'{members}/{self.email}')
+        self.assertEqual(response.status_code, 204, response.text)
+        # An approval that passed the member check before the removal.
+        team = await deploy_approvals.team_of(
+            self.graph, self.org, 'production'
+        )
+        assert team is not None
+        await deploy_approvals.approve(
+            self.graph,
+            self.org,
+            self.org,
+            self.project_id,
+            deploy_approvals.DeployApproval(
+                environment='production',
+                sha=SHA,
+                team='ops',
+                approved_by=self.email,
+                reason=None,
+                override=False,
+            ),
+            team.since,
+        )
+        response = await self.client.post(members, json={'email': self.email})
+        self.assertEqual(response.status_code, 201, response.text)
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
