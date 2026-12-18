@@ -3,6 +3,7 @@
 
 import datetime
 import difflib
+import json
 import re
 import typing
 from collections import abc
@@ -196,9 +197,10 @@ def parse(content: str) -> tuple[str, Meta]:
     if '\\u0000' in meta.model_dump_json():
         raise Invalid('The frontmatter has a NUL character')
     content = '\n'.join(['---', *head, *lines[end:]]) + '\n'
-    # The decoded frontmatter too: YAML escapes can hide a credential.
+    # The decoded frontmatter too, with the keys that Meta does not
+    # read: YAML escapes can hide a credential.
     if found := redact.find_credential(content) or redact.find_credential(
-        meta.model_dump_json()
+        json.dumps(values, default=str, ensure_ascii=False)
     ):
         raise Invalid(
             f'{found!r} looks like a credential, so nothing was saved. Do '
