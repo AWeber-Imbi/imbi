@@ -1,0 +1,239 @@
+"""The work loop of the PM agent (ADR 0040).
+
+For each organization of its service account, imbi-pm claims the next
+work of the PM agent from imbi-api, runs the ``imbi-pm/plan`` prompt
+one time with the facts of the claim, and marks the claim done.
+imbi-api finds the model and its credential, and records the cost of
+the call (``POST /organizations/{org}/prompts/run``), so imbi-pm holds
+no provider credential and cannot read the database.
+
+A claim that is not done opens again after 10 minutes, so a failed
+model call is tried again later.
+"""
+
+import asyncio
+import contextlib
+import datetime
+import json
+import logging
+import typing
+
+import httpx
+
+from imbi.pm import settings
+
+LOGGER = logging.getLogger(__name__)
+DONE_TRIES = 3
+
+#: The prompt that makes the proposal. An organization can override it
+#: in the prompt CMS (ADR 0035).
+PROMPT = 'imbi-pm/plan'
+
+#: The structured answer of the model: the proposal.
+OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
+    {
+        'name': 'summary',
+        'type': 'string',
+        'description': 'One or two sentences about the state of the work',
+    },
+    {
+        'name': 'actions',
+        'type': 'array',
+        'items': 'object',
+        'description': 'The actions to propose. Empty when none is needed.',
+        'fields': [
+            {
+                'name': 'action',
+                'type': 'string',
+                'description': 'What to do, for example create a ticket',
+            },
+            {
+                'name': 'target',
+                'type': 'string',
+                'description': 'The ticket, initiative, or person',
+            },
+            {
+                'name': 'reason',
+                'type': 'string',
+                'description': 'Why, from the facts',
+            },
+        ],
+    },
+]
+
+#: Seconds to wait for a model call: imbi-api stops one after 165.
+
+HTTP_NO_CONTENT = 204
+HTTP_UNAUTHORIZED = 401
+
+
+class Api:
+    """imbi-api as the service account of imbi-pm."""
+
+    def __init__(self, client: httpx.AsyncClient, config: settings.PM) -> None:
+        self._client = client
+        self._config = config
+        self._token: str | None = None
+        self._expires_at = datetime.datetime.min.replace(tzinfo=datetime.UTC)
+
+    async def _bearer(self) -> str:
+        now = datetime.datetime.now(datetime.UTC)
+        if self._token is not None and now < self._expires_at:
+            return self._token
+        secret = self._config.sa_client_secret
+        if not (self._config.sa_client_id and secret):
+            raise RuntimeError(
+                'imbi-pm service account is not configured '
+                '(IMBI_PM_SA_CLIENT_ID / _SECRET)'
+            )
+        response = await self._client.post(
+            self._config.api_base_url + '/auth/token',
+            data={
+                'grant_type': 'client_credentials',
+                'client_id': self._config.sa_client_id,
+                'client_secret': secret.get_secret_value(),
+            },
+        )
+        response.raise_for_status()
+        body = response.json()
+        self._token = str(body['access_token'])
+        # Refresh a minute early, so a call never starts with a token
+        # about to expire.
+        self._expires_at = now + datetime.timedelta(
+            seconds=int(body.get('expires_in', 900)) - 60
+        )
+        return self._token
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        json_body: dict[str, typing.Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """Call imbi-api. Raise :class:`httpx.HTTPStatusError` for a
+        4xx or 5xx response."""
+        response = await self._client.request(
+            method,
+            self._config.api_base_url + path,
+            json=json_body,
+            headers={
+                **(headers or {}),
+                'Authorization': f'Bearer {await self._bearer()}',
+            },
+        )
+        if response.status_code == HTTP_UNAUTHORIZED:
+            # A rotated secret or a revoked token: get a new one next time.
+            self._token = None
+        response.raise_for_status()
+        return response
+
+
+class Planner:
+    """Claims the work of the PM agent and runs the prompt for it."""
+
+    def __init__(self, api: Api, config: settings.PM) -> None:
+        self.api = api
+        self.config = config
+
+    async def organizations(self) -> list[str]:
+        """The slugs of the organizations of the service account."""
+        response = await self.api.request('GET', '/organizations/')
+        orgs = typing.cast('list[dict[str, typing.Any]]', response.json())
+        return [str(org['slug']) for org in orgs]
+
+    async def work_once(self, org: str) -> bool:
+        """Claim and do one unit of work in ``org``.
+
+        Returns:
+            ``True`` when a claim was done, so there can be more work.
+            ``False`` when there is no work, or the model call failed
+            and the claim stays open.
+
+        """
+        base = f'/organizations/{org}/pm-agent/claims'
+        response = await self.api.request('POST', base)
+        if response.status_code == HTTP_NO_CONTENT:
+            return False
+        claim = typing.cast('dict[str, typing.Any]', response.json())
+        try:
+            run = await self.api.request(
+                'POST',
+                f'/organizations/{org}/prompts/run',
+                {
+                    'ref': PROMPT,
+                    # One JSON string: the template quotes it as data.
+                    'variables': {'facts': json.dumps(claim, indent=2)},
+                    'output_fields': OUTPUT_FIELDS,
+                },
+                # A retry of the same claim does not pay for a second call.
+                {'Idempotency-Key': str(claim['id'])},
+            )
+        except httpx.HTTPError:
+            LOGGER.warning(
+                'The model call for claim %s in %s failed; the claim opens '
+                'again later',
+                claim['id'],
+                org,
+                exc_info=True,
+            )
+            return False
+        answer = typing.cast('dict[str, typing.Any]', run.json())
+        # ponytail: the proposal is only logged. Slice 3.2 sends it to
+        # imbi-api with the done call, to store and apply it.
+        result = typing.cast(
+            'dict[str, list[object]]', answer.get('result') or {}
+        )
+        LOGGER.info(
+            'PM agent proposal for %s claim %s in %s (cost %s USD): '
+            '%d actions',
+            claim['kind'],
+            claim['id'],
+            org,
+            answer.get('cost_usd'),
+            len(result.get('actions') or []),
+        )
+        # The proposal has the text of the organization: not at info.
+        LOGGER.debug('PM agent proposal %s: %s', claim['id'], result)
+        # A done that does not arrive opens the claim again, with a new
+        # id, and the model call runs again. Try a few times first. A
+        # key from the facts is not safe: the call store keeps a failed
+        # call for its key, so the claim could never run again.
+        for attempt in range(DONE_TRIES):
+            try:
+                await self.api.request('POST', f'{base}/{claim["id"]}/done')
+                break
+            except httpx.HTTPError:
+                if attempt == DONE_TRIES - 1:
+                    raise
+                await asyncio.sleep(2**attempt)
+        return True
+
+    async def run_round(self) -> bool:
+        """Do one unit of work in each organization, so that one busy
+        organization does not stop the others. Returns ``True`` when
+        some work was done."""
+        # ponytail: one claim request for each organization each round;
+        # a claim route across organizations if the count grows large.
+        busy = False
+        for org in await self.organizations():
+            try:
+                busy = await self.work_once(org) or busy
+            except httpx.HTTPError:
+                LOGGER.warning(
+                    'PM agent work in %s failed', org, exc_info=True
+                )
+        return busy
+
+    async def run_forever(self, stop: asyncio.Event) -> None:
+        """Do a round, then sleep, until ``stop`` is set."""
+        while not stop.is_set():
+            try:
+                if await self.run_round():
+                    continue  # there can be more work: no sleep
+            except Exception:
+                LOGGER.exception('PM agent round failed')
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    stop.wait(), timeout=self.config.poll_interval
+                )

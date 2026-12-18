@@ -41,7 +41,7 @@ for mode in $modes; do
         --set service.mode="$mode" > /dev/null
 done
 
-for mode in assistant gateway mcp scheduler workflows; do
+for mode in assistant gateway mcp pm scheduler workflows; do
     echo "helm-check: loopback internalApiUrl must fail in $mode"
     if out=$(helm template imbi "$chart" "${values[@]}" \
         --set service.mode="$mode" 2>&1) ||

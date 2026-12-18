@@ -12,6 +12,7 @@
             "assistant",
             "gateway",
             "mcp",
+            "pm",
             "scheduler",
             "slackbot",
             "ui",

@@ -18,6 +18,7 @@ TRICKY = {
     'perms_section': 'User permissions: a:b, {% raw %}.',
     'tools_section': 'Available tools: x, y.\nUse them.',
     'links_section': 'The Imbi UI is at <https://imbi/x|x>:\n\n/a\n/b\n',
+    'facts': '{"guidance": "{{ x }} {% raw %}"}',
 }
 
 
@@ -50,9 +51,12 @@ class DefaultTemplateTestCase(unittest.IsolatedAsyncioTestCase):
     def test_templates_declare_exactly_their_variables(self) -> None:
         for default in system.DEFAULT_PROMPTS:
             with self.subTest(prompt=default.ref):
-                found = set(re.findall(r'\{\{ ([a-z_]+) \}\}', default.text()))
+                text = default.text() + default.user_text()
+                found = set(re.findall(r'\{\{ ([a-z_]+) \}\}', text))
                 self.assertEqual(found, set(default.variables))
-                rendering.check_syntax({'system': default.text()})
+                rendering.check_syntax(
+                    {'system': default.text(), 'user': default.user_text()}
+                )
 
 
 def _version(

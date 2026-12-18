@@ -34,6 +34,7 @@ from imbi.common import settings as common_settings
 from imbi.common.api import settings as client_settings
 from imbi.gateway import actions as gateway_actions
 from imbi.gateway import app as gateway_app
+from imbi.pm import settings as pm_settings
 from imbi.scheduler import settings as scheduler_settings
 from imbi.slackbot import settings as slackbot_settings
 from imbi.workflows import settings as workflows_settings
@@ -192,6 +193,12 @@ SECTIONS: list[tuple[str, list[type], list[str], list[Row]]] = [
         ],
     ),
     (
+        'imbi-pm',
+        [pm_settings.PM],
+        ['apps/pm/src'],
+        [],
+    ),
+    (
         'imbi-scheduler',
         [scheduler_settings.Scheduler],
         ['apps/scheduler/src'],
@@ -220,7 +227,7 @@ CONTAINER: list[Row] = [
         'str',
         '`all`',
         'Service the image runs: `all`, `api`, `assistant`, `gateway`, '
-        '`mcp`, `scheduler`, `slackbot`, `ui`, `workflows`',
+        '`mcp`, `pm`, `scheduler`, `slackbot`, `ui`, `workflows`',
     ),
     (
         'SENTRY_AUTH_TOKEN',
@@ -531,6 +538,9 @@ DESCRIPTIONS: dict[str, str] = {
     'IMBI_WORKFLOWS_SA_CLIENT_ID': 'Client ID of the `imbi-workflows` '
     'service account. Deploy and rollback steps fail without it.',
     'IMBI_WORKFLOWS_SA_CLIENT_SECRET': 'Its client secret',
+    'IMBI_PM_SA_CLIENT_ID': 'Client ID of the service account of imbi-pm. '
+    'Each round fails without it. See [PM Agent Service](../pm/index.md).',
+    'IMBI_PM_SA_CLIENT_SECRET': 'Its client secret',
     'IMBI_HARNESS_EXTRA_CA': 'PEM file of extra CA certificates',
     'IMBI_HARNESS_POOL': 'Runner pool name',
     'IMBI_HARNESS_MODEL': 'Model override for the runner',

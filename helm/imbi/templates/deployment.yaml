@@ -151,6 +151,21 @@ spec:
                   key: workflows-sa-client-secret
                   optional: true
             {{- end }}
+            {{- if or .Values.pm.serviceAccount.clientId .Values.existingSecret }}
+            {{- /* Optional for the same reason as the scheduler keys above. */}}
+            - name: IMBI_PM_SA_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "imbi.secretName" . }}
+                  key: pm-sa-client-id
+                  optional: true
+            - name: IMBI_PM_SA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "imbi.secretName" . }}
+                  key: pm-sa-client-secret
+                  optional: true
+            {{- end }}
             {{- if or .Values.gateway.serviceAccount.token .Values.existingSecret }}
             {{- /* Optional for the same reason as the scheduler keys above: a
                    deployment that does not run the gateway has no reason to
