@@ -50,6 +50,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/initiatives/{key}',
         'GET /organizations/{org_slug}/initiatives/{key}/documents/',
         'GET /organizations/{org_slug}/initiatives/{key}/events',
+        'GET /organizations/{org_slug}/pm-agent',
         'GET /organizations/{org_slug}/initiatives/{key}/merge-checks',
         'GET /organizations/{org_slug}/initiatives/{key}/numbers',
         'GET /organizations/{org_slug}/initiatives/pool-shares',
@@ -305,6 +306,8 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
 #: credentials or data outside Imbi. Their reads stay allowed.
 REFUSED_ROUTES: frozenset[str] = frozenset(
     {
+        # A limit on agents (ADR 0040).
+        'PUT /organizations/{org_slug}/pm-agent',
         # Platform administration: arbitrary graph queries, plugin entities, maintenance jobs
         'DELETE /admin/plugins/{slug}/entities/{label}/{id}',
         'DELETE /maintenance/pauses/{service}',

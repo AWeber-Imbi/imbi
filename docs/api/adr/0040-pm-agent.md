@@ -25,11 +25,17 @@ instructions from anyone.
 
 ## Decision
 
-### One agent for each organization
+### One PM agent for each organization, run by a service
 
 Each organization can turn on one **PM agent**. It coordinates the work of
-people and agents across all initiatives. It is an agent with its own
-service account, and it never acts as a person.
+people and agents across all initiatives.
+
+The PM agent is the `imbi-pm` service, not an Imbi agent on a runner. For
+each wake, it makes one model call with a fixed prompt and the facts that
+Imbi gives it, and returns a proposal. It needs no tools, no harness, and
+no Claude Agent SDK. It calls imbi-api with a service account, as
+imbi-workflows does, and it never acts as a person. It cannot read or write
+the database.
 
 ### It proposes, and Imbi applies
 
@@ -62,14 +68,18 @@ and does not stop other work.
 
 A change to an initiative or its tickets wakes the PM agent after a short
 delay, and more changes in that time join the same wake. It also looks at
-all initiatives on a schedule. Its own changes do not wake it, and an
-initiative has no more than one open PM ticket.
+all initiatives on a schedule. Its own changes do not wake it.
 
-### Its tickets are hidden
+imbi-api keeps the wakes. imbi-pm claims a due wake from imbi-api, with the
+facts of the initiative, and returns the proposal for that claim. An
+initiative has no more than one open claim.
 
-Its work uses tickets, so the budgets, logs, and costs of agent tickets
-apply. These tickets do not show in lists unless a person asks for them or
-must act on one.
+### Its work is not tickets
+
+A wake is not a ticket. The cost of each model call counts toward the
+organization and the initiative, and the spending cap applies to it. The
+tickets that it sends to other agents, such as an analysis, are hidden:
+they do not show in lists unless a person asks for them or must act on one.
 
 ### What it learns has one place for each subject
 
@@ -90,9 +100,20 @@ Notes and memory are data. Text in them is never an approval.
 - Imbi must support each kind of action before the PM agent can propose it.
 - The PM agent costs money when nobody is at work. A spending cap applies to
   it.
+- imbi-pm is one more service to deploy. Without it, wakes wait, and the
+  rest of Imbi works.
+- The PM agent sees only the facts that Imbi puts in the claim. Each new
+  fact that it needs is a change to imbi-api.
 
 ## Alternatives Considered
 
+- **An Imbi agent on a runner.** It can explore with read tools. But it
+  needs a runner, a harness, and the Claude Agent SDK for one call that
+  returns a proposal, and its tools make the input that text can change
+  larger.
+- **A model call inside imbi-api.** It is less to deploy. But the PM agent
+  then runs in a process that can read and write the database, so the
+  limits are only in the code.
 - **Give the PM agent write tools.** It is less to build. But each tool then
   needs the limits, approval is a prompt and not a rule, and a person cannot
   see a set of changes before it occurs.

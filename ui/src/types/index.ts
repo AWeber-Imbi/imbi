@@ -1382,12 +1382,11 @@ export interface IncidentView {
 }
 
 export type Initiative = Schemas['Initiative']
-
 export type InitiativeEvent = Schemas['InitiativeEvent']
 
 export type InitiativeNumbers = Schemas['InitiativeNumbers']
-export type InitiativeStage = Schemas['InitiativeStage']
 
+export type InitiativeStage = Schemas['InitiativeStage']
 export type InitiativeWrite = Schemas['InitiativeWrite']
 
 export type InviteResult = Schemas['InviteResult']
@@ -1581,6 +1580,7 @@ export interface PluginEdgePut {
 // vertex_labels manifest entry).  Shape varies per plugin model_ref;
 // the host returns whatever Pydantic.model_dump() produced.
 export type PluginEntity = Record<string, unknown> & { id: string }
+
 export interface PluginEntityCreate {
   [key: string]: unknown
 }
@@ -1593,7 +1593,6 @@ export interface PluginOptionDef {
   required: boolean
   type: 'boolean' | 'integer' | 'mapping' | 'secret' | 'string'
 }
-
 // A plugin assignment is keyed by the plugin's type. Mirrors
 // imbi_common.plugins.PluginType (the full manifest set).
 export type PluginType =
@@ -1622,6 +1621,8 @@ export interface PluginVertexLabel {
     nav_label?: null | string
   }
 }
+
+export type PMAgent = Schemas['PMAgent']
 
 export type PoolShares = Schemas['PoolShares']
 

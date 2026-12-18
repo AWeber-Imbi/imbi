@@ -51,6 +51,7 @@ OrgId = organizations.MemberOrgId
 Row = initiatives.Row
 
 initiatives_router = fastapi.APIRouter(tags=['Initiatives'])
+pm_agent_router = fastapi.APIRouter(tags=['Initiatives'])
 
 ReadAuth = typing.Annotated[
     permissions.AuthContext,
@@ -78,6 +79,9 @@ _PERSON_FIELDS = {
     'guidance': 'the guidance',
     'stages': 'the stages',
     'record_only': 'the setting that only records',
+    # The PM agent reads the notes: text from an agent would go into
+    # its prompt. The PM agent changes them by a proposal (ADR 0040).
+    'notes': 'the notes',
 }
 
 # --- Schemas -----------------------------------------------------------
@@ -291,6 +295,12 @@ class InitiativeWrite(pydantic.BaseModel):
         description='Imbi does not use the stages. It only records in the '
         'activity of each ticket where a fact would move it.',
     )
+    notes: _Text = pydantic.Field(
+        default='',
+        max_length=tickets_api.MAX_TEXT_LENGTH,
+        description='What the PM agent keeps from one wake to the next. '
+        'Data, not instructions.',
+    )
 
     @pydantic.field_validator('name')
     @classmethod
@@ -326,7 +336,8 @@ class Initiative(InitiativeWrite):
 
     id: uuid.UUID
     status: initiatives.Status
-    #: All the tickets, and those that are not closed.
+    #: All the tickets, and those that are not closed. The hidden
+    #: tickets of the PM agent are not in them.
     tickets: int
     open_tickets: int
     #: The cost of the agents that worked its tickets, in US dollars.
@@ -746,10 +757,8 @@ async def create_initiative(
         422: A team, a person, or an agent is not in the org.
 
     """
-    _authorize(
-        auth,
-        data.model_dump(exclude_defaults=True).keys() & FIELD_PERMISSIONS,
-    )
+    # Each field that is given, so that the person-only fields count.
+    _authorize(auth, data.model_dump(exclude_defaults=True).keys())
     values = await _values(db, org_slug, org_id, data)
     with teams_api.key_conflicts(data.key):
         await initiatives.create(
@@ -1124,3 +1133,47 @@ async def list_initiative_events(
     )
     response.headers['Link'] = build_link_header(request, following)
     return [InitiativeEvent.model_validate(event) for event in page]
+
+
+class PMAgent(pydantic.BaseModel):
+    """The PM agent of the organization (ADR 0040)."""
+
+    enabled: bool = pydantic.Field(
+        default=False,
+        description='The imbi-pm service plans the initiatives of the org.',
+    )
+    paused: bool = pydantic.Field(
+        default=False,
+        description='The PM agent does not wake. Tickets keep moving by '
+        'the order of work and their processes.',
+    )
+
+
+@pm_agent_router.get('')
+async def get_pm_agent(org_id: OrgId, db: graph.Pool, _: ReadAuth) -> PMAgent:
+    """Return whether the PM agent of the organization is on, and its
+    pause."""
+    row = await initiatives.pm_agent(db, org_id)
+    return PMAgent() if row is None else PMAgent.model_validate(row)
+
+
+@pm_agent_router.put('')
+async def set_pm_agent(
+    org_id: OrgId, data: PMAgent, db: graph.Pool, auth: ReadAuth
+) -> PMAgent:
+    """Turn the PM agent of the organization on or off, and set its pause.
+
+    Raises:
+        403: The caller is not a person with ``initiative:weights``. The
+            PM agent and its pause are limits on agents (ADR 0040).
+
+    """
+    if auth.user is None:
+        raise fastapi.HTTPException(
+            status_code=403, detail='Only a person can change the PM agent'
+        )
+    _require(auth, 'initiative:weights', 'the PM agent')
+    await initiatives.set_pm_agent(
+        db, org_id, data.enabled, data.paused, auth.principal_name
+    )
+    return data

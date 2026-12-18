@@ -366,7 +366,7 @@ _WAITING_REQUESTS: typing.LiteralString = (
     ' FROM tickets.requests AS r'
     ' JOIN tickets.tickets AS t ON t.id = r.ticket_id'
     ' WHERE t.organization_id = %(org)s AND lower(t.owner) = %(email)s'
-    " AND t.status <> 'closed' AND r.status = 'open'"
+    " AND t.status <> 'closed' AND NOT t.hidden AND r.status = 'open'"
     ' AND (r.expires_at IS NULL OR r.expires_at > NOW())'
 )
 
@@ -374,7 +374,7 @@ _WAITING_REQUESTS: typing.LiteralString = (
 _WAITING_ASSIGNED: typing.LiteralString = (
     ' FROM tickets.tickets AS t WHERE t.organization_id = %(org)s'
     " AND t.assignee_kind = 'person' AND lower(t.assignee) = %(email)s"
-    " AND t.status <> 'closed'"
+    " AND t.status <> 'closed' AND NOT t.hidden"
 )
 
 #: The gating prerequisites of ticket ``t`` that closed with an outcome
@@ -391,6 +391,7 @@ _FAILED_GATES: typing.LiteralString = (
 _WAITING_HELD: typing.LiteralString = (
     ' FROM tickets.tickets AS t WHERE t.organization_id = %(org)s'
     " AND lower(t.owner) = %(email)s AND t.status = 'held'"
+    ' AND NOT t.hidden'
     ' AND EXISTS (' + _FAILED_GATES + ')'
 )
 
@@ -531,7 +532,7 @@ _TODO: typing.LiteralString = (
     " AND lower(e.payload->'to'->>'assignee') = %(email)s))))"
     ' ORDER BY e.seq DESC LIMIT 1) AS h ON TRUE'
     ' WHERE t.organization_id = %(org)s'
-    " AND t.status <> 'closed'"
+    " AND t.status <> 'closed' AND NOT t.hidden"
     ' AND (lower(t.owner) = %(email)s'
     " OR (t.assignee_kind = 'person' AND lower(t.assignee) = %(email)s))"
 )
@@ -1518,7 +1519,11 @@ def _search_filters(
     are keys. ``project_ids`` matches the tickets associated with
     one of these projects.
     """
-    conditions: list[sql.Composable] = [sql.SQL('organization_id = %s')]
+    # The tickets of the PM agent open only from a direct link.
+    conditions: list[sql.Composable] = [
+        sql.SQL('organization_id = %s'),
+        sql.SQL('NOT hidden'),
+    ]
     params: list[typing.Any] = [organization_id]
     if not swarm_runs:
         conditions.append(sql.SQL('origin_kind <> %s'))
@@ -3661,6 +3666,7 @@ class TicketStore:
                 'SELECT label AS name, count(*) AS count'
                 ' FROM tickets.tickets, unnest(labels) AS label'
                 ' WHERE organization_id = %s AND label LIKE %s'
+                ' AND NOT hidden'
                 ' GROUP BY label'
                 ' ORDER BY label = %s DESC, count(*) DESC, label LIMIT %s',
                 (organization_id, _escape_like(prefix) + '%', prefix, limit),
@@ -4168,8 +4174,10 @@ class TicketStore:
             )
             parent = await cursor.fetchone()
             await cursor.execute(
+                # A dependency stays: it says why a ticket waits.
                 _SELECT_TASKS + ' WHERE organization_id = %s'
-                ' AND parent_id = %s ORDER BY created_at, id',
+                ' AND parent_id = %s AND NOT hidden'
+                ' ORDER BY created_at, id',
                 params,
             )
             children = await cursor.fetchall()

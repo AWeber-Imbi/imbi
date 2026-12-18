@@ -189,6 +189,7 @@ import type {
   PluginEntity,
   PluginEntityCreate,
   PluginPackage,
+  PMAgent,
   PoolShares,
   ProblemPackagesResponse,
   Project,
@@ -4662,6 +4663,17 @@ export const addTicketsToInitiative = (
     undefined,
     { ...filters },
   )
+
+const pmAgentPath = (orgSlug: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/pm-agent`
+
+/** The PM agent of the organization, and its pause. */
+export const getPmAgent = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<PMAgent>(pmAgentPath(orgSlug), undefined, signal)
+
+/** Set the PM agent of the organization, and its pause. */
+export const setPmAgent = (orgSlug: string, data: PMAgent) =>
+  apiClient.put<PMAgent>(pmAgentPath(orgSlug), data)
 
 const initiativePath = (orgSlug: string, key: string) =>
   `/organizations/${encodeURIComponent(orgSlug)}/initiatives/${encodeURIComponent(key)}`

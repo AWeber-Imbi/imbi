@@ -591,7 +591,8 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'initiative:weights',
         'initiative',
         'weights',
-        'Change the weights of the initiative levels',
+        'Change the weights of the initiative levels, and turn on, turn'
+        ' off, or pause the PM agent',
     ),
     # Agent memory (ADR 0036). Without these, a person has their own
     # folder only.

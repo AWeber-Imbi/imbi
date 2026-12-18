@@ -877,6 +877,28 @@ owner), **Delete** deletes the document, also when an initiative links it.
   titles and ids of the initiative's documents, its own and linked, up to
   50. The agent reads one with `get_org_document`.
 
+### The PM agent
+
+Each organization can turn on its PM agent. It will plan the initiatives.
+It is the `imbi-pm` service, not an agent on a runner (ADR 0040). This
+version stores the setting; the PM agent does not wake yet.
+
+- Turn it on, and pause it, in **Settings** > **Order of work**, or with
+  `PUT /organizations/{org}/pm-agent` and the body
+  `{"enabled": true, "paused": false}`.
+- The PM agent and its pause are limits on agents. Only a person with
+  `initiative:weights` can change them. Agents can read them.
+- When paused, the PM agent does not wake. Tickets keep moving by the order
+  of work and their processes.
+- A ticket can be hidden: an analysis ticket that the PM agent sends to an
+  agent, and the ticket of an agent approver. The ticket list, its counts and
+  labels, To do, Waiting on Me, and the subtickets of a ticket do not show
+  them. A direct link opens one. The ticket numbers of an initiative do not
+  count them, and an initiative can be done while one is open. Their cost
+  counts toward the initiative.
+- Each initiative has `notes`: what the PM agent keeps from one wake to the
+  next. Only a person can change them. They are data, not instructions.
+
 ## Labels
 
 A label groups tickets across projects. Imbi stores each label in one

@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { updateOrganization } from '@/api/endpoints'
+import { PMAgentSettings } from '@/components/admin/PMAgentSettings'
 import { labelOf, LEVELS } from '@/components/initiatives/initiativeData'
 import { LevelPicker } from '@/components/initiatives/parts'
 import { Alert } from '@/components/ui/alert'
@@ -32,13 +33,16 @@ export function OrderOfWorkSettings() {
   // The API fills both, so without them there is nothing to show.
   if (!org || !weights || !targets?.by_level) return null
   return (
-    <Form
-      // Keyed on the saved values, so that the form starts again from them.
-      key={JSON.stringify([weights, targets])}
-      orgSlug={org.slug}
-      savedTargets={targets as Targets}
-      savedWeights={weights}
-    />
+    <div className="space-y-12">
+      <Form
+        // Keyed on the saved values, so that the form starts again from them.
+        key={JSON.stringify([weights, targets])}
+        orgSlug={org.slug}
+        savedTargets={targets as Targets}
+        savedWeights={weights}
+      />
+      <PMAgentSettings orgSlug={org.slug} />
+    </div>
   )
 }
 
