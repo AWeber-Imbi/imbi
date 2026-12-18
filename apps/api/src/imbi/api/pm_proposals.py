@@ -198,13 +198,19 @@ _ACTIONS: pydantic.TypeAdapter[Action] = pydantic.TypeAdapter(
 )
 
 
+_ON_TICKET = frozenset({'change_ticket', 'close_ticket', 'rank_ticket'})
+
+
 def _tickets_named(action: Row) -> set[str]:
-    """The short ids that an action names, to look up."""
+    """The short ids of the tickets that a ticket action names, to look
+    up."""
+    if action.get('action') not in _ON_TICKET:
+        return set()
     return {
         _short_id(str(action[field]))
         for field in ('ticket', 'after')
         if action.get(field)
-    }
+    } | set(map(_short_id, _split(str(action.get('prerequisites') or ''))))
 
 
 def _refusal(
@@ -232,8 +238,8 @@ def _refusal(
     if isinstance(new, LevelRecommendation):
         return None
     if not isinstance(new, NewTicket):
-        for short_id in (new.ticket, getattr(new, 'after', None)):
-            if short_id and short_id not in in_initiative:
+        for short_id in _tickets_named(action):
+            if short_id not in in_initiative:
                 return f'The ticket {short_id} is not in the initiative'
         assignee = getattr(new, 'assignee', None)
         if assignee and '@' in assignee:

@@ -233,6 +233,34 @@ class ChangeTests(PMTicketChangeTestCase):
         self.assertIsNone(await self.column(analysis, 'assignee'))
         self.assertIsNone(await self.column(waits, 'agent_id'))
 
+    async def test_a_prerequisite_of_another_initiative_is_refused(
+        self,
+    ) -> None:
+        other = await self.person_ticket('SEARCH')
+        await self.clear_wakes()
+        short_id = await self.person_ticket()
+        proposal = await self.propose(
+            {
+                'action': 'change_ticket',
+                'ticket': short_id,
+                'prerequisites': other,
+                'reason': 'It needs the search.',
+            }
+        )
+        action = proposal['actions'][0]
+        self.assertEqual(action['state'], 'refused')
+        self.assertEqual(
+            action['reason'], f'The ticket {other} is not in the initiative'
+        )
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT count(*) FROM tickets.ticket_dependencies'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+            row = await cursor.fetchone()
+        self.assertEqual(row, (0,))
+
 
 class DocumentWakeTests(PMTicketChangeTestCase):
     async def test_a_new_version_of_a_spec_wakes_the_pm_agent(self) -> None:

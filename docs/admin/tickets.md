@@ -947,9 +947,10 @@ itself.
       `recommended`, for a person to read (PRD H1).
 
     A change, a close, and a rank name a ticket of the initiative by its
-    id, and `after` must be a ticket of the initiative too. Imbi refuses
-    each other ticket, each other kind, and each action with a field that
-    it does not know, such as an owner, and records why. The PM agent
+    id, and `after` and each prerequisite of a change must be a ticket of
+    the initiative too. Imbi refuses each other ticket, each other kind,
+    and each action with a field that it does not know, such as an
+    owner, and records why. The PM agent
     cannot change an approval or a limit, pass a gate, answer a request,
     or act as a person. Imbi checks each action again when it applies
     it, so a ticket that moved to another initiative after the proposal
