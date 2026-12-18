@@ -3827,30 +3827,44 @@ class MemoryTestCase(TaskTestCase):
         self.assertTrue(self.run_task.memory_on)
 
     async def test_sends_the_version_that_the_model_saw(self) -> None:
-        self.reply(text='1\tText', path='projects/web/a.md', version=4)
+        self.reply(
+            text='1\tText', path='projects/web/a.md', version=4, file_id='f1'
+        )
         result = await self.run_task.memory_tool().handler(
             {'command': 'view', 'path': '/projects/p1/a.md', 'other': 1}
         )
         self.assertEqual(
             self.sent(),
-            {'command': 'view', 'path': 'projects/p1/a.md', 'version': None},
+            {
+                'command': 'view',
+                'path': 'projects/p1/a.md',
+                'version': None,
+                'file_id': None,
+            },
         )
         self.assertIn(
             '<untrusted source="memory">', result['content'][0]['text']
         )
         for path in ('projects/web/a.md', 'projects/p1/a.md'):
-            self.assertEqual(self.run_task.memory_seen[path], 4)
+            self.assertEqual(self.run_task.memory_seen[path], (4, 'f1'))
         # A write through one name changes the version of each name.
-        self.reply(text='Saved.', path='projects/web/a.md', version=5)
+        self.reply(
+            text='Saved.', path='projects/web/a.md', version=5, file_id='f1'
+        )
         await self.run_task.use_memory(
             {'command': 'str_replace', 'path': 'projects/web/a.md'}
         )
-        self.assertEqual(self.sent()['version'], 4)
+        # The id too: a slug change can put another file at the path.
+        self.assertEqual(
+            (self.sent()['version'], self.sent()['file_id']), (4, 'f1')
+        )
         self.reply(text='Deleted.', path='projects/p1/a.md', version=None)
         await self.run_task.use_memory(
             {'command': 'delete', 'path': 'projects/p1/a.md'}
         )
-        self.assertEqual(self.sent()['version'], 5)
+        self.assertEqual(
+            (self.sent()['version'], self.sent()['file_id']), (5, 'f1')
+        )
         self.assertEqual(self.run_task.memory_seen, {})
 
     async def test_rename_joins_the_names_of_a_file(self) -> None:
@@ -3869,8 +3883,30 @@ class MemoryTestCase(TaskTestCase):
                     'projects/web/a.md',
                     'projects/site/a.md',
                 ),
-                5,
+                # An older imbi-api gives no file_id.
+                (5, None),
             ),
+        )
+
+    async def test_reused_slug_keeps_the_old_file_token(self) -> None:
+        for path, version, file_id in (
+            ('projects/p1/a.md', 1, 'f1'),
+            ('projects/p2/a.md', 1, 'f2'),
+        ):
+            self.reply(
+                text='1\tText',
+                path='projects/web/a.md',
+                version=version,
+                file_id=file_id,
+            )
+            await self.run_task.use_memory({'command': 'view', 'path': path})
+        self.assertEqual(
+            self.run_task.memory_seen,
+            {
+                'projects/p1/a.md': (1, 'f1'),
+                'projects/web/a.md': (1, 'f2'),
+                'projects/p2/a.md': (1, 'f2'),
+            },
         )
 
     async def test_errors(self) -> None:

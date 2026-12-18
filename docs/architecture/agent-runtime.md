@@ -147,8 +147,9 @@ The runner has these parts:
   ([ADR 0036](../api/adr/0036-agent-memory.md)), the runner adds a memory
   block to the first message, as untrusted text, and gives the model the
   `memory` tool. imbi-api checks the paths and sets the trust of each
-  line. The runner sends the version of the file that the model saw last,
-  so an edit of a file that changed is refused.
+  line. The runner sends the version and the id of the file that the
+  model saw last, so an edit of a file that changed is refused. An edit
+  is also refused when a slug change puts another file at the path.
 - **Other MCP servers.** An agent gets other MCP servers only from the
   plugins of its marketplaces. The MCP servers in Admin › Assistant are
   for the assistant only. The CLI connects to a plugin's server itself,

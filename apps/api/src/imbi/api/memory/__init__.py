@@ -256,16 +256,20 @@ async def edit(
     version: int | None,
     *,
     by_id: bool = False,
+    file_id: str | None = None,
 ) -> Row | None:
     """Write a revision of a file, and return the file, or ``None``
     after a delete. An edit that changes nothing makes no revision.
 
     ``version`` is the version that the caller read, and ``None`` when
-    there was no file. ``by_id`` is for a stored path, with the id of
-    its subject (see :func:`subjects.resolve_all`).
+    there was no file. ``file_id`` is the id of the file that the caller
+    read: a slug that moves to another subject can give the path to
+    another file with the same version. ``by_id`` is for a stored path,
+    with the id of its subject (see :func:`subjects.resolve_all`).
 
     Raises:
-        Stale: The file has another version.
+        Stale: The file has another version, or it is not the file
+            ``file_id``.
         files.Invalid: The result is not a valid memory file, or the
             author cannot edit the file.
         relational.OrganizationDeleted: The organization is gone.
@@ -274,7 +278,9 @@ async def edit(
 
     def result(row: Row | None, deleted: Row | None) -> _Result | None:
         now = row['version'] if row else None
-        if version != now:
+        if version != now or (
+            row and file_id is not None and str(row['id']) != file_id
+        ):
             raise Stale(now)
         text = change(row)
         if text is None:
