@@ -63,6 +63,10 @@ class _Failed(Exception):
     """An action that Imbi could not apply. The argument is why."""
 
 
+#: Why Imbi refuses a ``create_ticket`` action, at record and at apply.
+WAITS_ON = 'The initiative waits on another initiative'
+
+
 def _split(value: str) -> list[str]:
     return [part for part in (p.strip() for p in value.split(',')) if part]
 
@@ -130,7 +134,7 @@ def _refusal(action: Row, initiative: Row | None) -> str | None:
         # that is scoped to a project.
         return 'An analysis ticket has no projects: it only reads'
     if new.action == 'create_ticket' and initiative['waits_on']:
-        return 'The initiative waits on another initiative'
+        return WAITS_ON
     return None
 
 
@@ -313,12 +317,13 @@ async def apply(
     cleared: frozenset[int] = frozenset(),
 ) -> Row:
     """Apply the pending actions of the proposal, except the indexes in
-    ``cleared``, in order. Return the proposal with the result of each
-    action.
+    ``cleared``, in order. Save the result of each action when it is
+    done. Return the proposal with the result of each action.
 
     ponytail: the actions apply after the decision commits. When imbi-api
-    stops between the two, the actions stay ``pending`` in an applied
-    proposal; the idempotency keys make a retry safe if one is added.
+    stops between two actions, the actions that are not done stay
+    ``pending`` in an applied proposal; the idempotency keys make a retry
+    safe if one is added (#1620).
     """
     async with db.pool.connection() as conn:
         initiative = await _initiative(conn, org_id, proposal['initiative_id'])
@@ -331,14 +336,35 @@ async def apply(
             continue
         if index in cleared:
             item['state'] = 'cleared'
-            continue
-        try:
-            made[index] = item['ticket'] = await _make(
-                db, store, org_slug, org_id, initiative, proposal, item, made
-            )
-            item['state'] = 'applied'
-        except _Failed as e:
-            item.update(state='failed', reason=str(e))
+        elif (
+            item['action'].get('action') == 'create_ticket'
+            and initiative['waits_on']
+        ):
+            # The initiative can start to wait after the record.
+            item.update(state='refused', reason=WAITS_ON)
+        else:
+            try:
+                made[index] = item['ticket'] = await _make(
+                    db,
+                    store,
+                    org_slug,
+                    org_id,
+                    initiative,
+                    proposal,
+                    item,
+                    made,
+                )
+                item['state'] = 'applied'
+            except _Failed as e:
+                item.update(state='failed', reason=str(e))
+        proposal = await _save(db, org_id, proposal, actions)
+    return proposal
+
+
+async def _save(
+    db: graph.Graph, org_id: str, proposal: Row, actions: list[Row]
+) -> Row:
+    """Store the actions of the proposal. Return the proposal."""
     async with (
         db.pool.connection() as conn,
         conn.transaction(),

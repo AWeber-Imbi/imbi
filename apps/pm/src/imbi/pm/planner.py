@@ -70,6 +70,8 @@ OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
                 'type': 'string',
                 'description': 'Why, from the facts',
             },
+            # One schema serves all the kinds, and close_ticket and
+            # rank_ticket have no title: Imbi checks them per kind.
             _field('title', 'The title of the ticket'),
             _field('description', 'What the assignee must do'),
             _field(

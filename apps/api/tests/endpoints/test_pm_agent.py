@@ -35,7 +35,12 @@ class SettingTests(PMAgentTestCase):
         response = await self.client.put(self.pm(), json=body)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual((await self.client.get(self.pm())).json(), body)
-        await self.client.put(self.pm(), json={})
+        # A request without propose only keeps the stored value.
+        response = await self.client.put(self.pm(), json={})
+        self.assertEqual(
+            response.json(), {**off, 'propose_only': False}, response.text
+        )
+        await self.client.put(self.pm(), json=off)
         response = await self.client.get(self.pm())
         self.assertEqual(response.json(), off)
 
@@ -64,6 +69,12 @@ class SettingTests(PMAgentTestCase):
             self.pm(), json={'enabled': True, 'propose_only': False}
         )
         self.assertEqual(response.status_code, 200, response.text)
+        # Off is stored: a request without propose only does not need the
+        # permission, and the response shows the stored value.
+        self.permissions -= {'initiative:process'}
+        response = await self.client.put(self.pm(), json={'paused': True})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['propose_only'])
 
 
 class NotesTests(PMAgentTestCase):

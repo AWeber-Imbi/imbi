@@ -119,11 +119,13 @@ async def get(db: graph.Graph, org_id: str, key: str) -> Row | None:
 _DOCUMENTS: typing.LiteralString = """
 MATCH (i:Initiative {{id: {id}}})
 OPTIONAL MATCH (i)<-[:ATTACHED_TO]-(a:Document)
-WITH i, collect(CASE WHEN a IS NOT NULL THEN a{{.id, .title, .version}} END)
+WITH i, collect(CASE WHEN a IS NOT NULL THEN {{id: a.id, title: a.title,
+         version: coalesce(a.version, 1)}} END)
      AS own
 OPTIONAL MATCH (i)<-[:LINKED_TO]-(l:Document)
 WITH own,
-     collect(CASE WHEN l IS NOT NULL THEN l{{.id, .title, .version}} END)
+     collect(CASE WHEN l IS NOT NULL THEN {{id: l.id, title: l.title,
+         version: coalesce(l.version, 1)}} END)
      AS linked
 RETURN own + linked AS documents
 """
@@ -539,10 +541,10 @@ async def set_pm_agent(
     paused: bool,
     propose_only: bool | None,
     by: str,
-) -> None:
+) -> bool:
     """Turn the PM agent of the organization on or off, and set its
     pause and propose only. ``propose_only`` of ``None`` keeps the
-    stored value (on for a new row).
+    stored value (on for a new row). Return the stored propose only.
 
     Raises:
         relational.OrganizationDeleted: The organization is gone.
@@ -550,7 +552,7 @@ async def set_pm_agent(
     """
     async with db.pool.connection() as conn, conn.transaction():
         await relational.lock_organization_shared(conn, org_id)
-        await conn.execute(
+        cursor = await conn.execute(
             'INSERT INTO tickets.pm_agents'
             ' (organization_id, enabled, paused, propose_only, updated_by)'
             ' VALUES (%(org)s, %(enabled)s, %(paused)s,'
@@ -559,7 +561,8 @@ async def set_pm_agent(
             ' DO UPDATE SET enabled = excluded.enabled,'
             ' paused = excluded.paused, propose_only ='
             ' COALESCE(%(propose_only)s, tickets.pm_agents.propose_only),'
-            ' updated_by = excluded.updated_by, updated_at = now()',
+            ' updated_by = excluded.updated_by, updated_at = now()'
+            ' RETURNING propose_only',
             {
                 'org': org_id,
                 'enabled': enabled,
@@ -568,3 +571,5 @@ async def set_pm_agent(
                 'by': by,
             },
         )
+        row = await cursor.fetchone()
+    return bool(row and row[0])

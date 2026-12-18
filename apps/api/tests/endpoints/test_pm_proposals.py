@@ -232,6 +232,19 @@ class ApprovalTests(PMProposalTestCase):
         response = await self.decide(proposal, 'reject')
         self.assertEqual(response.status_code, 409, response.text)
 
+    async def test_accept_refuses_when_the_initiative_waits(self) -> None:
+        await self.turn(propose_only=True)
+        proposal = await self.propose(_ticket())
+        self.assertEqual(proposal['actions'][0]['state'], 'pending')
+        response = await self.client.put(self.path('LEADS/depends-on/SEARCH'))
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.decide(proposal, 'accept')
+        self.assertEqual(response.status_code, 200, response.text)
+        action = response.json()['actions'][0]
+        self.assertEqual(action['state'], 'refused')
+        self.assertIn('waits on another initiative', action['reason'])
+        self.assertEqual(await self.pm_tickets(), 0)
+
     async def test_propose_only_of_the_initiative(self) -> None:
         response = await self.patch('LEADS', propose_only=True)
         self.assertEqual(response.status_code, 200, response.text)

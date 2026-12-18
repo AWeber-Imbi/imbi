@@ -86,24 +86,28 @@ async def claim(db: graph.Graph, org_id: str) -> Row | None:
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(_CLAIM_WAKE, params)
-        if (row := await cursor.fetchone()) is not None:
-            return {
-                'id': row['claim'],
-                'kind': 'wake',
-                'initiative': {
-                    **{
-                        k: row[k] for k in ('key', 'name', 'guidance', 'notes')
-                    },
-                    'documents': await initiatives.documents(db, row['id']),
-                },
-                'reasons': row['claimed'],
-                'initiatives': [],
-            }
-        await cursor.execute(_CLAIM_PASS, params)
-        if (row := await cursor.fetchone()) is None:
-            return None
+        wake = await cursor.fetchone()
+        claimed = None
+        if wake is None:
+            await cursor.execute(_CLAIM_PASS, params)
+            claimed = await cursor.fetchone()
+    # Read the documents after the claim commits and gives its connection
+    # back to the pool.
+    if wake is not None:
+        return {
+            'id': wake['claim'],
+            'kind': 'wake',
+            'initiative': {
+                **{k: wake[k] for k in ('key', 'name', 'guidance', 'notes')},
+                'documents': await initiatives.documents(db, wake['id']),
+            },
+            'reasons': wake['claimed'],
+            'initiatives': [],
+        }
+    if claimed is None:
+        return None
     return {
-        'id': row['pass_claim'],
+        'id': claimed['pass_claim'],
         'kind': 'pass',
         'initiative': None,
         'reasons': [],

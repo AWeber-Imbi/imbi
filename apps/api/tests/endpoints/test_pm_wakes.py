@@ -2,8 +2,10 @@
 the live Postgres that ``root:services`` boots."""
 
 import typing
+import uuid
 
 from apps.api.tests.endpoints import test_pm_agent
+from imbi.api import initiatives
 
 
 class PMWakeTests(test_pm_agent.PMAgentTestCase):
@@ -121,3 +123,25 @@ class PMWakeTests(test_pm_agent.PMAgentTestCase):
         self.permissions -= {'initiative:plan'}
         response = await self.client.post(f'{self.pm()}/claims')
         self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_a_document_without_a_version_is_version_1(self) -> None:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT id FROM tickets.initiatives'
+                " WHERE organization_id = %s AND key = 'LEADS'",
+                (self.org,),
+            )
+            row = await cursor.fetchone()
+        assert row is not None
+        doc = f'pm-doc-{uuid.uuid4().hex[:8]}'
+        await self.graph.execute(
+            'MATCH (i:Initiative {{id: {id}}})'
+            " CREATE (:Document {{id: {doc}, title: 'Spec'}})"
+            '-[:ATTACHED_TO]->(i) RETURN 1 AS ok',
+            {'id': str(row[0]), 'doc': doc},
+            ['ok'],
+        )
+        self.assertEqual(
+            await initiatives.documents(self.graph, row[0]),
+            [{'id': doc, 'title': 'Spec', 'version': 1}],
+        )
