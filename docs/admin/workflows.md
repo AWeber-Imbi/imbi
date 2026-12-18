@@ -1773,7 +1773,7 @@ A run that a person starts writes with the trust `member` only when
 `file_text`, `new_str`, and `insert_text` are literal text in the
 workflow. Templated text and all other runs write with `external`,
 because they can have text from outside Imbi. A workflow cannot edit a
-`preferences.md` or the files in `agents/`.
+`people/<email>/preferences.md` or the files in `agents/`.
 
 When Imbi refuses the edit, for example because the text has a credential,
 the step takes **Refused**, and `message` says why.
