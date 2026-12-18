@@ -396,6 +396,9 @@ you turn it on for the agent. The editor has no controls for it yet. Set
 | `read` | More folders that the agent can read, such as `projects/` or `people/` |
 | `write` | Folders that the agent can write to, such as `projects/billing-api/`. It can read them too |
 
+To turn memory on or to add a `read` folder, you need `memory:read`. To
+add a `write` folder, you need `memory:write`.
+
 At the start of a session, the agent gets the index of the folders about
 the owner and the people in the roles of the ticket, its projects and
 their teams, the organization, and the agent itself. It also gets the

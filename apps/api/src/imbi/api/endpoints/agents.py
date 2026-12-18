@@ -1364,6 +1364,29 @@ async def _check_team_move(
         )
 
 
+def _check_memory(
+    auth: permissions.AuthContext,
+    settings: models.AgentSettings,
+    current: models.AgentSettings | None,
+) -> None:
+    """Raise 403 unless the caller can read and edit the memory that
+    the change gives the agent. Without this check a person could get
+    an agent to read or edit memory that they cannot.
+    """
+    new, old = settings.memory, current.memory if current else None
+    reads = bool(set(new.read) - set(old.read if old else ()))
+    reads |= new.enabled and not (old and old.enabled)
+    writes = bool(set(new.write) - set(old.write if old else ()))
+    for needed, added in (('memory:read', reads), ('memory:write', writes)):
+        if added and not (
+            auth.is_admin or permissions.holds(needed, auth.permissions)
+        ):
+            raise autonomous.forbidden(
+                'memory_forbidden',
+                f'Giving an agent this memory needs {needed}',
+            )
+
+
 async def _check_owner_team(
     db: graph.Pool, auth: permissions.AuthContext, team_id: str
 ) -> None:
@@ -1679,6 +1702,7 @@ async def create_agent(
     _check_prompt_scope(org_slug, snapshot.prompt_ref)
     team_id = await _team_id(db, org_id, data.team)
     await _check_owner_team(db, auth, team_id)
+    _check_memory(auth, snapshot.settings, None)
     snapshot.settings = await _check_platform(
         store, org_id, snapshot.settings, None
     )
@@ -1976,8 +2000,10 @@ async def update_agent(
     except pydantic.ValidationError as e:
         raise _unprocessable(f'Validation error: {e.errors()}') from e
     target = _snapshot_from(merged)
+    current = _snapshot_of(existing).settings
+    _check_memory(auth, target.settings, current)
     target.settings = await _check_platform(
-        store, org_id, target.settings, _snapshot_of(existing).settings
+        store, org_id, target.settings, current
     )
     return await _apply(
         db,
@@ -2028,8 +2054,10 @@ async def patch_agent(
             status_code=400, detail=f'Validation error: {e.errors()}'
         ) from e
     target = _snapshot_from(merged)
+    current = _snapshot_of(existing).settings
+    _check_memory(auth, target.settings, current)
     target.settings = await _check_platform(
-        store, org_id, target.settings, _snapshot_of(existing).settings
+        store, org_id, target.settings, current
     )
     return await _apply(
         db,

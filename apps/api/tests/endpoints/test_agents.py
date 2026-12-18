@@ -3130,3 +3130,35 @@ class DescribeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertIs(result, existing)
         execute.assert_not_awaited()
+
+
+class CheckMemoryTests(unittest.TestCase):
+    def _auth(self, *held: str) -> permissions.AuthContext:
+        return permissions.AuthContext(
+            user=None,
+            session_id='s',
+            auth_method='jwt',
+            permissions=set(held),
+        )
+
+    def _settings(self, **memory: typing.Any) -> common_models.AgentSettings:
+        return common_models.AgentSettings.model_validate({'memory': memory})
+
+    def test_memory_needs_permissions(self) -> None:
+        off = self._settings()
+        on = self._settings(enabled=True)
+        wide = self._settings(enabled=True, read=['org/'], write=['projects/'])
+        for auth, new, old, needed in (
+            (self._auth(), on, off, 'memory:read'),
+            (self._auth('memory:read'), wide, on, 'memory:write'),
+        ):
+            with self.assertRaises(fastapi.HTTPException) as ctx:
+                agents._check_memory(auth, new, old)
+            self.assertEqual(ctx.exception.status_code, 403)
+            self.assertIn(needed, str(ctx.exception.detail))
+        # Kept folders and turning memory off need nothing.
+        agents._check_memory(self._auth(), wide, wide)
+        agents._check_memory(self._auth(), off, wide)
+        agents._check_memory(
+            self._auth('memory:read', 'memory:write'), wide, None
+        )
