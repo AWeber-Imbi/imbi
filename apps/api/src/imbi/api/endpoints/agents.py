@@ -1377,6 +1377,8 @@ def _check_memory(
     reads = bool(set(new.read) - set(old.read if old else ()))
     reads |= new.enabled and not (old and old.enabled)
     writes = bool(set(new.write) - set(old.write if old else ()))
+    # The agent can read the folders that it can write.
+    reads |= writes
     for needed, added in (('memory:read', reads), ('memory:write', writes)):
         if added and not (
             auth.is_admin or permissions.holds(needed, auth.permissions)

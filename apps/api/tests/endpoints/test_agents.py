@@ -3162,6 +3162,13 @@ class CheckMemoryTests(unittest.TestCase):
         for auth, new, old, needed in (
             (self._auth(), on, off, 'memory:read'),
             (self._auth('memory:read'), wide, on, 'memory:write'),
+            # A write folder is also a read folder.
+            (
+                self._auth('memory:write'),
+                self._settings(enabled=True, write=['projects/']),
+                on,
+                'memory:read',
+            ),
         ):
             with self.assertRaises(fastapi.HTTPException) as ctx:
                 agents._check_memory(auth, new, old)
