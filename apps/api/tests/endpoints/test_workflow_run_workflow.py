@@ -1055,6 +1055,8 @@ class ChildRunRedactionTestCase(EngineRunWorkflowTestCase):
         )
 
     async def test_ticket_reader_sees_the_payload(self) -> None:
+        """The payload can also hold memory content: the reader needs
+        ``memory:read`` too."""
         user = await self.user_auth()
         reader = permissions.AuthContext(
             user=user.user,
@@ -1064,6 +1066,10 @@ class ChildRunRedactionTestCase(EngineRunWorkflowTestCase):
         )
         overrides = self.test_app.dependency_overrides
         overrides[permissions.get_current_user] = lambda: reader
+        run = await self._child_run()
+        self.assertEqual(run['payload'], {})
+        self.assertIsNone(run['dedupe_key'])
+        reader.permissions.add('memory:read')
         run = await self._child_run()
         self.assertEqual(run['payload'], GOOD_INPUTS)
         self.assertEqual(run['dedupe_key'], 'dedupe')

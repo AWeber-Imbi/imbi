@@ -675,10 +675,18 @@ def _run_subject(payload: typing.Any) -> str | None:
     return strings[0] if len(strings) == 1 else None
 
 
-def _unit_row(row: Row) -> Row:
-    """Move the ``unit_*`` columns of a unit row to ``row['unit']``."""
+def _unit_row(row: Row, child_run_subjects: bool) -> Row:
+    """Move the ``unit_*`` columns of a unit row to ``row['unit']``.
+
+    Without ``child_run_subjects``, a child run (origin kind
+    ``workflow``) has no ``subject``: the parent run can put memory
+    content in its payload.
+    """
     items = typing.cast('list[Row]', row.pop('unit_items') or [])
     payload = row.pop('unit_run_payload')
+    kind = row.pop('unit_run_origin_kind')
+    if kind == 'workflow' and not child_run_subjects:
+        payload = None
     row['unit'] = {
         'key': row.pop('unit_key'),
         'run_id': row.pop('unit_run_id'),
@@ -2078,6 +2086,7 @@ class TicketStore:
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
         project_ids: list[str] | None = None,
+        child_run_subjects: bool = False,
     ) -> list[Row]:
         """Return tasks in the organization, newest first.
 
@@ -2096,7 +2105,8 @@ class TicketStore:
         ``None``.
 
         With ``group_by='run'`` each row is a unit of work (see
-        :meth:`_search_units`) and ``before`` is not used.
+        :meth:`_search_units`) and ``before`` is not used. Without
+        ``child_run_subjects``, a unit of a child run has no subject.
         """
         conditions, params = _search_filters(
             organization_id,
@@ -2119,7 +2129,13 @@ class TicketStore:
         )
         if group_by == 'run':
             return await self._search_units(
-                organization_id, conditions, params, group, offset, limit
+                organization_id,
+                conditions,
+                params,
+                group,
+                offset,
+                limit,
+                child_run_subjects,
             )
         if group is not None:
             conditions.append(sql.SQL('{group} = %s').format(group=_GROUP))
@@ -2355,6 +2371,7 @@ class TicketStore:
         group: Group | None,
         offset: int,
         limit: int,
+        child_run_subjects: bool,
     ) -> list[Row]:
         """Return a page of the units of work of the tickets that
         ``conditions`` find, in inbox order.
@@ -2382,7 +2399,8 @@ class TicketStore:
             ' page.cost_total AS unit_cost_total,'
             ' page.last_activity_at AS unit_last_activity_at,'
             ' w.slug AS unit_workflow_slug, w.name AS unit_workflow_name,'
-            ' wr.payload AS unit_run_payload, {items} AS unit_items'
+            ' wr.payload AS unit_run_payload,'
+            ' wr.origin_kind AS unit_run_origin_kind, {items} AS unit_items'
             ' FROM page JOIN tickets.tickets AS t ON t.id = page.rep_id'
             ' LEFT JOIN workflow_runtime.runs AS wr'
             ' ON wr.organization_id = t.organization_id'
@@ -2410,7 +2428,10 @@ class TicketStore:
             conn.cursor(row_factory=rows.dict_row) as cursor,
         ):
             await cursor.execute(statement, [*params, limit, offset])
-            return [_unit_row(row) for row in await cursor.fetchall()]
+            return [
+                _unit_row(row, child_run_subjects)
+                for row in await cursor.fetchall()
+            ]
 
     async def _count_units(
         self, conditions: list[sql.Composable], params: list[typing.Any]

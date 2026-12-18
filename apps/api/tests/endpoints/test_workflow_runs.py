@@ -4505,6 +4505,26 @@ class RunForTestCase(unittest.TestCase):
             {**self.RUN, 'steps': steps},
         )
 
+    def test_child_run_payload_needs_memory_read(self) -> None:
+        """A parent run can put memory text in the inputs of a child
+        run that has no memory step."""
+        run = {
+            **self.RUN,
+            'origin_kind': 'workflow',
+            'payload': {'notes': 'Secret memory'},
+        }
+        auth = mock.Mock(is_admin=False, permissions={'ticket:read'})
+        found = workflow_runs._run_for(auth, run, self.STEPS[1:])
+        self.assertEqual(found['payload'], {})
+        self.assertIsNone(found['dedupe_key'])
+        self.assertIsNone(found['steps'][0]['input'])
+        self.assertEqual(workflow_runs._run_for(auth, run)['payload'], {})
+        auth.permissions.add('memory:read')
+        self.assertEqual(
+            workflow_runs._run_for(auth, run, self.STEPS[1:]),
+            {**run, 'steps': self.STEPS[1:]},
+        )
+
     def test_list_error_needs_memory_read(self) -> None:
         run = {**self.RUN, 'error': self.QUOTED}
         auth = mock.Mock(is_admin=False, permissions={'ticket:read'})

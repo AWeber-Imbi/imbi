@@ -2543,6 +2543,7 @@ async def list_agent_tasks(
         offset=offset,
         limit=limit + 1,
         group_by=group_by,
+        child_run_subjects=holds(auth, 'memory:read'),
     )
     next_cursor: str | None = None
     if len(rows) > limit:

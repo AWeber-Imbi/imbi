@@ -259,6 +259,20 @@ class TicketUnitTests(test_agent_tasks.AgentTaskTestCase):
         self.assertEqual(rows[3]['unit']['tickets'], 1)
         self.assertEqual(rows[4]['unit']['tickets'], 1)
 
+    async def test_child_run_subject_needs_memory_read(self) -> None:
+        """A parent run can put memory text in the payload of a child
+        run."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.runs SET origin_kind = 'workflow'"
+                ' WHERE id = %s',
+                (self.run_a,),
+            )
+        self.permissions.discard('memory:read')
+        self.assertIsNone((await self.units())[1]['unit']['subject'])
+        self.permissions.add('memory:read')
+        self.assertEqual((await self.units())[1]['unit']['subject'], 'PSE-1')
+
     async def test_unit_takes_its_most_urgent_group(self) -> None:
         # One running ticket and three closed: the run is running, and
         # its row is its running ticket.
