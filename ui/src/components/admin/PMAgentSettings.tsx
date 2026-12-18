@@ -41,7 +41,7 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
   const pauseId = useId()
   // The PM agent and its pause are limits on agents: only a person.
   const canSet = useHasPermission('initiative:weights', orgSlug)
-  const { data: agents = [] } = useAgentList(orgSlug)
+  const { data: agents = [], isSuccess: listed } = useAgentList(orgSlug)
   const [value, setValue] = useState(saved)
   const save = useMutation({
     mutationFn: (next: PMAgent) => setPmAgent(orgSlug, next),
@@ -55,9 +55,8 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
       <div>
         <h2 className="text-primary text-base font-medium">PM agent</h2>
         <p className="text-secondary mt-1 max-w-xl text-sm">
-          The agent that plans the initiatives. It wakes when their tickets
-          change. When paused, it does not wake, and tickets keep moving by the
-          order of work and their processes.
+          The agent that plans the initiatives. When paused, it gets no work,
+          and tickets keep moving by the order of work and their processes.
         </p>
       </div>
       <Combobox
@@ -67,9 +66,14 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
         options={[
           { label: 'No PM agent', value: '' },
           ...agents.map((a) => ({ label: a.name, value: a.slug })),
-          // A deleted agent shows as its id.
+          // Until the list loads, and for a deleted agent, the saved value.
           ...(saved.agent && !agents.some((a) => a.slug === saved.agent)
-            ? [{ label: `${saved.agent} (deleted)`, value: saved.agent }]
+            ? [
+                {
+                  label: listed ? `${saved.agent} (deleted)` : saved.agent,
+                  value: saved.agent,
+                },
+              ]
             : []),
         ]}
         value={value.agent ?? ''}
