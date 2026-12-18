@@ -285,8 +285,8 @@ export function TaskFilterBar({
 
   return (
     <div className="border-tertiary @container flex shrink-0 flex-col gap-2 border-b p-3">
-      <div className="flex items-center gap-2">
-        <div className="flex min-w-0 flex-1 items-center">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-[min(14rem,100%)] flex-1 items-center">
           {search}
           <Popover onOpenChange={openChange} open={open}>
             <PopoverTrigger asChild>
@@ -439,7 +439,11 @@ export function TaskFilterBar({
             </PopoverContent>
           </Popover>
         </div>
-        {action}
+        {action && (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {action}
+          </div>
+        )}
       </div>
       {chips.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
