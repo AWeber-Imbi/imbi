@@ -77,7 +77,7 @@ async def edit(
             'member' if literal else 'external',
             {'kind': 'workflow', 'workflow': slug, 'run_id': str(run['id'])},
         ),
-        read=('',),
+        read=_WRITE,
         write=_WRITE,
     )
     command = commands.Command.model_validate(params.model_dump())

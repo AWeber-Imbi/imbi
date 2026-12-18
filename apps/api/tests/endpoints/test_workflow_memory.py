@@ -244,6 +244,30 @@ class WorkflowMemoryTests(test_workflow_runs.WorkflowRunTestCase):
             'memory_edit', command='create', path='org/a.md', file_text=TEXT
         )
 
+    async def test_hint_names_no_file_outside_the_write_folders(
+        self,
+    ) -> None:
+        agent_id = uuid.uuid4().hex
+        await self.graph.execute(
+            """
+            MATCH (o:Organization {{id: {org}}})
+            CREATE (:Agent {{id: {id}, slug: {slug}}})-[:BELONGS_TO]->(o)
+            """,
+            {'org': self.org, 'id': agent_id, 'slug': self.agent},
+        )
+        await memory.edit(
+            self.graph,
+            self.org,
+            f'agents/{agent_id}/a.md',
+            lambda _: TEXT,
+            memory.Author(self.email, 'person', {'kind': 'person'}),
+            None,
+        )
+        done = await self.edit(
+            command='create', path='org/b.md', file_text=TEXT
+        )
+        self.assertNotIn('agents/', done['message'])
+
     async def test_another_step_type(self) -> None:
         response = await self.call(
             'memory_read', route='memory-edit', path='org/'
