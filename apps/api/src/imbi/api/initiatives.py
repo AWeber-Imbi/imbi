@@ -537,11 +537,12 @@ async def set_pm_agent(
     org_id: str,
     enabled: bool,
     paused: bool,
-    propose_only: bool,
+    propose_only: bool | None,
     by: str,
 ) -> None:
     """Turn the PM agent of the organization on or off, and set its
-    pause and propose only.
+    pause and propose only. ``propose_only`` of ``None`` keeps the
+    stored value (on for a new row).
 
     Raises:
         relational.OrganizationDeleted: The organization is gone.
@@ -552,9 +553,18 @@ async def set_pm_agent(
         await conn.execute(
             'INSERT INTO tickets.pm_agents'
             ' (organization_id, enabled, paused, propose_only, updated_by)'
-            ' VALUES (%s, %s, %s, %s, %s) ON CONFLICT (organization_id)'
+            ' VALUES (%(org)s, %(enabled)s, %(paused)s,'
+            ' COALESCE(%(propose_only)s, TRUE), %(by)s)'
+            ' ON CONFLICT (organization_id)'
             ' DO UPDATE SET enabled = excluded.enabled,'
-            ' paused = excluded.paused, propose_only = excluded.propose_only,'
+            ' paused = excluded.paused, propose_only ='
+            ' COALESCE(%(propose_only)s, tickets.pm_agents.propose_only),'
             ' updated_by = excluded.updated_by, updated_at = now()',
-            (org_id, enabled, paused, propose_only, by),
+            {
+                'org': org_id,
+                'enabled': enabled,
+                'paused': paused,
+                'propose_only': propose_only,
+                'by': by,
+            },
         )

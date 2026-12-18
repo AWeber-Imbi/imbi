@@ -1203,7 +1203,11 @@ async def set_pm_agent(
         org_id,
         data.enabled,
         data.paused,
-        data.propose_only,
+        # Without the permission, keep the value that is stored at the
+        # time of the write, not the value that was read.
+        data.propose_only
+        if tickets_api.holds(auth, 'initiative:process')
+        else None,
         auth.principal_name,
     )
     return data
