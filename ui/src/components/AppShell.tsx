@@ -19,6 +19,7 @@ import { ShortcutBar } from '@/components/shortcuts/ShortcutBar'
 import { ShortcutsProvider } from '@/components/shortcuts/ShortcutsContext'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useUiPreferences } from '@/hooks/useUiPreferences'
+import { recordSearch } from '@/lib/lastSearch'
 import { session, storage } from '@/lib/storage'
 
 import { AssistantPanel } from './assistant/AssistantPanel'
@@ -36,6 +37,7 @@ const COLOR_VISION_KEY = 'imbi-color-vision'
 export function AppShell({ fallback }: { fallback: ReactNode }) {
   const { selectedOrganization } = useOrganization()
   const { pathname, search } = useLocation()
+  useEffect(() => recordSearch(pathname, search), [pathname, search])
   const { isLoaded, prefs } = useUiPreferences()
   const wide = useSyncExternalStore(subscribeWide, isWide)
   const [drawerOpen, setDrawerOpen] = useState(false)

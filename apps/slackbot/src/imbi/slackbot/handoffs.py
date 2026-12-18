@@ -203,9 +203,7 @@ def message(entry: Entry, org_slug: str, *, first: bool = False) -> str:
     text of a person or an agent, so they cannot notify a channel."""
     parts = [
         heading(entry['short_id'], entry['ticket_title'], org_slug),
-        f'{_by(entry)} asks how this ticket is going.'
-        if entry.get('nudge')
-        else f'{_by(entry)} handed this ticket to you.',
+        _what(entry),
     ]
     if entry.get('note'):
         note = '\n'.join(f'> {line}' for line in entry['note'].splitlines())
@@ -213,6 +211,19 @@ def message(entry: Entry, org_slug: str, *, first: bool = False) -> str:
     if first:
         parts.append('Reply in this thread to comment on the ticket.')
     return render.neutralize_broadcasts('\n\n'.join(parts))
+
+
+def _what(entry: Entry) -> str:
+    """Return what happened to the ticket."""
+    if entry.get('nudge'):
+        return f'{_by(entry)} asks how this ticket is going.'
+    if entry['recipient'] is not None:
+        return f'{_by(entry)} handed this ticket to you.'
+    if entry.get('review'):
+        what = 'The agent stopped work on this ticket. It needs a review.'
+    else:
+        what = f'{_by(entry)} handed this ticket to the team.'
+    return f'{what} Nobody has it: open the ticket to take it.'
 
 
 async def reply(slack: SlackClient, event: Entry) -> bool:

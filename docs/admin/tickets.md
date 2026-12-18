@@ -4,13 +4,16 @@ A **ticket** is one piece of work for one [agent](agents.md) or one
 person (a [person ticket](#person-tickets)). Before
 release A of [ADR 0028](../api/adr/0028-tasks-become-tickets.md), a
 ticket was named an "agent task". Each ticket has a short id, for
-example `T-42`. The id is unique in the organization.
+example `T-42` or `CSLEAD-12`. The id is unique in the organization and
+never changes. See [Ticket ids](#ticket-ids).
 
 A ticket has:
 
 - A title and a description. The description is the instruction for the
   agent.
 - An owner. The owner is a person, and the agent asks the owner for input.
+  The service account of the agent can own a ticket that a workflow makes.
+  See [Tickets that an agent owns](#tickets-that-an-agent-owns).
 - Zero or more projects. The agent gets the repository of each project.
 - A budget in USD.
 - A priority: **Low**, **Normal**, **High**, or **Urgent**. The default
@@ -76,6 +79,32 @@ system supplies a reason (`step_ended`, `swarm_cancelled`,
 `swarm_exit_on_error`, `planner_not_linked`, or
 `initiative_cancelled`), the ticket records that
 reason in both cases.
+
+## Ticket ids
+
+The id of a ticket has a prefix and a number. The ticket gets it when it is
+made, and keeps it when it moves to another initiative or team (ADR 0041).
+The first row that matches gives the prefix:
+
+| The ticket | Prefix |
+|---|---|
+| Is made by a swarm run | `SWARM` |
+| Is made by an agent or a workflow under another ticket | `T` |
+| Is made in an initiative | The key of the initiative |
+| Is made for a team that has a key | The key of the team |
+| Is made by a person, for a person or for nobody, on projects that one team owns, and the team has a key | The key of that team |
+| Is made by a person, for a person or for nobody | `IMBI` |
+| Is another ticket | `T` |
+
+To give a team a key, open **Settings** > **General** > **Teams** under the
+organization, open the team, and set **Ticket key** (needs `team:update`).
+You cannot change the key after a ticket uses it.
+
+Do not use the key of a project in another tracker, such as Jira. Imbi would
+read `PSE-12` in a pull request as its own ticket when both exist.
+
+GitHub makes a link from an id only when the repository has an autolink
+reference for the prefix. Add one for each key that you use.
 
 ## Outcomes
 
@@ -495,7 +524,9 @@ To make an initiative, click **New initiative** (needs `initiative:write`).
 A **Bounded** initiative ends and has a target date. A **Stream** has no
 end. A change of the level needs `initiative:level`. Webhook
 rules and workflow steps name an initiative by its key. If you change the
-key, change it there too.
+key, change it there too. You cannot change the key after a ticket is made
+in the initiative, because the key is the start of the id of the ticket.
+See [Ticket ids](#ticket-ids).
 
 To put a ticket in an initiative:
 
@@ -550,6 +581,236 @@ that finds 500 tickets or less, and at least one filter is necessary.
 GET /organizations/{org}/tickets/?initiative=CSLEAD
 ```
 
+### The process of an initiative
+
+An initiative can have a **process** (ADR 0039): guidance for agents, and a
+table of stages that Imbi moves its tickets through. With no stages, the
+tickets follow no process.
+
+To change it, open the **Process** tab of the initiative:
+
+1. Write the **Guidance**. It replaces the base prompt of the organization for
+   each agent that works a ticket of the initiative.
+2. Click **Add stage**. Give the stage a name, and select **Work**,
+   **Decision**, or **Fact**.
+3. For **Work**, select who does it: an agent, a team, or a role. For
+   **Decision**, select the agent, the role, or both, and where a ticket goes
+   after a no. For **Fact**, select what Imbi waits for, and who has the ticket
+   in the meantime.
+4. Click **Save process**. If a different person changed the process since you
+   opened it, Imbi refuses the save. Load the page again.
+
+A stage with a new name counts as a new stage: the tickets of the old one go to
+the stage before it.
+
+To start from the process of a different initiative, select it in **Copy the
+process of**. Imbi fills the form, and you can change it before you save.
+
+When nobody has a role that a stage needs, the **Process** tab and the list of
+initiatives tell you. Set the roles on the **Settings** tab.
+
+In the API, `guidance` is text, and `stages` is the table, in order:
+
+```json
+[{"op": "replace", "path": "/stages", "value": [
+  {"stage": "triage", "exit": "finished", "holder": {"agent": "triage"},
+   "instructions": "Find the cause and write it down."},
+  {"stage": "decide", "exit": "decision",
+   "approver": {"role": "product-owner"}},
+  {"stage": "build", "exit": "fact", "fact": "pr_ready",
+   "holder": {"agent": "builder"}},
+  {"stage": "review", "exit": "decision", "on_no": "build",
+   "approver": {"agent": "reviewer", "role": "product-owner"}},
+  {"stage": "production", "exit": "fact", "fact": "deployed",
+   "environment": "production"}
+]}]
+```
+
+| Field | What to enter |
+|---|---|
+| `stage` | The name. It becomes the `stage` custom field of the ticket. A `Ticket` blueprint does not have to declare it |
+| `instructions` | What the holder must do. An agent reads it after the guidance |
+| `exit` | `finished`: the ticket moves on when its holder closes it as done, or when its agent finishes. `decision`: the ticket moves on when the approver says yes. `fact`: the ticket moves on when Imbi sees the `fact` |
+| `fact` | For `fact`: `pr_ready`, `merged`, `released`, or `deployed`. See [Facts](#facts-move-a-ticket) |
+| `environment` | For the fact `deployed`: the slug of an environment |
+| `holder` | For `finished` and `fact`: an `agent`, a `team`, or `roles`. With no holder, the owner has the ticket while it waits for a fact. The first role that a person has gets the ticket. If nobody has a role, or the agent is disabled, the owner gets it |
+| `approver` | For `decision`: an `agent`, a `role`, or both. With both, the agent gets the ticket and can ask the person in the role. That person can also decide while the agent does not work on the ticket. With neither, the ticket moves on at once |
+| `on_no` | The earlier stage that a ticket goes to after a no. With no value, the ticket closes. After three noes of an agent at the gate, a person decides, so a loop of agents has a limit |
+
+When the ticket leaves the last stage, it closes as done. When an agent
+fails in a stage of work, its ticket goes to the owner as **Needs review**.
+When an agent that approves fails, the person in the role of the approver gets
+the ticket. If nobody has that role, the ticket waits with no assignee. If the
+approver has no role, the owner gets it. In each stage, the
+ticket can use the task budget of the agent of that stage.
+
+A stage with an approver is a **gate**. Nothing moves the ticket past it,
+hands it to somebody else, or closes it as done before the decision. Only a
+fact, such as a merge or a deployment, can move the stage past an open gate;
+see [Facts move a ticket](#facts-move-a-ticket). The ticket still gets the decision before it closes. The
+response is `409` with `gate_open`. These rules apply to people, agents, and
+workflows:
+
+- Only the person who has the role in the initiative can decide. A role with
+  the same name on the ticket does not count. If nobody has the role, the
+  ticket waits with no assignee.
+- An agent cannot approve a ticket that it worked on. The person in the role
+  decides, or, with no role, the owner.
+- When the approver is an agent with no role, the owner can decide only when
+  the ticket is assigned to a person. This occurs after the agent asks for a
+  person or fails, or at once when that agent worked on the ticket.
+- A person can always cancel the ticket.
+- A person can move the ticket back to an earlier stage with no decision, but
+  not while an agent works on it.
+- A yes must wait while a prerequisite holds the ticket.
+- To change `stages` or `guidance`, or who has a role that approves, you must
+  be a person with `initiative:process`. You also need it to take a ticket out of an
+  initiative before its last gate.
+
+To decide, click **Yes** or **No** on the ticket, or in your **To do** list. The
+button that sends the answer tells you where the ticket goes next. Only the
+person who decides has the ticket in To do. To drop the ticket, click
+**Cancel** on it. In the API:
+
+```http
+POST /organizations/{org}/tickets/{short_id}/decision
+```
+
+```json
+{"stage": "decide", "decision": "yes", "note": "Build the small version"}
+```
+
+An administrator (`initiative:override`) can move the ticket past a gate. Click
+**Override** on the ticket and give a reason, or use `POST .../override` with a
+`reason`. The activity of the ticket shows it as an
+override. `POST .../stage` moves the ticket to an earlier stage, or to a later
+one when no gate is in the way.
+
+When you change the table, each open ticket keeps its stage. If you remove
+that stage, the ticket goes to the nearest earlier stage that is left. A
+ticket that waits at a gate goes to the new approver. If you remove the
+approver of a gate, its tickets go on to the next stage. After the last stage,
+they close as done when no prerequisite holds them. While an agent works on a
+ticket, the ticket goes to its new holder when that work ends.
+
+#### Facts move a ticket
+
+Each minute, Imbi looks at the pull requests that are linked to a ticket and
+to its subtickets. A stage with the exit `fact` ends when the fact is true for
+all of them. A repository that more than one project uses needs the fact for
+one of the projects:
+
+| Fact | It is true when |
+|---|---|
+| `pr_ready` | Each pull request is open and not a draft, or is merged |
+| `merged` | Each pull request is merged |
+| `released` | A project of the pull request has a release that is newer than the merge. When no project of it releases, it is ready after the merge |
+| `deployed` | A project of the pull request serves the merge in the environment. When no project of it deploys there, it is ready after the release, or after the merge |
+
+A pull request that closed with no merge does not count. While Imbi does not
+know a pull request, no fact is true. When a ticket has no pull request, a
+fact does not move it.
+
+- Only a change moves a ticket. After a no sends a ticket back to a stage that
+  waits for `pr_ready`, the pull request that is ready does not finish the
+  stage again. The agent must finish its work, or a new pull request must
+  become ready.
+- Nobody can report a fact. To close such a ticket as done returns `409` with
+  `stage_refused`.
+- Work can merge or deploy before its approval. Then the stage shows where the
+  work is, and the ticket shows the decision that it still needs. The ticket
+  goes to that approver before it closes.
+- After a rollback, the ticket goes back to the stage of the deployment, and
+  its holder gets a message.
+- When a deployment of the work to the environment of the current stage
+  fails, a person who holds the ticket gets one message for each deployment.
+  When an agent holds it, the activity of the ticket shows the failure.
+
+Imbi compares the times of commits to find out whether a deployment has a
+merge. A release branch that does not have the merge, but has a newer commit,
+looks as if it has it.
+
+To try a table before you use it, select **Only record** (`record_only`). The
+tickets then follow no process. The activity of each ticket shows where a fact
+would move it, and which decisions it would not have. When you clear the
+setting, each open ticket enters the process.
+
+#### A gate stops the deployment
+
+A gate before a stage that waits for `deployed` stops each deployment and
+promotion to that environment that has a change of the ticket. A gate before
+a stage that waits for `released` stops each release, and each promotion that
+makes a release. A gate before `deployed` also stops the release of a project
+that does not deploy there.
+The response is `409` with `stage_approval_required` and the tickets that
+wait. Imbi also stops when the branch or the tag moves to a different commit
+before its last check. Imbi then sends the name of the branch or the tag, not
+the commit: a move after the last check and before the deployment starts is not
+found. The rule is the same for people, agents, workflows, and service accounts.
+
+- An approval covers the newest commit of each pull request of the ticket at
+  the time of the decision. After a new commit or a new pull request, move the
+  ticket back to the gate to get a new approval.
+- A ticket that closed with no approval, and with an outcome that is not done,
+  also stops its change. Reopen it to get the decision. A ticket that closed
+  as done does not stop a change.
+- A pull request of a gated ticket that Imbi has not read yet stops the
+  deployment of a project with the same repository, because Imbi cannot tell if
+  it ships. Try again when the sync reads it. This applies only for one hour
+  after the link was added, so a link that never syncs does not stop
+  deployments.
+- A rollback has no gate, and a change that the environment already has does not
+  stop the next deployment.
+- When Imbi does not know the commit that you deploy, it looks at all the
+  changes of the project that the environment does not have.
+- While a change waits for an approval, an agent cannot record a release or a
+  deployment of the project. Imbi uses these records to find the changes that
+  an environment already has. A service account can record them, so give
+  `project:write` only to service accounts that you trust.
+- An administrator does not deploy past a gate. They override the gate on the
+  ticket, with a reason, and then deploy.
+
+Imbi finds the tickets by their linked pull requests. It does not stop a
+change that no ticket links, or a deployment that does not go through Imbi.
+
+#### A gate stops the merge
+
+GitHub controls the merge, so Imbi reports a gate before a stage that waits for
+`merged` as the commit status `imbi/approval` of each open pull request. The
+status is pending while a gate waits for its decision, and success after it.
+Imbi sends it each minute when it changes, with a link to the ticket that
+waits.
+
+After the first gate, each open pull request of the repository gets the status,
+also one that no ticket links. Then GitHub can require it:
+
+1. In the repository settings, open **Rules** > **Rulesets**, and add a branch
+   ruleset for the default branch.
+2. Select **Require status checks to pass**, and add `imbi/approval`.
+3. As the source of the check, select the GitHub App of Imbi. Then an agent or
+   a person cannot set the status.
+
+The **Process** tab shows a warning for each repository of the initiative where
+the default branch does not require the check, where the check has no source,
+and where the GitHub App of Imbi cannot set commit statuses. Imbi looks again
+each 10 minutes while a repository has a problem, and each 6 hours after. A
+repository whose plugin cannot set commit statuses shows `unsupported`; Imbi
+looks at it again each 6 hours.
+
+Imbi checks only the default branch. A pull request to a different branch gets
+the status, but GitHub waits for it only when a rule of that branch requires it.
+
+When no gate needs the check and the repository does not require it, Imbi
+stops to send it.
+
+A merge queue tests a different commit, so it does not get the status. Do not
+require the check in a merge queue.
+
+#### Subtickets
+
+Subtickets that a person makes follow the process too. The tickets that an
+agent, a workflow step, or a swarm makes as a part of other work do not.
+
 ### Close an initiative
 
 On the page of an initiative, click **Mark as done** when no ticket is
@@ -597,6 +858,24 @@ and a ticket is open. Otherwise it is `on_track`.
 
 `GET` and `POST` on `/organizations/{org}/initiatives/{key}/documents/`
 list and make documents, such as a specification.
+
+An initiative can also use a document that belongs to a project, to the
+organization, or to another initiative. Link it with **Link a document**
+on the **Documents** tab, or with **Link to an initiative** on the
+document. The document then shows in both places, and each initiative
+it is linked to shows as a chip on it. On the initiative's **Documents**
+tab, **Delete** on a linked document only removes the link; the document
+stays where it belongs. On the **Documents** tab of the project (or other
+owner), **Delete** deletes the document, also when an initiative links it.
+
+- `PUT /organizations/{org}/initiatives/{key}/documents/{document_id}`
+  makes the link, and `DELETE` on the same path removes it. Both need
+  `initiative:write`. Agents cannot call them.
+- Each document in the API has `initiatives`: the initiatives that it is
+  linked to.
+- The prompt of an agent that works a ticket of the initiative lists the
+  titles and ids of the initiative's documents, its own and linked, up to
+  50. The agent reads one with `get_org_document`.
 
 ## Labels
 
@@ -790,7 +1069,27 @@ ticket must be an active user, a member of the organization, and hold
 `ticket:create`.
 
 A [workflow](workflows.md) `agent` step also makes tickets. The ticket keeps
-the origin of the workflow run.
+the origin of the workflow run. The ticket page has a link to the run that
+made the ticket (`workflow_run` in the API).
+
+### Tickets that an agent owns
+
+When no person started or caused a workflow run, the service account of the
+agent owns the agent tickets that the run makes. The `owner` of such a ticket
+is the slug of the service account, not an email. No person has the ticket:
+
+- A request for input or approval goes to the Slack channel of the team, not
+  to a direct message. See
+  [Slack Bot](../slackbot/index.md#answer-a-ticket-that-needs-input).
+- When the agent hands the ticket to its owner, or a ticket from a
+  [Create ticket](workflows.md#create-ticket) step ends and needs a review,
+  the ticket is unassigned. After two minutes, the bot tells the team
+  channel, and a person clicks **Take** on the ticket.
+- A handoff cannot use `return_step` (**Comes back to the owner to**).
+- The agent can delegate to other agents only when its service account has
+  `ticket:create`.
+
+A person with `ticket:manage` can make a person the owner.
 
 ### Schedules
 
@@ -872,11 +1171,16 @@ four groups:
 | Queued | The backlog: tickets that have not started, in the [order of work](#the-order-of-work) |
 | Recently closed | Closed tickets, newest first |
 
+- The page starts with **Assignee is Me**, so it shows only your tickets.
+  To see all tickets, remove this filter. The browser tab keeps your filters;
+  a new tab starts with **Assignee is Me** again. A link with filters uses
+  its own filters. The address also has the search text and the grouping, so
+  you can send a view of the list as a link.
 - The filter field matches the title, the id, the agent, and the project.
+  It searches only the tickets that the filters show.
 - **State**, **Assignee**, **Owner**, **Agent**, **Initiative**, **Label**, and
   **Team** filter the list. Each custom field with a fixed set of values (an enum or a
-  boolean) is also a filter. **My
-  tickets** shows only your tickets.
+  boolean) is also a filter.
 - A ticket with a priority other than **Normal** shows its priority. A bug
   or a feature shows an icon for its type. A due date shows in amber when
   it is two days away or less, and in red when it is past.
@@ -1176,7 +1480,7 @@ field adds each type. The text that you enter decides the type:
 | Text | Type |
 |---|---|
 | `https://…` | A pull request or a reference. See [Links](#links) |
-| `T-…` | A ticket |
+| `T-…`, `CSLEAD-…` | A ticket |
 | Other text | A project, by name or slug |
 
 **Related tickets**: enter the ID of the ticket, select the relation, then
@@ -1292,7 +1596,7 @@ rule.
 A ticket has a list of attached files. Imbi keeps the content in the S3
 bucket and serves it through the API. The key of a file is
 `organizations/{org_id}/tickets/{id}/attachments/{attachment}/{filename}`,
-where `{id}` is the ticket number, such as `T-1000`.
+where `{id}` is the ticket id, such as `T-1000`.
 
 - The owner, the assignee, and a person with `ticket:manage` attach and
   remove files on the **Attachments** tab, or with the API.

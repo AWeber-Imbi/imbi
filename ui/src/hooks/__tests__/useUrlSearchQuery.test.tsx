@@ -75,4 +75,14 @@ describe('useUrlSearchQuery', () => {
     await waitFor(() => expect(result.current.location.search).toBe('?q=abc'))
     expect(result.current.query.inputQuery).toBe('abc')
   })
+
+  it('does not write a pending query on the page opened next', async () => {
+    const { result } = setup('/x')
+    act(() => result.current.query.setInputQuery('api'))
+    act(() => result.current.navigate('/x/detail'))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)))
+    expect(result.current.location.search).toBe('')
+    act(() => result.current.navigate('/x'))
+    await waitFor(() => expect(result.current.location.search).toBe('?q=api'))
+  })
 })

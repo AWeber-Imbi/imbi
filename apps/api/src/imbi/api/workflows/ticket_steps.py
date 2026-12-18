@@ -22,11 +22,10 @@ from collections import abc
 import fastapi
 import pydantic
 
-from imbi.api import blueprint_values
 from imbi.api import tickets as ticket_store
 from imbi.api.endpoints import pull_requests as pr_endpoints
 from imbi.api.endpoints import tickets as ticket_routes
-from imbi.api.tickets import custom_fields
+from imbi.api.tickets import custom_fields, owners, stages
 from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import clickhouse, graph
@@ -86,13 +85,6 @@ def not_found(ticket: str) -> fastapi.HTTPException:
     )
 
 
-def stage_of(task: dict[str, typing.Any]) -> str | None:
-    """Return the ``stage`` custom field of a ticket."""
-    fields: dict[str, typing.Any] = task.get('custom_fields') or {}
-    value = fields.get(STAGE_FIELD)
-    return None if value is None else str(value)
-
-
 # --- get_ticket ---------------------------------------------------------
 
 
@@ -127,16 +119,12 @@ async def read(
             'owner': task['owner'],
             'assignee_kind': task['assignee_kind'],
             'assignee': task['assignee'],
-            'stage': stage_of(task),
+            'stage': stages.current(task),
             'session_open': session_open,
             'workflow_run_status': run_status,
             'pull_requests': found,
         }
     ).model_dump(mode='json')
-
-
-def _link_url(url: str) -> str:
-    return url.lower().rstrip('/')
 
 
 def _from_url(url: str) -> dict[str, typing.Any]:
@@ -154,8 +142,8 @@ def key_pattern(short_id: str) -> str:
     ``T-12`` but not ``T-123`` or ``XT-12``, in any case, as the
     ``deployment_recorded`` and ``release_recorded`` triggers read
     keys."""
-    number = int(short_id.partition('-')[2])
-    return rf'(?i)(^|[^A-Za-z0-9])T-0*{number}([^A-Za-z0-9]|$)'
+    prefix, _, number = short_id.partition('-')
+    return rf'(?i)(^|[^A-Za-z0-9]){prefix}-0*{int(number)}([^A-Za-z0-9]|$)'
 
 
 def _state(row: dict[str, typing.Any]) -> get_step.PullRequestState:
@@ -187,7 +175,9 @@ async def pull_requests(
     # the stored row of each one.
     linked: dict[str, str] = {}
     for link in await tasks.links(org_id, task['id'], 'pull_request'):
-        linked.setdefault(_link_url(str(link['url'])), str(link['url']))
+        linked.setdefault(
+            ticket_rows.url_key(str(link['url'])), str(link['url'])
+        )
     links = list(linked.values())[:MAX_PULL_REQUESTS]
     project_ids = [
         str(graph.parse_agtype(row['id']))
@@ -219,7 +209,7 @@ async def pull_requests(
                 ' LIMIT 1 BY lower(url) LIMIT {limit:UInt32}',
                 {
                     'pattern': key_pattern(task['short_id']),
-                    'urls': [_link_url(url) for url in links],
+                    'urls': [ticket_rows.url_key(url) for url in links],
                     'limit': MAX_PULL_REQUESTS,
                 },
                 project_ids=[(p,) for p in project_ids],
@@ -240,7 +230,7 @@ async def pull_requests(
         _environments(db, rows), _project_environments(db, rows)
     )
     found: dict[str, dict[str, typing.Any]] = {
-        _link_url(url): {
+        ticket_rows.url_key(url): {
             **_from_url(url),
             'state': None,
             'environments': [],
@@ -250,7 +240,7 @@ async def pull_requests(
     }
     for row in rows:
         merged_at = _merged_at(row)
-        key = _link_url(str(row['url']))
+        key = ticket_rows.url_key(str(row['url']))
         found[key] = {
             **_from_url(str(row['url'])),
             'number': int(row['pr_number']),
@@ -309,7 +299,7 @@ async def _environments(
                 and deployment_nodes.started_at(state.current) >= at
             }
         )
-        reached[_link_url(str(row['url']))] = slugs
+        reached[ticket_rows.url_key(str(row['url']))] = slugs
     return reached
 
 
@@ -345,7 +335,7 @@ async def _project_environments(
         union: dict[str, tuple[int, bool]] = {}
         for project in _projects_of(row):
             union.update(by_project.get(project, {}))
-        chains[_link_url(str(row['url']))] = [
+        chains[ticket_rows.url_key(str(row['url']))] = [
             {'slug': slug, 'terminal': terminal}
             for slug, (_, terminal) in sorted(
                 union.items(), key=lambda item: (item[1][0], item[0])
@@ -366,6 +356,8 @@ _WRITE_ERRORS: dict[type[Exception], str] = {
     ticket_store.WrongAssigneeKind: 'agent_ticket',
     ticket_store.TaskChanged: 'ticket_changed',
     ticket_store.TaskOpen: 'not_closed',
+    stages.GateOpen: 'gate_open',
+    stages.StageRefused: 'stage_refused',
 }
 
 
@@ -438,7 +430,7 @@ async def _plan(
                 'invalid_due_date', f'{params.due_date!r} is not a date'
             ) from e
     values: dict[str, typing.Any] = dict(params.custom_fields)
-    current = stage_of(task) or ''
+    current = stages.current(task) or ''
     if params.stage is not None and (
         not params.stage_from or current in params.stage_from
     ):
@@ -447,8 +439,11 @@ async def _plan(
         matches = await custom_fields.matched(
             db, task['type'], task['priority'], labels
         )
-        changes['custom_fields'] = blueprint_values.validate(
-            matches, values, partial=True
+        changes['custom_fields'] = custom_fields.validate(
+            matches,
+            values,
+            partial=True,
+            process=ticket_rows.in_process(task),
         )
     return _Plan(changes, roles_read, roles)
 
@@ -550,7 +545,12 @@ async def _target(
         to = await _agent(db, org_slug, owner, spec.agent_id)
     if to is None and spec.fallback_owner:
         owner = str(task['owner'])
-        to = await _person(db, org_slug, owner)
+        # The service account of an agent cannot hold a person ticket.
+        to = (
+            await _person(db, org_slug, owner)
+            if owners.is_person(owner)
+            else ticket_store.HandOff('person')
+        )
     if to is None and spec.fallback_unassigned:
         to = ticket_store.HandOff('person')
     if to is None:
@@ -634,7 +634,11 @@ def _stale_check(
             row['labels'] or []
         ) != labels:
             return False
-        if staged and stage_from and (stage_of(row) or '') not in stage_from:
+        if (
+            staged
+            and stage_from
+            and (stages.current(row) or '') not in stage_from
+        ):
             return False
         return not fields or (row['type'], row['priority']) == (
             task['type'],
@@ -701,14 +705,17 @@ async def _apply(
     # ``changed`` comes from each locked write, not from the rows read
     # before it.
     if plan.changes:
-        progress.task, wrote = await tasks.set_fields_changed(
-            org_id,
-            short_id,
-            plan.changes,
-            actor,
-            roles_read=plan.roles_read,
-            check=_stale_check(planned, plan, params.stage_from),
-        )
+        try:
+            progress.task, wrote = await tasks.set_fields_changed(
+                org_id,
+                short_id,
+                plan.changes,
+                actor,
+                roles_read=plan.roles_read,
+                check=_stale_check(planned, plan, params.stage_from),
+            )
+        except stages.StageRefused as e:
+            raise _Refused('stage_refused', str(e)) from e
         progress.changed |= wrote
     key = params.comment_key or comment_key
     if params.comment and not await tasks.has_comment(
@@ -871,7 +878,7 @@ def _output(
     task = progress.task
     return update_step.Output(
         task_id=task['short_id'],
-        stage=stage_of(task),
+        stage=stages.current(task),
         status=task['status'],
         custom_fields=task.get('custom_fields') or {},
         assignee=task['assignee'],
@@ -962,6 +969,11 @@ async def update(
     except _Refused as e:
         if progress.changed:
             return _output(progress, params, target, e.code)
+        if e.code == 'stage_refused':
+            # The process of the ticket does not permit the stage.
+            output = _output(progress, params, None)
+            output.update(handed_off=None, stage_refused=True)
+            return output
         if e.code == 'ticket_not_found':
             raise not_found(params.ticket) from e
         raise _conflict(e.code, str(e)) from e
@@ -975,7 +987,7 @@ def _stage_refused(
     It guards the whole step, also one that sets no stage."""
     return (
         bool(params.stage_from)
-        and (stage_of(task) or '') not in params.stage_from
+        and (stages.current(task) or '') not in params.stage_from
     )
 
 
@@ -997,8 +1009,9 @@ class NewTicket:
     origin: ticket_routes.TaskOrigin
     #: The idempotency key of the ticket.
     key: str
-    #: The owner when the step names none. ``None`` when the person
-    #: who activated the workflow can no longer make tickets.
+    #: The owner when the step names none: a person, or the service
+    #: account of the agent of the ticket. ``None`` when the person who
+    #: activated the workflow can no longer make tickets.
     default_owner: str | None
     #: The id of the workflow of the run.
     workflow_id: str
@@ -1017,7 +1030,7 @@ async def _created(
             'owner': task['owner'],
             'assignee_kind': task['assignee_kind'],
             'assignee': task['assignee'],
-            'stage': stage_of(task),
+            'stage': stages.current(task),
         }
     ).model_dump(mode='json')
 
@@ -1046,12 +1059,15 @@ async def _checked(
             ``project_not_found``.
 
     """
-    try:
-        await ticket_routes.person_assignee(db, org_slug, owner)
-    except fastapi.HTTPException as e:
-        raise _unprocessable(
-            'owner_not_member', f'{owner!r} is not in the organization'
-        ) from e
+    # The default owner can be the service account of the agent, which
+    # ``_agent`` checks. An owner that the step names is a person.
+    if params.owner or owners.is_person(owner):
+        try:
+            await ticket_routes.person_assignee(db, org_slug, owner)
+        except fastapi.HTTPException as e:
+            raise _unprocessable(
+                'owner_not_member', f'{owner!r} is not in the organization'
+            ) from e
     slug: str | None = None
     assignee: str | None = None
     if params.agent_id:

@@ -171,7 +171,7 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
         self.assertEqual(row['origin']['depth'], 2)
         # The planner ticket carries the depth and the lineage, so a
         # ticket trigger counts the chain on from the swarm run.
-        planner = await self.store.get(self.org, 'T-2')
+        planner = await self.store.get(self.org, 'SWARM-1')
         assert planner is not None
         self.assertEqual(
             (planner['origin']['depth'], planner['origin']['lineage']),

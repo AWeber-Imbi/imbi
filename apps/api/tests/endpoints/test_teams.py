@@ -314,17 +314,26 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
 
     def test_delete_team(self) -> None:
         """Test deleting a team."""
-        self.mock_db.execute.return_value = [{'t': True}]
+        self.mock_db.execute.return_value = [{'id': 't1', 'org_id': 'o1'}]
+        conn = mock.MagicMock()
+        self.mock_db.pool = mock.MagicMock()
+        self.mock_db.pool.connection.return_value.__aenter__.return_value = (
+            conn
+        )
 
-        with mock.patch(
-            'imbi.common.graph.parse_agtype',
-            side_effect=lambda x: x,
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+            mock.patch('imbi.api.tickets.prefixes.claim') as claim,
         ):
             response = self.client.delete(
                 '/organizations/engineering/teams/backend',
             )
 
         self.assertEqual(response.status_code, 204)
+        self.assertEqual(claim.await_args.args[1:], ('o1', None))
+        self.assertEqual(claim.await_args.kwargs, {'team_id': 't1'})
 
     def test_delete_team_not_found(self) -> None:
         """Test deleting nonexistent team."""

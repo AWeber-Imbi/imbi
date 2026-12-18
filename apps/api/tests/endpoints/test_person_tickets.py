@@ -143,10 +143,10 @@ class CreateTests(PersonTicketTestCase):
         self.assertIsNone(task['agent_version'])
         self.assertIsNone(task['service_account_id'])
         self.assertEqual(task['owner'], self.email)
-        events = (await self.client.get(self.url('T-1/events'))).json()
+        events = (await self.client.get(self.url('IMBI-1/events'))).json()
         self.assertEqual(events[0]['payload']['assignee'], self.member)
         listed = (await self.client.get(self.url())).json()
-        self.assertEqual([t['short_id'] for t in listed], ['T-1'])
+        self.assertEqual([t['short_id'] for t in listed], ['IMBI-1'])
 
     async def test_create_unassigned(self) -> None:
         response = await self.create_person(assignee=None)
@@ -164,7 +164,7 @@ class CreateTests(PersonTicketTestCase):
         # Nobody has it: not in "Assignee is Me" of the owner, but in
         # the tickets that the owner owns.
         self.assertEqual(await listed(mine='true'), [])
-        self.assertEqual(await listed(owner=self.email), ['T-1'])
+        self.assertEqual(await listed(owner=self.email), ['IMBI-1'])
         response = await self.client.get(self.url('waiting'))
         self.assertEqual(response.json()['count'], 0)
 
@@ -201,7 +201,9 @@ class CreateTests(PersonTicketTestCase):
             requires=[{'short_id': 'T-1', 'gates': True}]
         )
         self.assertEqual(response.json()['status'], 'held')
-        relations = (await self.client.get(self.url('T-2/relations'))).json()
+        relations = (
+            await self.client.get(self.url('IMBI-1/relations'))
+        ).json()
         self.assertEqual(relations['requires'][0]['short_id'], 'T-1')
         self.assertTrue(relations['requires'][0]['gates'])
         self.assertEqual(
@@ -217,14 +219,14 @@ class CreateTests(PersonTicketTestCase):
             None,
             tickets.Actor('agent', 'triage', 'harness'),
         )
-        self.assertEqual(await self.status_of('T-2'), 'open')
-        self.assertEqual(await self.status_of('T-4'), 'queued')
+        self.assertEqual(await self.status_of('IMBI-1'), 'open')
+        self.assertEqual(await self.status_of('T-2'), 'queued')
 
     async def test_closed_done_prerequisite_does_not_hold(self) -> None:
         await self.create_person()
-        await self.set_status('T-1', 'closed', outcome='done_acted')
+        await self.set_status('IMBI-1', 'closed', outcome='done_acted')
         response = await self.create_person(
-            requires=[{'short_id': 'T-1', 'gates': True}]
+            requires=[{'short_id': 'IMBI-1', 'gates': True}]
         )
         self.assertEqual(response.json()['status'], 'open')
 
@@ -244,30 +246,32 @@ class TransitionTests(PersonTicketTestCase):
             ('open', {}, 'unblocked'),
         ]
         for status, body, reason in steps:
-            response = await self.set_status('T-1', status, **body)
+            response = await self.set_status('IMBI-1', status, **body)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()['status'], status)
-            event = (await self.client.get(self.url('T-1/events'))).json()[-1]
+            event = (await self.client.get(self.url('IMBI-1/events'))).json()[
+                -1
+            ]
             self.assertEqual(event['payload']['reason'], reason)
             self.assertEqual(event['payload']['note'], body.get('reason'))
         response = await self.set_status(
-            'T-1', 'closed', outcome='superseded', reason='Done elsewhere'
+            'IMBI-1', 'closed', outcome='superseded', reason='Done elsewhere'
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['outcome'], 'superseded')
         self.assertEqual(response.json()['outcome_reason'], 'Done elsewhere')
-        response = await self.set_status('T-1', 'open')
+        response = await self.set_status('IMBI-1', 'open')
         self.assertEqual(response.status_code, 409, response.text)
 
     async def test_invalid_moves(self) -> None:
-        await self.set_status('T-1', 'in_progress')
-        response = await self.set_status('T-1', 'open')
+        await self.set_status('IMBI-1', 'in_progress')
+        response = await self.set_status('IMBI-1', 'open')
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(
             response.json()['detail']['error'], 'transition_invalid'
         )
         # The same status changes nothing.
-        response = await self.set_status('T-1', 'in_progress')
+        response = await self.set_status('IMBI-1', 'in_progress')
         self.assertEqual(response.status_code, 200, response.text)
         bodies: list[dict[str, typing.Any]] = [
             {'status': 'blocked'},
@@ -279,7 +283,7 @@ class TransitionTests(PersonTicketTestCase):
         for body in bodies:
             with self.subTest(body):
                 response = await self.client.post(
-                    self.url('T-1/status'), json=body
+                    self.url('IMBI-1/status'), json=body
                 )
                 self.assertEqual(response.status_code, 422, response.text)
 
@@ -288,7 +292,7 @@ class TransitionTests(PersonTicketTestCase):
         writes ``state.changed`` as a hand-off for review does, with no
         outcome. ``held`` and ``blocked`` do not."""
         await self.create_person(assignee=self.email)
-        for short_id, start in (('T-1', None), ('T-2', 'in_progress')):
+        for short_id, start in (('IMBI-1', None), ('IMBI-2', 'in_progress')):
             with self.subTest(short_id):
                 if start:
                     await self.set_status(short_id, start)
@@ -318,52 +322,52 @@ class TransitionTests(PersonTicketTestCase):
                 ).json()
                 self.assertEqual(len(again), len(events))
         # Back to work from review.
-        response = await self.set_status('T-1', 'in_progress')
+        response = await self.set_status('IMBI-1', 'in_progress')
         self.assertEqual(response.status_code, 200, response.text)
-        await self.set_status('T-1', 'blocked', reason='Waiting on ops')
-        response = await self.set_status('T-1', 'needs_review')
+        await self.set_status('IMBI-1', 'blocked', reason='Waiting on ops')
+        response = await self.set_status('IMBI-1', 'needs_review')
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(
             response.json()['detail']['error'], 'transition_invalid'
         )
         await self.create_person()
         response = await self.client.put(
-            self.url('T-3/requires/T-1'), json={'gates': True}
+            self.url('IMBI-3/requires/IMBI-1'), json={'gates': True}
         )
         self.assertEqual(response.status_code, 204, response.text)
-        self.assertEqual(await self.status_of('T-3'), 'held')
-        response = await self.set_status('T-3', 'needs_review')
+        self.assertEqual(await self.status_of('IMBI-3'), 'held')
+        response = await self.set_status('IMBI-3', 'needs_review')
         self.assertEqual(response.status_code, 409, response.text)
-        self.assertEqual(await self.status_of('T-3'), 'held')
+        self.assertEqual(await self.status_of('IMBI-3'), 'held')
 
     async def test_needs_review_needs_the_assignee_or_manage(self) -> None:
         await self.create_person()
         self.permissions = {'ticket:read'}
-        response = await self.set_status('T-1', 'needs_review')
+        response = await self.set_status('IMBI-1', 'needs_review')
         self.assertEqual(response.status_code, 200, response.text)
-        response = await self.set_status('T-2', 'needs_review')
+        response = await self.set_status('IMBI-2', 'needs_review')
         self.assertEqual(response.status_code, 403, response.text)
 
     async def test_held_opens_only_by_its_gates(self) -> None:
         await self.create_person()
         response = await self.client.put(
-            self.url('T-1/requires/T-2'), json={'gates': True}
+            self.url('IMBI-1/requires/IMBI-2'), json={'gates': True}
         )
         self.assertEqual(response.status_code, 204, response.text)
-        self.assertEqual(await self.status_of('T-1'), 'held')
-        response = await self.set_status('T-1', 'open')
+        self.assertEqual(await self.status_of('IMBI-1'), 'held')
+        response = await self.set_status('IMBI-1', 'open')
         self.assertEqual(response.status_code, 409, response.text)
         # A held ticket can be cancelled.
         response = await self.set_status(
-            'T-1', 'closed', outcome='cancelled_by_human'
+            'IMBI-1', 'closed', outcome='cancelled_by_human'
         )
         self.assertEqual(response.status_code, 200, response.text)
 
     async def test_started_person_ticket_refuses_a_gate(self) -> None:
         await self.create_person()
-        await self.set_status('T-1', 'in_progress')
+        await self.set_status('IMBI-1', 'in_progress')
         response = await self.client.put(
-            self.url('T-1/requires/T-2'), json={'gates': True}
+            self.url('IMBI-1/requires/IMBI-2'), json={'gates': True}
         )
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()['detail']['error'], 'ticket_started')
@@ -371,35 +375,35 @@ class TransitionTests(PersonTicketTestCase):
     async def test_assignee_needs_no_manage(self) -> None:
         await self.create_person()
         self.permissions = {'ticket:read'}
-        response = await self.set_status('T-1', 'in_progress')
+        response = await self.set_status('IMBI-1', 'in_progress')
         self.assertEqual(response.status_code, 200, response.text)
         # Another person needs ticket:manage.
-        response = await self.set_status('T-2', 'in_progress')
+        response = await self.set_status('IMBI-2', 'in_progress')
         self.assertEqual(response.status_code, 403, response.text)
         self.permissions = {'ticket:manage'}
-        response = await self.set_status('T-2', 'in_progress')
+        response = await self.set_status('IMBI-2', 'in_progress')
         self.assertEqual(response.status_code, 200, response.text)
 
     async def test_agent_controls_refuse_a_person_ticket(self) -> None:
         for action in ('pause', 'resume', 'cancel'):
             with self.subTest(action):
-                response = await self.client.post(self.url(f'T-1/{action}'))
+                response = await self.client.post(self.url(f'IMBI-1/{action}'))
                 self.assertEqual(response.status_code, 409, response.text)
                 self.assertEqual(
                     response.json()['detail']['error'], 'person_ticket'
                 )
         response = await self.client.post(
-            self.url('T-1/reply'), json={'body': 'hi', 'hold': True}
+            self.url('IMBI-1/reply'), json={'body': 'hi', 'hold': True}
         )
         self.assertEqual(response.status_code, 409, response.text)
-        await self.set_status('T-1', 'closed', outcome='done_acted')
-        response = await self.client.post(self.url('T-1/retry'), json={})
+        await self.set_status('IMBI-1', 'closed', outcome='done_acted')
+        response = await self.client.post(self.url('IMBI-1/retry'), json={})
         self.assertEqual(response.status_code, 409, response.text)
 
     async def test_agent_ticket_refuses_person_status(self) -> None:
         await self.make_agent()
         await self.create_task()
-        response = await self.set_status('T-2', 'in_progress')
+        response = await self.set_status('T-1', 'in_progress')
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()['detail']['error'], 'agent_ticket')
 
@@ -408,7 +412,7 @@ class TransitionTests(PersonTicketTestCase):
         with self.assertRaises(tickets.WrongAssigneeKind):
             await self.store.open_session(
                 self.org,
-                'T-1',
+                'IMBI-1',
                 key='k',
                 harness_instance=None,
                 max_concurrent=None,
@@ -417,7 +421,7 @@ class TransitionTests(PersonTicketTestCase):
         with self.assertRaises(tickets.WrongAssigneeKind):
             await self.store.report_usage(
                 self.org,
-                'T-1',
+                'IMBI-1',
                 tickets.Usage('u', 'm', 1, 1, None, None, None),
                 None,
                 actor=actor,
@@ -440,13 +444,13 @@ class TransitionTests(PersonTicketTestCase):
             return await original(*args, **kwargs)
 
         with mock.patch.object(tickets.store, '_lock_task', deadlock_once):
-            response = await self.set_status('T-1', 'in_progress')
+            response = await self.set_status('IMBI-1', 'in_progress')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(calls, 2)
-        self.assertEqual(await self.status_of('T-1'), 'in_progress')
+        self.assertEqual(await self.status_of('IMBI-1'), 'in_progress')
 
     async def test_log_rows_have_empty_agent_columns(self) -> None:
-        task = await self.store.get(self.org, 'T-1')
+        task = await self.store.get(self.org, 'IMBI-1')
         assert task is not None
         (event,) = await self.store.events(task['id'], 0, 1)
         row = tickets.log.event_row(task, event)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 
@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { cn } from '@/lib/utils'
 import type { Project, Release, ReleaseDependencyComponent } from '@/types'
 
@@ -130,20 +131,12 @@ export function DependenciesTab({ orgSlug, project }: DependenciesTabProps) {
     [releasesQuery.data],
   )
 
-  const [selectedReleaseId, setSelectedReleaseId] = useState<null | string>(
-    null,
-  )
-
-  // Default the dropdown to the most-recently-created release once the
-  // list lands. Keep user-driven selections sticky across refetches.
-  useEffect(() => {
-    if (selectedReleaseId) return
-    if (releases.length === 0) return
-    const sorted = [...releases].sort((a, b) =>
-      a.created_at < b.created_at ? 1 : -1,
-    )
-    setSelectedReleaseId(sorted[0].id)
-  }, [releases, selectedReleaseId])
+  // `?release=<tag>` picks a release; the default is the newest one.
+  const [tag, setTag] = useUrlParam('release', '')
+  const selected =
+    releases.find((r) => r.tag === tag) ??
+    [...releases].sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]
+  const selectedReleaseId = selected?.id ?? null
 
   const dependenciesQuery = useQuery({
     enabled: selectedReleaseId !== null,
@@ -194,7 +187,9 @@ export function DependenciesTab({ orgSlug, project }: DependenciesTabProps) {
           Release
         </label>
         <Select
-          onValueChange={setSelectedReleaseId}
+          onValueChange={(id) =>
+            setTag(releases.find((r) => r.id === id)?.tag ?? '')
+          }
           value={selectedReleaseId ?? ''}
         >
           <SelectTrigger

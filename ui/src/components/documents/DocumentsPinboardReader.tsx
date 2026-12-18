@@ -31,6 +31,7 @@ import {
 import { IconTooltip } from '@/components/ui/tooltip'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useDocumentReadTracking } from '@/hooks/useDocumentReadTracking'
+import { useUrlFlag, useUrlParam } from '@/hooks/useUrlParam'
 import { splitFrontmatter } from '@/lib/frontmatter'
 import { cn } from '@/lib/utils'
 import type { Document } from '@/types'
@@ -43,6 +44,7 @@ import { SelectionToolbar } from './comments/SelectionToolbar'
 import { useCommentLastVisit } from './comments/useCommentLastVisit'
 import { useInlineComments } from './comments/useInlineComments'
 import { DocumentAttachmentBadge } from './DocumentAttachmentBadge'
+import { DocumentInitiatives } from './DocumentInitiatives'
 import { DocumentLikeButton } from './DocumentLikeButton'
 import { DocumentReadershipPopover } from './DocumentReadershipPopover'
 import { DocumentsFilterRail } from './DocumentsFilterRail'
@@ -103,6 +105,8 @@ interface Props {
   /** Show the attachment eyebrow — only in the org-wide reader, where the
    * container no longer implies what the document is bound to. */
   showAttachment?: boolean
+  /** Delete only takes the document off this list: say so. */
+  unlinks?: boolean
 }
 
 // fallow-ignore-next-line complexity
@@ -131,11 +135,16 @@ export function DocumentsPinboardReader({
   projectId,
   restorePending = false,
   showAttachment = false,
+  unlinks = false,
 }: Props) {
   const [search, setSearch] = useState('')
-  const [showHistory, setShowHistory] = useState(false)
-  const [commentFilter, setCommentFilter] = useState<CommentFilter>('open')
-  const [showComments, setShowComments] = useState(false)
+  const [showHistory, setShowHistory] = useUrlFlag('history')
+  const [commentFilter, setCommentFilter] = useUrlParam<CommentFilter>(
+    'comment_filter',
+    'open',
+    ['all', 'open', 'resolved'],
+  )
+  const [showComments, setShowComments] = useUrlFlag('comments')
   const articleRef = useRef<HTMLDivElement>(null)
   const marginRef = useRef<HTMLDivElement>(null)
 
@@ -313,7 +322,7 @@ export function DocumentsPinboardReader({
         )}
         <Button
           className="gap-1.5"
-          onClick={() => setShowComments((v) => !v)}
+          onClick={() => setShowComments(!showComments)}
           size="sm"
           variant="ghost"
         >
@@ -459,6 +468,7 @@ export function DocumentsPinboardReader({
                   <TagChip key={t.slug} tag={t} />
                 ))}
               </div>
+              <DocumentInitiatives document={document} orgSlug={orgSlug} />
 
               <div className="ml-auto flex flex-wrap items-center gap-2.5">
                 <div className="bg-tertiary hidden h-3.5 w-px sm:block" />
@@ -661,15 +671,19 @@ export function DocumentsPinboardReader({
         restorePending={restorePending}
       />
       <ConfirmDialog
-        confirmLabel={deleting ? 'Deleting…' : 'Delete'}
-        description={`"${title}" will be permanently removed.`}
+        confirmLabel={unlinks ? 'Unlink' : deleting ? 'Deleting…' : 'Delete'}
+        description={
+          unlinks
+            ? `"${title}" stays, but no longer shows here.`
+            : `"${title}" will be permanently removed.`
+        }
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => {
           setConfirmDelete(false)
           onDelete?.()
         }}
         open={confirmDelete}
-        title="Delete document?"
+        title={unlinks ? 'Unlink document?' : 'Delete document?'}
       />
     </div>
   )

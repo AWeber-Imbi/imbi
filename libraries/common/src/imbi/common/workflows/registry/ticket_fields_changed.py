@@ -35,6 +35,7 @@ class Params(pydantic.BaseModel):
         'these values. Empty means any value. null matches a field that '
         'was cleared.',
     )
+    initiatives: agent.Initiatives = []
 
 
 class Change(pydantic.BaseModel):

@@ -1,6 +1,6 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useMemo } from 'react'
 
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 import { Search } from 'lucide-react'
 
@@ -18,6 +18,8 @@ import {
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { formatCount } from '@/lib/formatCount'
 import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
@@ -89,12 +91,18 @@ export function RunsTab({
   orgSlug: string
   workflows: WorkflowSummary[]
 }) {
-  const [params, setParams] = useSearchParams()
+  const [params, patch] = useUrlPatch()
   const workflow = params.get('workflow') ?? ''
-  const [days, setDays] = useState(7)
-  const [search, setSearch] = useState('')
-  const [segment, setSegment] = useState<Segment>('failed')
-  const [picked, setCause] = useState<null | string>(null)
+  const [daysParam, setDays] = useUrlParam('days', '7', WINDOWS.map(String))
+  const days = Number(daysParam)
+  const [search, setSearch] = useUrlSearch()
+  const [segment, setSegment] = useUrlParam<Segment>(
+    'status',
+    'failed',
+    SEGMENTS.map((s) => s.value),
+  )
+  const picked = params.get('cause')
+  const setCause = (cause: null | string) => patch({ cause })
   const q = search.trim().toLowerCase()
   const debounced = useDebouncedValue(q, 300)
   const { counts: totals, runs } = useOrgRuns(
@@ -158,12 +166,7 @@ export function RunsTab({
   const header = (key: SortKey, label: string, filter?: ReactNode) =>
     sortHeader(sort, key, label, filter)
 
-  const setWorkflow = (slug: string) => {
-    const next = new URLSearchParams(params)
-    if (slug) next.set('workflow', slug)
-    else next.delete('workflow')
-    setParams(next, { replace: true })
-  }
+  const setWorkflow = (workflow: string) => patch({ workflow })
 
   if (runs.error) {
     return <ErrorBanner error={runs.error} title="Failed to load runs" />
@@ -201,9 +204,9 @@ export function RunsTab({
         <FilterSelect
           any={false}
           label="Time window"
-          onChange={(v) => setDays(Number(v))}
+          onChange={setDays}
           options={WINDOWS.map((d) => [String(d), `Last ${windowLabel(d)}`])}
-          value={String(days)}
+          value={daysParam}
         />
       </div>
 

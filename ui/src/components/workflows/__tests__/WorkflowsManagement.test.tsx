@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
-import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
+import { recordSearch } from '@/lib/lastSearch'
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
 
 import { agent } from '../../agents/__tests__/fixtures'
 import type { Workflow } from '../types'
@@ -797,6 +798,52 @@ describe('WorkflowsManagement', () => {
         RUN.id,
       ),
     )
+  })
+
+  it('stays on the next page when a start ends after the user left', async () => {
+    vi.mocked(endpoints.getWorkflow).mockResolvedValue(
+      workflow({ active_version: 2, status: 'active' }),
+    )
+    let finish: (run: typeof RUN) => void = () => {}
+    vi.mocked(endpoints.startWorkflowRun).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    renderAt('/agents/workflows/deploy-guard')
+    fireEvent.click(await screen.findByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(endpoints.startWorkflowRun).toHaveBeenCalled())
+    act(() => {
+      window.history.pushState(null, '', '/agents/workflows?view=definitions')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await screen.findByRole('link', { name: 'New workflow' })
+    await act(async () => finish(RUN))
+    expect(window.location.pathname).toBe('/agents/workflows')
+    expect(window.location.search).toBe('?view=definitions')
+  })
+
+  it.each([
+    ['?days=30&workflow=other', 'days=30&workflow=other&view=runs'],
+    ['?view=definitions&q=x', 'view=runs'],
+  ])('links back to the runs with their filters (%s)', async (last, back) => {
+    recordSearch('/agents/workflows', last)
+    vi.mocked(endpoints.getWorkflow).mockResolvedValue(workflow())
+    vi.mocked(endpoints.getWorkflowRun).mockResolvedValue({
+      ...RUN,
+      status: 'failed',
+      steps: [],
+    })
+    renderAt(`/agents/workflows/deploy-guard/runs/${RUN.id}`)
+    const query = new URLSearchParams(back)
+    expect(await screen.findByRole('link', { name: 'Runs' })).toHaveAttribute(
+      'href',
+      `/agents/workflows?${query}`,
+    )
+    query.set('workflow', 'deploy-guard')
+    expect(
+      await screen.findByRole('link', { name: 'All runs of this workflow' }),
+    ).toHaveAttribute('href', `/agents/workflows?${query}`)
   })
 
   it('keeps the results of a run and of a test run apart', async () => {

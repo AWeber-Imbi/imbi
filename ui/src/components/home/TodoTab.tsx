@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/table'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
@@ -61,7 +62,10 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   // A late ticket comes first; only then is there time for other work.
   const late = !todo.data || todo.data.tickets.some(isLate)
   const workNext = useWorkNext(orgSlug, canRead && !late)
-  const [stage, setStage] = useState<'all' | Stage>('all')
+  const [stage, setStage] = useUrlParam<'all' | Stage>('stage', 'all', [
+    'all',
+    ...STAGE_ORDER,
+  ])
   const [ranking, setRanking] = useState<null | string>(null)
 
   if (!canRead)

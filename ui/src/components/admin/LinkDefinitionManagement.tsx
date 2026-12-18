@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { Link2 } from 'lucide-react'
 
@@ -20,6 +20,7 @@ import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { buildDiffPatch } from '@/lib/json-patch'
 import type {
@@ -63,7 +64,7 @@ export function LinkDefinitionManagement() {
     slug: selectedSlug,
     viewMode,
   } = useAdminNav()
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('link-definitions')
 
   const {

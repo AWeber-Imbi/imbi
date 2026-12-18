@@ -18,7 +18,7 @@ import {
   toRefetchInterval,
 } from '@/components/ui/refresh-control'
 import { Sk } from '@/components/ui/skeleton'
-import { SortButton, type SortState } from '@/components/ui/sortable'
+import { SortButton, useSort } from '@/components/ui/sortable'
 import {
   Table,
   TableBody,
@@ -34,14 +34,19 @@ import {
 import { plural } from '@/lib/plural'
 import type { IggyTopic } from '@/types'
 
-type SortKey =
-  | 'current_offset'
-  | 'lag'
-  | 'members'
-  | 'members_owning'
-  | 'messages'
-  | 'name'
-  | 'stored_offset'
+const topicName = (t: IggyTopic) => `${t.stream}/${t.topic}`
+
+const SORT = {
+  current_offset: (t: IggyTopic) => t.current_offset,
+  lag: (t: IggyTopic) => t.lag,
+  members: (t: IggyTopic) => t.members,
+  members_owning: (t: IggyTopic) => t.members_owning,
+  messages: (t: IggyTopic) => t.messages,
+  name: topicName,
+  stored_offset: (t: IggyTopic) => t.stored_offset,
+}
+
+type SortKey = keyof typeof SORT
 
 // @TODO: Stored and Lag always show "—". Iggy cannot return a consumer
 // group offset over HTTP (apache/iggy#4279) and the Python SDK has no
@@ -81,8 +86,6 @@ const DOT: Record<TopicState, string> = {
 
 export function IggyTopicsCard() {
   const [interval, setInterval] = useState(30)
-  const [sortKey, setSortKey] = useState<SortKey>('name')
-  const [dir, setDir] = useState(1)
   const { data, isError, isFetching, isLoading, refetch } = useQuery({
     queryFn: ({ signal }) => getDashboardIggy(signal),
     queryKey: ['admin-overview', 'iggy'],
@@ -91,10 +94,11 @@ export function IggyTopicsCard() {
   })
 
   const topics = useMemo(() => data?.topics ?? [], [data])
-  const rows = useMemo(
-    () => sortTopics(topics, sortKey, dir),
-    [topics, sortKey, dir],
+  const byName = useMemo(
+    () => [...topics].sort((a, b) => topicName(a).localeCompare(topicName(b))),
+    [topics],
   )
+  const sortState = useSort(byName, SORT, { dir: 'asc', key: 'name' })
   const unowned = topics.filter((t) => topicState(t) === 'unowned').length
   const lagging = topics.filter((t) => topicState(t) === 'lagging').length
   const streams = new Set(topics.map((t) => t.stream)).size
@@ -105,17 +109,7 @@ export function IggyTopicsCard() {
     (t: IggyTopic) => [t.stream],
     topics,
   )
-  const shown = rows.filter(matches)
-  const sortState: SortState<SortKey> = {
-    ariaSort: (key) =>
-      sortKey === key ? (dir > 0 ? 'ascending' : 'descending') : undefined,
-    dir: dir > 0 ? 'asc' : 'desc',
-    key: sortKey,
-    toggle: (key) => {
-      setDir(sortKey === key ? -dir : key === 'name' ? 1 : -1)
-      setSortKey(key)
-    },
-  }
+  const shown = sortState.sorted.filter(matches)
 
   return (
     <Card className="overflow-hidden p-0">
@@ -193,7 +187,7 @@ export function IggyTopicsCard() {
                   <TopicRow
                     key={`${t.stream}/${t.topic}`}
                     repeatStream={
-                      sortKey === 'name' &&
+                      sortState.key === 'name' &&
                       i > 0 &&
                       shown[i - 1].stream === t.stream
                     }
@@ -228,22 +222,6 @@ function Legend({ color, label }: { color: string; label: string }) {
       {label}
     </span>
   )
-}
-
-function sortTopics(
-  topics: IggyTopic[],
-  key: SortKey,
-  dir: number,
-): IggyTopic[] {
-  const name = (t: IggyTopic) => `${t.stream}/${t.topic}`
-  const value = (t: IggyTopic): number | string =>
-    key === 'name' ? name(t) : (t[key] ?? -1)
-  return [...topics].sort((a, b) => {
-    const x = value(a)
-    const y = value(b)
-    const order = (x > y ? 1 : x < y ? -1 : 0) * dir
-    return order || name(a).localeCompare(name(b))
-  })
 }
 
 // fallow-ignore-next-line complexity

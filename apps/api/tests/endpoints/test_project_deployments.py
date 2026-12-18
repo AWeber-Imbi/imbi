@@ -319,11 +319,15 @@ _UPDATE_LINK = 'imbi.api.endpoints._helpers.update_project_link'
 
 class ProjectDeploymentsTestCase(support.SharedAppTestCase):
     def setUp(self) -> None:
-        # The release-period gate has its own graph tests; here it
-        # must not consume the scripted ``execute`` results.
-        for target in ('assert_not_in_release_period', 'resolve_sha'):
+        # The release-period and stage gates have their own graph tests;
+        # here they must not consume the scripted ``execute`` results.
+        for target in (
+            'release_periods.assert_not_in_release_period',
+            'release_periods.resolve_sha',
+            'stage_approvals.assert_approved',
+        ):
             gate = mock.patch(
-                f'imbi.api.release_periods.{target}',
+                f'imbi.api.{target}',
                 new=mock.AsyncMock(return_value=None),
             )
             gate.start()
@@ -1213,6 +1217,39 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['commits_considered'], 0)
 
+    def test_draft_release_notes_names_the_imbi_tickets(self) -> None:
+        """A key in a commit body is an Imbi ticket when it exists."""
+        commits = [
+            project_deployments.Commit(
+                sha='bbb',
+                short_sha='bbb',
+                message='Fix the login (T-3)',
+                body='Closes CSLEAD-12 and ABC-4.',
+            )
+        ]
+        self.mock_db.pool = mock.MagicMock()
+        only = mock.AsyncMock(return_value={'T-3', 'CSLEAD-12'})
+        with (
+            mock.patch(
+                f'{_MODULE}._commits_through',
+                new=mock.AsyncMock(return_value=commits),
+            ),
+            mock.patch(f'{_MODULE}.shipped.only_tickets', new=only),
+            testclient.TestClient(self.test_app) as client,
+        ):
+            response = client.post(
+                '/organizations/myorg/projects/proj1/deployments/'
+                'draft-release-notes',
+                json={'base_sha': '', 'head_sha': 'bbb'},
+            )
+        self.assertEqual(response.status_code, 200)
+        only.assert_awaited_once_with(
+            self.mock_db.pool, 'org-1', ['ABC-4', 'CSLEAD-12', 'T-3']
+        )
+        call = self.mock_anthropic.complete_json.call_args
+        prompt = call.args[0] if call.args else call.kwargs.get('prompt', '')
+        self.assertIn('Imbi ticket keys: CSLEAD-12, T-3\n', prompt)
+
     def test_draft_release_notes_includes_sbom_changes(self) -> None:
         """The SBOMs of the last tag and the head commit are diffed."""
         release_id_for = mock.AsyncMock(side_effect=['rel-base', 'rel-head'])
@@ -1408,6 +1445,59 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(gate.await_args.kwargs, {'new_tag': '1a9c610abcdef'})
         self.assertFalse(cut['tag'])
+
+    def test_a_stage_gate_refuses_each_path(self) -> None:
+        # ADR 0039: nothing reaches the remote before the approval.
+        base = '/organizations/myorg/projects/proj1/deployments'
+        refusal = fastapi.HTTPException(
+            status_code=409, detail={'error': 'stage_approval_required'}
+        )
+        for path, body, env, refs in (
+            (
+                '',
+                {
+                    'action': 'deploy',
+                    'environment': 'testing',
+                    'committish': '1a9c610',
+                    'ref_label': 'main',
+                },
+                'testing',
+                ['1a9c610', 'main'],
+            ),
+            (
+                '',
+                {
+                    'action': 'promote',
+                    'from_environment': 'staging',
+                    'to_environment': 'production',
+                    'from_committish': '1a9c610',
+                    'tag': 'v6.5.0',
+                },
+                'production',
+                ['1a9c610'],
+            ),
+            (
+                '/releases/cut',
+                {'committish': '1a9c610', 'tag': 'v6.5.0'},
+                None,
+                ['1a9c610'],
+            ),
+        ):
+            with (
+                self.subTest(path=path, env=env),
+                mock.patch(
+                    'imbi.api.stage_approvals.assert_approved',
+                    new=mock.AsyncMock(side_effect=refusal),
+                ) as gate,
+                testclient.TestClient(self.test_app) as client,
+            ):
+                self.mocks['resolve_capability'].reset_mock()
+                response = client.post(base + path, json=body)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(
+                    gate.await_args.args[1:], ('proj1', env, refs)
+                )
+                self.mocks['resolve_capability'].assert_not_called()
 
     def test_promote_semver_tag_dispatches_without_publishing(self) -> None:
         # Promote target is a semver tag -- the handler attempts create_tag
@@ -4807,6 +4897,10 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
                 mock.AsyncMock(return_value=self.approved),
             ),
             ('release_periods.resolve_sha', self.resolve_sha),
+            (
+                'stage_approvals.assert_approved',
+                mock.AsyncMock(return_value=None),
+            ),
         ):
             patcher = mock.patch(f'{_MODULE}.{target}', replacement)
             self.addCleanup(patcher.stop)
@@ -4865,6 +4959,27 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             ('octo', 'p1', '2.45.3'),
         )
         self.assertEqual('27f2f81', kwargs['committish'])
+
+    async def test_build_only_release_gates_the_tagged_commit(
+        self,
+    ) -> None:
+        db = mock.AsyncMock()
+        db.execute = mock.AsyncMock(return_value=[])
+        refused = fastapi.HTTPException(status_code=409)
+        with (
+            mock.patch(
+                f'{_MODULE}.stage_approvals.assert_approved',
+                mock.AsyncMock(side_effect=refused),
+            ) as gate,
+            mock.patch(
+                f'{_MODULE}._announce_release', mock.AsyncMock()
+            ) as announce,
+            self.assertRaises(fastapi.HTTPException),
+        ):
+            await self._complete(db)
+        announce.assert_not_awaited()
+        self.assertEqual(gate.await_args.args[2:], (None, [self.tagged.sha]))
+        self.assertEqual(gate.await_args.kwargs['new_tag'], '2.45.3')
 
     async def test_an_agreeing_tag_writes_nothing(self) -> None:
         self.tagged.sha = '3c1ea7bfedcba'
@@ -5540,6 +5655,10 @@ class PromoteReclaimGuardTestCase(unittest.IsolatedAsyncioTestCase):
                 'append_deployment_event',
                 mock.AsyncMock(return_value=(mock.Mock(), 'appended')),
             ),
+            (
+                'stage_approvals.assert_approved',
+                mock.AsyncMock(return_value=None),
+            ),
             ('release_periods.assert_not_in_release_period', mock.AsyncMock()),
             (
                 'release_periods.load',
@@ -5714,6 +5833,7 @@ class PromotedTagSyncTestCase(unittest.IsolatedAsyncioTestCase):
         self.enqueue = self._patch(
             'commit_sync_queue.enqueue_commit_sync', return_value=True
         )
+        self._patch('stage_approvals.assert_approved', return_value=None)
 
     def _patch(self, target: str, **kwargs: typing.Any) -> mock.AsyncMock:
         patcher = mock.patch(f'{_MODULE}.{target}', mock.AsyncMock(**kwargs))

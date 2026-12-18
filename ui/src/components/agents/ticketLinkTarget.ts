@@ -14,6 +14,9 @@ const ADVISORY = /\/advisories\/|\b(CVE-\d{4}-\d+|GHSA-\w{4})/i
 const PULL_REQUEST =
   /^\/(?:([^/]+\/[^/]+)\/pull(?:-requests)?|((?:(?!\/-\/).)+)\/-\/merge_requests)\/\d+(?:\/|$)/
 
+/** The short id of a ticket: its prefix (ADR 0041) and its number. */
+export const SHORT_ID = /^[A-Z][A-Z0-9]*-\d+$/
+
 const CODE_HOST = /(^|\.)(github|gitlab|bitbucket)\./i
 
 /** The host of `link`, or `link` when it is not a URL. */
@@ -34,7 +37,8 @@ export function linkTarget(text: string): LinkTarget | null {
       url: value,
     }
   }
-  if (/^t-\d+$/i.test(value))
+  // A project slug can end in a number too, but it has no upper case.
+  if (SHORT_ID.test(value) || /^t-\d+$/.test(value))
     return { kind: 'ticket', shortId: value.toUpperCase() }
   return { kind: 'project', q: value.toLowerCase() }
 }

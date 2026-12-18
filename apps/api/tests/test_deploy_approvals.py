@@ -1,0 +1,333 @@
+"""Tests for the approval of each deploy to an environment (J24)."""
+
+from unittest import mock
+
+import fastapi
+
+from apps.api.tests.endpoints.test_initiative_stages import ProcessTestCase
+from imbi.api import deploy_approvals, release_periods
+from imbi.api.auth import permissions
+from imbi.api.endpoints import environments
+from imbi.common import graph, models
+
+SHA = 'e' * 40
+
+
+class DeployApprovalTestCase(ProcessTestCase):
+    """``production`` needs an approval of the team ``ops``, and the user
+    is a member of it."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        await self.graph.execute(
+            'MATCH (o:Organization {{id: {org}}})'
+            ' CREATE (:Environment {{id: {org}, slug: {slug},'
+            ' name: {slug},'
+            " approval_team: 'ops'}})-[:BELONGS_TO]->(o)"
+            " CREATE (:Team {{id: 'ops', slug: 'ops', name: 'Ops'}})"
+            '-[:BELONGS_TO]->(o)'
+            " CREATE (:Team {{id: 'security', slug: 'security',"
+            " name: 'Security'}})-[:BELONGS_TO]->(o) RETURN o.id AS id",
+            {'org': self.org, 'slug': 'production'},
+            ['id'],
+        )
+        await self.graph.execute(
+            "MATCH (u:User {{email: {email}}}), (t:Team {{id: 'ops'}})"
+            ' CREATE (u)-[:MEMBER_OF]->(t) RETURN t.id AS id',
+            {'email': self.email},
+            ['id'],
+        )
+        for name in ('resolve_sha', 'one_commit'):
+            patcher = mock.patch.object(
+                release_periods, name, mock.AsyncMock(return_value=SHA)
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.permissions |= {'project:read', 'environment:update'}
+        (self.account,) = await self.service_accounts(self.agent_id)
+        self.act_as_user()
+
+    def as_account(self, *granted: str) -> None:
+        """A service account with ``granted``, so only the rule of a
+        person can refuse it."""
+
+        async def account() -> permissions.AuthContext:
+            return permissions.AuthContext(
+                service_account=models.ServiceAccount(
+                    id=self.account['id'],
+                    slug=self.account['slug'],
+                    display_name='Agent',
+                ),
+                auth_method='client_credentials',
+                permissions=set(granted),
+            )
+
+        self.test_app.dependency_overrides[permissions.get_current_user] = (
+            account
+        )
+
+    def approvals_url(self) -> str:
+        return (
+            f'/organizations/{self.org}/projects/{self.project_id}'
+            '/deploy-approvals'
+        )
+
+    async def check(self, environment: str = 'production') -> str | None:
+        return await deploy_approvals.assert_approved(
+            self.graph, self.org, self.project_id, environment, [SHA]
+        )
+
+    async def approve(self, **body: object) -> int:
+        response = await self.client.post(
+            self.approvals_url(),
+            json={'environment': 'production', 'committish': SHA} | body,
+        )
+        return response.status_code
+
+    async def test_a_member_approves_the_deploy(self) -> None:
+        with self.assertRaises(fastapi.HTTPException) as caught:
+            await self.check()
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(
+            caught.exception.detail['error'],  # type: ignore[index]
+            deploy_approvals.ERROR,
+        )
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.check(), SHA)
+        response = await self.client.get(self.approvals_url())
+        self.assertEqual(response.json()[0]['override'], False)
+
+    async def test_the_team_time_is_from_the_database(self) -> None:
+        url = f'/organizations/{self.org}/environments/production'
+        before = await deploy_approvals.database_now(self.graph)
+        response = await self.client.patch(
+            url,
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/approval_team',
+                    'value': 'security',
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        team = await deploy_approvals.team_of(
+            self.graph, self.org, 'production'
+        )
+        self.assertIsNotNone(team)
+        self.assertGreaterEqual(team.since, before)  # type: ignore[union-attr]
+        self.assertLessEqual(
+            team.since,  # type: ignore[union-attr]
+            await deploy_approvals.database_now(self.graph),
+        )
+
+    async def test_a_new_team_needs_a_new_approval(self) -> None:
+        self.assertEqual(await self.approve(), 201)
+        await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            " SET e.approval_team = 'security' RETURN e.slug AS slug",
+            {},
+            ['slug'],
+        )
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+
+    async def test_a_build_adds_one_commit(self) -> None:
+        self.assertEqual(await self.approve(), 201)
+        built = 'f' * 40
+
+        async def ship(ahead: int) -> None:
+            await deploy_approvals.assert_build_can_ship(
+                self.graph,
+                self.org,
+                self.project_id,
+                'production',
+                approved=SHA,
+                tagged_sha=built,
+                compare=mock.AsyncMock(
+                    return_value=mock.Mock(ahead=ahead, behind=0)
+                ),
+            )
+
+        await ship(1)
+        with self.assertRaises(fastapi.HTTPException):
+            await ship(2)
+
+    async def test_an_environment_with_no_team_needs_nothing(self) -> None:
+        self.assertIsNone(await self.check('staging'))
+        self.assertEqual(await self.approve(environment='staging'), 400)
+
+    async def test_others_need_an_override_with_a_reason(self) -> None:
+        await self.graph.execute(
+            'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->'
+            "(:Team {{id: 'ops'}}) DELETE m RETURN 1 AS one",
+            {'email': self.email},
+            ['one'],
+        )
+        self.permissions -= {'initiative:override'}
+        self.assertEqual(await self.approve(reason='Hotfix'), 403)
+        self.permissions |= {'initiative:override'}
+        self.assertEqual(await self.approve(), 403)
+        self.assertEqual(await self.approve(reason='Hotfix'), 201)
+        response = await self.client.get(self.approvals_url())
+        self.assertEqual(response.json()[0]['override'], True)
+
+    async def test_an_agent_cannot_approve(self) -> None:
+        self.as_account('project:read', 'initiative:override')
+        self.assertEqual(await self.approve(reason='Me'), 403)
+        self.as_bot('project:read', 'initiative:override')
+        self.assertEqual(await self.approve(reason='Me'), 403)
+
+    async def test_only_a_person_sets_the_team(self) -> None:
+        url = f'/organizations/{self.org}/environments/production'
+        self.as_account('environment:update')
+        response = await self.client.patch(
+            url, json=[{'op': 'remove', 'path': '/approval_team'}]
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('person', response.text)
+        self.act_as_user()
+        response = await self.client.patch(
+            url, json=[{'op': 'remove', 'path': '/approval_team'}]
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(await self.check())
+
+    async def test_the_team_must_exist(self) -> None:
+        response = await self.client.patch(
+            f'/organizations/{self.org}/environments/production',
+            json=[
+                {'op': 'replace', 'path': '/approval_team', 'value': 'nobody'}
+            ],
+        )
+        self.assertEqual(response.status_code, 400, response.text)
+
+    async def test_a_team_set_again_needs_a_new_approval(self) -> None:
+        self.assertEqual(await self.approve(), 201)
+        url = f'/organizations/{self.org}/environments/production'
+        for team in ('security', 'ops'):
+            response = await self.client.patch(
+                url,
+                json=[
+                    {'op': 'replace', 'path': '/approval_team', 'value': team}
+                ],
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+        with self.assertRaises(fastapi.HTTPException):
+            await self.check()
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.check(), SHA)
+
+    async def test_only_imbi_sets_the_time_of_the_team(self) -> None:
+        response = await self.client.patch(
+            f'/organizations/{self.org}/environments/production',
+            json=[
+                {
+                    'op': 'add',
+                    'path': '/approval_team_since',
+                    'value': '2000-01-01T00:00:00+00:00',
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        team = await deploy_approvals.team_of(
+            self.graph, self.org, 'production'
+        )
+        self.assertEqual(team and team.since, deploy_approvals._EPOCH)
+
+    async def test_a_second_approval_returns_the_first(self) -> None:
+        self.assertEqual(await self.approve(), 201)
+        self.permissions |= {'initiative:override'}
+        response = await self.client.post(
+            self.approvals_url(),
+            json={
+                'environment': 'production',
+                'committish': SHA,
+                'reason': 'Again',
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertIsNone(response.json()['reason'])
+
+    async def test_a_stale_write_keeps_the_team(self) -> None:
+        self.permissions |= {'environment:delete'}
+        await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            " SET e.approval_team = 'security' RETURN e.slug AS slug",
+            {},
+            ['slug'],
+        )
+        # A write that read the team 'ops' does not apply.
+        with mock.patch.object(
+            deploy_approvals, 'team_of', mock.AsyncMock(return_value=None)
+        ):
+            response = await self.client.delete(
+                f'/organizations/{self.org}/environments/production'
+            )
+        self.assertEqual(response.status_code, 404, response.text)
+        team = await deploy_approvals.team_of(
+            self.graph, self.org, 'production'
+        )
+        self.assertEqual(team and team.slug, 'security')
+
+    def as_bot(self, *granted: str) -> None:
+        """A user that is a service account, with ``granted``."""
+
+        async def account() -> permissions.AuthContext:
+            return permissions.AuthContext(
+                user=models.User(
+                    email='bot@example.com',
+                    display_name='Bot',
+                    is_service_account=True,
+                ),
+                auth_method='jwt',
+                permissions=set(granted),
+            )
+
+        self.test_app.dependency_overrides[permissions.get_current_user] = (
+            account
+        )
+
+    async def test_a_service_account_user_cannot_set_the_team(self) -> None:
+        self.as_bot('environment:update')
+        response = await self.client.patch(
+            f'/organizations/{self.org}/environments/production',
+            json=[{'op': 'remove', 'path': '/approval_team'}],
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_a_stale_write_keeps_the_time_of_the_team(self) -> None:
+        later = '2030-01-01T00:00:00Z'
+        real = environments._persist_environment
+
+        async def racing(*args: object, **kwargs: object) -> object:
+            # A person sets the team again after the read.
+            await self.graph.execute(
+                "MATCH (e:Environment {{slug: 'production'}})"
+                ' SET e.approval_team_since = {later} RETURN e.slug AS slug',
+                {'later': later},
+                ['slug'],
+            )
+            return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+        with mock.patch.object(environments, '_persist_environment', racing):
+            response = await self.client.patch(
+                f'/organizations/{self.org}/environments/production',
+                json=[{'op': 'add', 'path': '/description', 'value': 'Live'}],
+            )
+        self.assertEqual(response.status_code, 404, response.text)
+        records = await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            ' RETURN e.approval_team_since AS since',
+            {},
+            ['since'],
+        )
+        self.assertEqual(graph.parse_agtype(records[0]['since']), later)
+
+    async def test_an_agent_cannot_delete_the_environment(self) -> None:
+        self.as_account('environment:delete')
+        response = await self.client.delete(
+            f'/organizations/{self.org}/environments/production'
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('person', response.text)

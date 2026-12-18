@@ -1,7 +1,7 @@
 import type * as React from 'react'
 import { useEffect } from 'react'
 
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { AgentUsageReport } from '@/components/reports/AgentUsageReport'
 import { DocumentReadershipReport } from '@/components/reports/DocumentReadershipReport'
@@ -32,6 +32,7 @@ const DEFAULT_REPORT = 'monthly-improvement'
 export function ReportsPage() {
   const { reportId } = useParams<{ reportId?: string }>()
   const navigate = useNavigate()
+  const { search } = useLocation()
   const access = useNavAccess()
   // A report the user may not open counts as unknown.
   const listed = REPORTS.filter((e) => canSee(e.gate, access))
@@ -46,9 +47,9 @@ export function ReportsPage() {
   // Canonicalize bare /reports (and unknown ids) to an explicit report URL
   useEffect(() => {
     if (reportId !== activeId) {
-      navigate(`/reports/${activeId}`, { replace: true })
+      navigate({ pathname: `/reports/${activeId}`, search }, { replace: true })
     }
-  }, [reportId, activeId, navigate])
+  }, [reportId, activeId, navigate, search])
 
   // Each report is a page of the Reports zone menu: ZonePage takes the
   // title and note from the nav registry.

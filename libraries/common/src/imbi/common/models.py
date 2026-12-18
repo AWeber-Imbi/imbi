@@ -809,6 +809,13 @@ class Environment(Node):
     # authority in an environment is `can_deploy` / `can_promote` alone.
     allow_autonomous: bool = False
 
+    # The slug of the team whose members approve each deploy to this
+    # environment (J24). Only a person can set it.
+    approval_team: str | None = None
+    # When a person last set ``approval_team``. Only approvals made since
+    # then count, so a team that is set again needs new approvals.
+    approval_team_since: datetime.datetime | None = None
+
     organization: BelongsToOrganization
 
 
@@ -3112,6 +3119,9 @@ class PullRequestRecord(pydantic.BaseModel):
     #: The commit that the merge made on the base branch; empty until
     #: the PR is merged.
     merge_commit_sha: str = ''
+    #: The newest commit of the head branch. An approval covers it
+    #: (ADR 0039).
+    head_sha: str = ''
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )

@@ -46,7 +46,7 @@ from imbi.api.auth import autonomous
 from imbi.api.endpoints import tickets as tasks_api
 from imbi.api.harness import auth as harness_auth
 from imbi.api.harness import store as harness_store
-from imbi.api.tickets import announce
+from imbi.api.tickets import announce, owners
 from imbi.api.tickets import store as task_store
 from imbi.common import graph, models
 from imbi.common.workflows.registry import agent as agent_step
@@ -263,6 +263,12 @@ class OutcomeSet(pydantic.BaseModel):
         description='The structured output that the agent returned, for '
         'a task with an output schema.',
     )
+    session_id: uuid.UUID | None = pydantic.Field(
+        default=None,
+        description='The session that did the work. In a process, when '
+        'it is closed, the call changes nothing: a repeat cannot finish '
+        'the next stage.',
+    )
 
     @pydantic.model_validator(mode='after')
     def _reason_required(self) -> typing.Self:
@@ -353,28 +359,6 @@ class RequestOpenResponse(pydantic.BaseModel):
 # --- Helpers -----------------------------------------------------------
 
 LOGGER = logging.getLogger(__name__)
-
-#: The agent of a ticket, its team, and the team of the ticket's first
-#: project, for the Slack post of a request. A team with no channel, or
-#: an empty channel, uses its slug.
-_REQUEST_ROUTING_QUERY: typing.LiteralString = """
-MATCH (a:Agent {{id: {id}}})
-OPTIONAL MATCH (a)-[:OWNED_BY]->(t:Team)
-OPTIONAL MATCH (:Project {{id: {project_id}}})-[:OWNED_BY]->(p:Team)
-RETURN a.name AS name, a.settings AS settings,
-       a.slack_channel AS slack_channel,
-       CASE WHEN coalesce(t.slack_channel, '') = '' THEN t.slug
-            ELSE t.slack_channel END AS agent_team_channel,
-       CASE WHEN coalesce(p.slack_channel, '') = '' THEN p.slug
-            ELSE p.slack_channel END AS project_team_channel
-"""
-_REQUEST_ROUTING_COLUMNS = [
-    'name',
-    'settings',
-    'slack_channel',
-    'agent_team_channel',
-    'project_team_channel',
-]
 
 _AGENT_SETTINGS_QUERY: typing.LiteralString = """
 MATCH (a:Agent {{id: {id}}})
@@ -828,21 +812,22 @@ async def hand_off_agent_task_session(
             or caller.grant is None
             or caller.grant.chain_id != (done['chain_id'] or done['id'])
             or (done['assignee'] or '').lower()
-            != (data.assignee or done['owner']).lower()
+            != (data.assignee or owners.owner_person(done) or '').lower()
         ):
             raise
         return task_state(done)
     person = await tasks_api.person_assignee(
-        db, org_slug, data.assignee or task['owner']
+        db, org_slug, data.assignee or owners.owner_person(task)
     )
     try:
-        row = await store.hand_off(
-            org_id,
-            task['short_id'],
-            dataclasses.replace(person, note=data.note),
-            _agent_actor(task),
-            session_id=session_id,
-        )
+        with tasks_api.process_errors():
+            row = await store.hand_off(
+                org_id,
+                task['short_id'],
+                dataclasses.replace(person, note=data.note),
+                _agent_actor(task),
+                session_id=session_id,
+            )
     except _STORE_ERRORS as err:
         raise _translate(err, task['short_id']) from err
     return task_state(row)
@@ -1093,37 +1078,29 @@ async def _request_routing(
     The channel is the team channel of the first project of the ticket,
     else the agent's Slack channel, else the agent team's channel. This
     is best effort: when the graph fails, there is no SLA and no
-    channel, and the request goes to the person only.
+    channel. Then the request goes to the person only, or, when no
+    person is on the ticket, to nobody in Slack. It is still stored and
+    shows in the UI.
     """
-    projects: list[dict[str, typing.Any]] = task.get('projects') or []
     try:
-        records = await db.execute(
-            _REQUEST_ROUTING_QUERY,
-            {
-                'id': task['agent_id'],
-                'project_id': projects[0]['project_id'] if projects else None,
-            },
-            _REQUEST_ROUTING_COLUMNS,
-        )
-        row = (
-            {k: graph.parse_agtype(v) for k, v in records[0].items()}
-            if records
-            else {}
-        )
-        sla = _parse_settings(row.get('settings')).response_sla
+        row, channel = await owners.route(db, task, task['agent_id'])
     except Exception:
         LOGGER.exception(
             'Could not route the requests of %s', task['short_id']
         )
-        row, sla = {}, None
+        row, channel = {}, None
+    try:
+        sla = _parse_settings(row.get('settings')).response_sla
+    except Exception:
+        # Keep the channel: it does not depend on the settings.
+        LOGGER.exception(
+            'Could not read the agent settings for %s', task['short_id']
+        )
+        sla = None
     escalation = {
         'org_slug': org_slug,
         'agent_name': row.get('name'),
-        'slack_channel': (
-            row.get('project_team_channel')
-            or row.get('slack_channel')
-            or row.get('agent_team_channel')
-        ),
+        'slack_channel': channel,
     }
     return (models.parse_duration(sla) if sla else None), escalation
 
@@ -1202,6 +1179,7 @@ async def set_agent_task_outcome(
             _agent_actor(task),
             output,
             agent_id=task['agent_id'],
+            session_id=data.session_id,
         )
     except _STORE_ERRORS as err:
         raise _translate(err, task['short_id']) from err

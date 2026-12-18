@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { Building2 } from 'lucide-react'
 
@@ -19,6 +19,7 @@ import { EntityIcon } from '@/components/ui/entity-icon'
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { buildDiffPatch } from '@/lib/json-patch'
 import { settingsPath } from '@/lib/nav'
@@ -57,7 +58,7 @@ export function OrganizationManagement() {
     slug: selectedOrgSlug,
     viewMode,
   } = useAdminNav()
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-organizations')
 
   const {

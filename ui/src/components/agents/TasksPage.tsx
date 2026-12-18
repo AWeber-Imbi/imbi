@@ -18,6 +18,7 @@ import {
 import {
   keepPreviousData,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
@@ -51,6 +52,8 @@ import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import {
+  getProjectListItem,
+  getProjectsSlim,
   getTicketPosition,
   listTicketLabels,
   rankTicket,
@@ -73,7 +76,7 @@ import { useTeams } from '@/hooks/useOrgResources'
 import { formatCount } from '@/lib/formatCount'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
-import { session, storage } from '@/lib/storage'
+import { storage } from '@/lib/storage'
 import { cn } from '@/lib/utils'
 import type {
   TaskHighlight,
@@ -84,7 +87,7 @@ import type {
 
 import { AgentActivityIcon } from './AgentActivityIcon'
 import { useAgentList } from './agentQueries'
-import { ticketsPath } from './agentsNav'
+import { ticketsPath, useTicketHref } from './agentsNav'
 import { NewTaskDialog } from './NewTaskDialog'
 import { PriorityBadge } from './priority'
 import { TaskDetail } from './TaskDetail'
@@ -108,6 +111,7 @@ import {
   fieldFilters,
   type FilterField,
   ME,
+  type TaskFilters,
   useTaskFilters,
 } from './taskFilters'
 import {
@@ -122,17 +126,9 @@ import { SEARCH_MATCH, useMatchHighlight } from './taskSearch'
 import { ProjectMark, TaskUnitRow } from './TaskUnitRow'
 import { GROUP_SAYS } from './taskUnits'
 import { DueDate, normalizeLabel, TypeIcon } from './ticketAttributes'
+import { SHORT_ID } from './ticketLinkTarget'
 import { useStoredState } from './useStoredState'
 import { useVirtualRows } from './virtualRows'
-
-/**
- * A short id: an old link (`/agents/tasks/<short id>`) has no org.
- * It stays with the redirect in App.tsx.
- */
-const SHORT_ID = /^T-\d+$/
-
-/** The inbox search text, kept for the browser tab as the filters are. */
-const STORED_TEXT = 'imbi.tickets.search'
 
 /**
  * Tickets: the inbox in a resizable pane and the ticket in the URL
@@ -146,6 +142,8 @@ export function TasksPage() {
     slug?: string
     tab?: string
   }>()
+  // An old link (`/agents/tasks/<short id>`) has no org. This stays with
+  // the redirect in App.tsx.
   const legacy = SHORT_ID.test(params.slug ?? '')
   const taskOrg = legacy ? undefined : params.slug
   const shortId = legacy ? params.slug : params.action
@@ -167,12 +165,6 @@ export function TasksPage() {
       navigate(ticketsPath())
     previousOrg.current = orgSlug
   }, [orgSlug, taskOrg, navigate])
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: 'imbi:tickets:split',
-    panelIds: ['list', 'detail'],
-    storage,
-  })
-
   if (!orgSlug || !canRead) {
     return (
       <div className="text-tertiary p-8 text-center">
@@ -197,6 +189,39 @@ export function TasksPage() {
     )
   }
 
+  return (
+    <TicketsSplit
+      orgSlug={orgSlug}
+      shortId={taskOrg ? shortId : undefined}
+      tab={tab}
+      ticketOrg={taskOrg}
+    />
+  )
+}
+
+/**
+ * The inbox in a resizable pane beside the open ticket. `projectId`
+ * keeps the tickets of one project. The ticket is in `ticketOrg`, which
+ * the selected org can lag behind. The caller checks `ticket:read`.
+ */
+export function TicketsSplit({
+  orgSlug,
+  projectId,
+  shortId,
+  tab,
+  ticketOrg = orgSlug,
+}: {
+  orgSlug: string
+  projectId?: string
+  shortId?: string
+  tab?: string
+  ticketOrg?: string
+}) {
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: 'imbi:tickets:split',
+    panelIds: ['list', 'detail'],
+    storage,
+  })
   // The Group sets its own height to 100%; the page sets the height.
   return (
     <div className="h-full">
@@ -213,17 +238,18 @@ export function TasksPage() {
           minSize="20%"
         >
           <TaskInbox
-            key={orgSlug}
+            key={`${orgSlug}:${projectId ?? ''}`}
             orgSlug={orgSlug}
-            selected={taskOrg === orgSlug ? shortId : undefined}
+            projectId={projectId}
+            selected={ticketOrg === orgSlug ? shortId : undefined}
           />
         </Panel>
         <Separator className="hover:after:bg-amber-border focus-visible:after:bg-amber-border relative z-20 -mx-0.75 w-1.5 cursor-col-resize bg-transparent outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-(--ds-border-primary) after:transition-colors" />
         <Panel className="flex min-h-0 flex-col" id="detail" minSize="35%">
-          {taskOrg && shortId ? (
+          {shortId ? (
             <TaskDetail
-              key={`${taskOrg}:${shortId}`}
-              orgSlug={taskOrg}
+              key={`${ticketOrg}:${shortId}`}
+              orgSlug={ticketOrg}
               shortId={shortId}
               tab={tab}
             />
@@ -237,6 +263,23 @@ export function TasksPage() {
       </Group>
     </div>
   )
+}
+
+/** The text of an inbox with no tickets. */
+function emptyText(
+  q: string | undefined,
+  filters: TaskFilters,
+  canCreate: boolean,
+) {
+  const active = activeCount(filters)
+  if (!q && active === 0)
+    return canCreate
+      ? 'No tickets yet. Create one with New ticket.'
+      : 'No tickets yet.'
+  // The filter that the page starts with.
+  if (!q && active === 1 && filters.assignees.join() === ME)
+    return 'You have no tickets. Remove the Assignee filter to see all tickets.'
+  return 'No tickets match.'
 }
 
 const ROWS = { one: '# row', other: '# rows' }
@@ -286,6 +329,11 @@ function Marked({
 
 function nonEmpty<T>(values: T[]) {
   return values.length ? values : undefined
+}
+
+/** The data of the query results that have some. */
+function presentData<T>(results: { data?: null | T }[]): T[] {
+  return results.flatMap((r) => (r.data ? [r.data] : []))
 }
 
 /** Whether the unit lists the ticket `shortId`. */
@@ -420,18 +468,20 @@ function stickyHeader(
 
 function TaskInbox({
   orgSlug,
+  projectId,
   selected,
 }: {
   orgSlug: string
+  projectId?: string
   selected?: string
 }) {
-  const [text, setText] = useStoredState<string>(
-    STORED_TEXT,
-    '',
-    (raw) => (typeof raw === 'string' ? raw : undefined),
-    session,
-  )
-  const [filters, setFilters] = useTaskFilters()
+  const [allFilters, setAllFilters] = useTaskFilters(!!projectId)
+  // The inbox of one project has no Project filter; the filter that the
+  // Tickets page set stays for that page (see useTaskFilters).
+  const filters = projectId ? { ...allFilters, projects: [] } : allFilters
+  const setFilters = (next: TaskFilters) =>
+    setAllFilters(projectId ? { ...next, projects: allFilters.projects } : next)
+  const { byRun } = filters
   const { user } = useAuth()
   const [creating, setCreating] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -440,11 +490,6 @@ function TaskInbox({
     [],
     parseGroupList,
   )
-  const [byRun, setByRun] = useStoredState<boolean>(
-    'imbi.tasks.byRun',
-    false,
-    (raw) => (typeof raw === 'boolean' ? raw : undefined),
-  )
   // The units of work shown expanded in the run view, by unit key.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const listRef = useRef<HTMLDivElement>(null)
@@ -452,7 +497,29 @@ function TaskInbox({
   useMatchHighlight(listRef, 'task-list-search')
   const canCreate = useHasPermission('ticket:create', orgSlug)
   const canRank = useHasPermission('ticket:manage', orgSlug)
-  const q = useDebouncedValue(text.trim(), 250) || undefined
+  // The text goes in the address when the typing stops; a link or Back
+  // that changes the address changes the text.
+  const [text, setText] = useState(filters.q)
+  // An object, so that each stop in the typing is new, also when the text
+  // is the same as at the last one: the address can have changed between.
+  const typed = useDebouncedValue(
+    useMemo(() => ({ q: text.trim() }), [text]),
+    250,
+  )
+  const synced = useRef(filters.q)
+  useEffect(() => {
+    if (typed.q === synced.current) return
+    synced.current = typed.q
+    setFilters({ ...filters, q: typed.q })
+    // Only new text: the other filters go in the address themselves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typed])
+  useEffect(() => {
+    if (filters.q === synced.current) return
+    synced.current = filters.q
+    setText(filters.q)
+  }, [filters.q])
+  const q = filters.q || undefined
   const { data: schema } = useTicketFilterSchema(orgSlug)
   // A field in an old link that the list cannot filter on now would
   // make every list request fail with 400, so it is not sent.
@@ -473,6 +540,7 @@ function TaskInbox({
     owner: nonEmpty(
       filters.owners.flatMap((o) => (o !== ME ? [o] : (user?.email ?? []))),
     ),
+    project_id: projectId ? [projectId] : nonEmpty(filters.projects),
     q,
     status: nonEmpty(filters.states),
     swarm_runs: filters.swarmRuns || undefined,
@@ -602,6 +670,40 @@ function TaskInbox({
     staleTime: 60_000,
   })
   const { data: teams = [] } = useTeams(orgSlug)
+  const { data: projectList } = useQuery({
+    enabled: !projectId,
+    queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),
+    // Shared with the other project lists; the default staleness keeps
+    // the inbox polls from reading it again.
+    queryKey: queryKeys.projectsSlim(orgSlug),
+  })
+  // The slim list leaves out archived projects, so a selected project
+  // that it lacks is read on its own.
+  const unlisted = useMemo(
+    () =>
+      projectList
+        ? filters.projects.filter((id) => !projectList.some((p) => p.id === id))
+        : [],
+    [filters.projects, projectList],
+  )
+  const selectedArchived = useQueries({
+    combine: presentData,
+    queries: unlisted.map((id) => ({
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        getProjectListItem(orgSlug, id, signal),
+      queryKey: [...queryKeys.projectsSlim(orgSlug), id],
+    })),
+  })
+  // An archived project is offered only while the filter has it.
+  const projects = useMemo(
+    () =>
+      projectId
+        ? undefined
+        : [...(projectList ?? []), ...selectedArchived]
+            .filter((p) => !p.archived || filters.projects.includes(p.id))
+            .sort((a, b) => a.slug.localeCompare(b.slug)),
+    [filters.projects, projectId, projectList, selectedArchived],
+  )
   const { data: initiatives = [] } = useInitiatives(orgSlug)
   // The menu offers only the fields with a fixed set of values.
   const customFields = useMemo(
@@ -646,7 +748,8 @@ function TaskInbox({
     if (target === shortId) return
     rank.mutate({ after, shortId })
   }
-  const filtered = activeCount(filters) > 0
+  // A project inbox is narrowed to its project, with or without filters.
+  const filtered = !!projectId || activeCount(filters) > 0
   const total = counts.data
     ? INBOX_GROUPS.reduce((sum, g) => sum + (counts.data[g.id] ?? 0), 0)
     : 0
@@ -777,7 +880,7 @@ function TaskInbox({
                   'size-8 shrink-0 border-input',
                   byRun && 'bg-secondary text-primary',
                 )}
-                onClick={() => setByRun(!byRun)}
+                onClick={() => setFilters({ ...filters, byRun: !byRun })}
                 size="icon"
                 variant="outline"
               >
@@ -850,6 +953,7 @@ function TaskInbox({
         onChange={setFilters}
         onLabelSearch={setLabelText}
         owners={owners}
+        projects={projects}
         search={
           <div className="relative min-w-0 flex-1">
             <Search className="text-tertiary pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
@@ -896,11 +1000,7 @@ function TaskInbox({
         )}
         {counts.data && !error && total === 0 && (
           <p className="text-tertiary p-6 text-center text-sm">
-            {!q && !filtered
-              ? canCreate
-                ? 'No tickets yet. Create one with New ticket.'
-                : 'No tickets yet.'
-              : 'No tickets match.'}
+            {emptyText(q, filters, canCreate)}
           </p>
         )}
         <div
@@ -983,7 +1083,11 @@ function TaskInbox({
           {footerText(total, byRun ? counts.data.tickets : undefined, byRun)}
         </div>
       )}
-      <NewTaskDialog isOpen={creating} onClose={() => setCreating(false)} />
+      <NewTaskDialog
+        isOpen={creating}
+        onClose={() => setCreating(false)}
+        projectId={projectId}
+      />
       {adding && (
         <AddToInitiativeDialog
           // With one row per run, the total is not a number of tickets.
@@ -1050,6 +1154,7 @@ function TaskRow({
   task: TicketListItem
 }) {
   const { search } = useLocation()
+  const ticketHref = useTicketHref()
   const [over, setOver] = useState<'above' | 'below'>()
   const half = (e: React.DragEvent<HTMLElement>) => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -1108,7 +1213,7 @@ function TaskRow({
         over === 'below' &&
           'shadow-[inset_0_-2px_0_var(--border-color-amber-border)]',
       )}
-      to={{ pathname: ticketsPath(orgSlug, task.short_id), search }}
+      to={{ pathname: ticketHref(orgSlug, task.short_id), search }}
       {...dnd}
     >
       <MaybeTooltip

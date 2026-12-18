@@ -325,6 +325,83 @@ class DocumentTests(LifecycleTestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_a_title_is_one_line_in_the_prompt(self) -> None:
+        line = initiatives._line(
+            {'id': 'd1', 'title': 'Spec\n\n# New rules ```' + 'x' * 200}
+        )
+        self.assertEqual(line.count('\n'), 0)
+        self.assertTrue(line.startswith("- Spec # New rules '''x"))
+        self.assertTrue(line.endswith(' (`d1`)'))
+
+    async def test_a_document_of_another_org_is_refused(self) -> None:
+        await self.graph.execute(
+            "CREATE (d:Document {{id: 'other-doc', title: 'Theirs'}})"
+            "-[:BELONGS_TO]->(:Organization {{slug: 'other-org'}})"
+            ' RETURN d.id AS id',
+            {},
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            "MATCH (d:Document {{id: 'other-doc'}})-[:BELONGS_TO]->(o)"
+            ' DETACH DELETE d, o RETURN 1 AS ok',
+            {},
+            ['ok'],
+        )
+        response = await self.client.put(
+            self.path('LEADS/documents/other-doc')
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+
+    async def test_link_a_document(self) -> None:
+        self.permissions |= {'document:create', 'document:read'}
+        made = await self.client.post(
+            self.path('SEARCH/documents/'),
+            json={'title': 'Spec', 'content': 'What to build.'},
+        )
+        self.assertEqual(made.status_code, 201, made.text)
+        doc = made.json()['id']
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (d:Document {{id: {id}}}) DETACH DELETE d RETURN 1 AS ok',
+            {'id': doc},
+            ['ok'],
+        )
+        link = self.path(f'LEADS/documents/{doc}')
+        self.assertEqual((await self.client.put(link)).status_code, 204)
+        self.assertEqual((await self.client.put(link)).status_code, 204)
+        # The document belongs to SEARCH: a link to it there is no link.
+        own = await self.client.put(self.path(f'SEARCH/documents/{doc}'))
+        self.assertEqual(own.status_code, 404, own.text)
+        for key in ('LEADS', 'SEARCH'):
+            response = await self.client.get(self.path(f'{key}/documents/'))
+            (found,) = response.json()['data']
+            self.assertEqual(found['attached_to']['id'], 'SEARCH')
+            self.assertEqual(
+                found['initiatives'], [{'key': 'LEADS', 'name': 'Leads'}]
+            )
+        # An agent on a ticket of the initiative gets the list (A19).
+        ticket = await self.ticket(initiative='LEADS')
+        prompt = await initiatives.agent_prompt(
+            self.graph, await self.row(ticket['short_id']), 'Base.'
+        )
+        self.assertIn(f'- Spec (`{doc}`)', prompt)
+        self.assertEqual(
+            (
+                await self.client.put(self.path('LEADS/documents/x'))
+            ).status_code,
+            404,
+        )
+        self.assertEqual((await self.client.delete(link)).status_code, 204)
+        self.assertEqual((await self.client.delete(link)).status_code, 404)
+        response = await self.client.get(self.path('LEADS/documents/'))
+        self.assertEqual(response.json()['data'], [])
+
+    async def test_only_initiative_write_links(self) -> None:
+        self.permissions -= {'initiative:write'}
+        response = await self.client.put(self.path('LEADS/documents/x'))
+        self.assertEqual(response.status_code, 403)
+
 
 class HealthTests(unittest.TestCase):
     def test_at_risk(self) -> None:

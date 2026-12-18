@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { capabilityMeta } from '@/lib/capabilities'
 import { settingsPath } from '@/lib/nav'
@@ -42,7 +43,7 @@ export function PluginsManagement() {
 
   const [toDisable, setToDisable] = useState<null | PluginPackage>(null)
   const [hidden, setHidden] = useHiddenColumns('settings-plugins')
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
 
   const {
     data: plugins = [],

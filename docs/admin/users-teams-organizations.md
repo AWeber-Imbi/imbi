@@ -288,6 +288,8 @@ remove members.
    wait past an agent's response SLA. Empty uses the team slug. See
    [Slack](../slackbot/index.md#answer-a-ticket-that-needs-input).
 5. Click **Create Team**.
+6. Optional: open the team and set **Ticket key**, the start of the ids of
+   its tickets. See [Ticket ids](tickets.md#ticket-ids).
 
 ### Change the members of a team
 

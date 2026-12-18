@@ -36,6 +36,7 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildReplacePatch } from '@/lib/json-patch'
 import { queryKeys } from '@/lib/queryKeys'
@@ -63,7 +64,7 @@ export function MemberManagement() {
   const orgSlug = selectedOrganization?.slug ?? ''
   const canManage = useHasPermission('organization:members:manage', orgSlug)
   const queryClient = useQueryClient()
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [inviting, setInviting] = useState(false)
   const [hidden, setHidden] = useHiddenColumns('members')
 

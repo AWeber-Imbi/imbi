@@ -2,9 +2,9 @@
 
 An initiative is a named body of work that tickets belong to. A change
 needs the permission of each field that it changes: ``initiative:level``
-for the level, ``initiative:process`` for the guidance and the approval
-setting, and ``initiative:write`` for the rest. To change who holds the
-role that approves is also a change of the approval setting.
+for the level, ``initiative:process`` for the guidance, the stages, and
+the approval setting, and ``initiative:write`` for the rest. To change who
+holds a role that approves is also a change of the setting that names it.
 
 Every route needs the caller to be a member of the organization
 (``MEMBER_OF``): see :mod:`imbi.api.auth.organizations`.
@@ -20,11 +20,19 @@ from collections import abc
 import fastapi
 import pydantic
 
-from imbi.api import agent_refs, initiatives, swarms, teams, tickets
+from imbi.api import (
+    agent_refs,
+    initiatives,
+    merge_checks,
+    swarms,
+    teams,
+    tickets,
+)
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import projects
+from imbi.api.endpoints import teams as teams_api
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
-    conflict_on_unique_violation,
     fetch_or_404,
 )
 from imbi.api.endpoints._pagination import (
@@ -33,9 +41,10 @@ from imbi.api.endpoints._pagination import (
     encode_cursor,
 )
 from imbi.api.swarms import service as swarm_service
-from imbi.api.tickets import numbers, order
+from imbi.api.tickets import numbers, order, prefixes
+from imbi.api.tickets import stages as ticket_stages
 from imbi.api.tickets import store as ticket_store
-from imbi.common import graph, labels, models
+from imbi.common import graph, models
 from imbi.common import patch as json_patch
 
 OrgId = organizations.MemberOrgId
@@ -52,15 +61,23 @@ WriteAuth = typing.Annotated[
     fastapi.Depends(permissions.require_permission('initiative:write')),
 ]
 
-#: Ticket prefixes that are not the key of an initiative or a team.
-RESERVED_KEYS = frozenset({'T', 'SWARM', 'IMBI'})
-
 #: The permission that a change of a field needs. A field that is not
 #: here needs ``initiative:write``.
 FIELD_PERMISSIONS = {
     'level': 'initiative:level',
     'guidance': 'initiative:process',
     'approval': 'initiative:process',
+    'stages': 'initiative:process',
+    'record_only': 'initiative:process',
+}
+
+#: The fields that only a person can change: they say who approves.
+#: An approver agent reads the guidance.
+_PERSON_FIELDS = {
+    'approval': 'the approval setting',
+    'guidance': 'the guidance',
+    'stages': 'the stages',
+    'record_only': 'the setting that only records',
 }
 
 # --- Schemas -----------------------------------------------------------
@@ -123,19 +140,117 @@ class InitiativeApproval(pydantic.BaseModel):
     @pydantic.field_validator('role')
     @classmethod
     def _role(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if not (name := labels.normalize_label(value)):
-            raise ValueError('a role has no letter or digit')
-        return name
+        return None if value is None else tickets_api.label_names([value])[0]
+
+
+class StageHolder(pydantic.BaseModel):
+    """Who holds the ticket in a stage: an agent, a team, or the first of
+    the roles that a person has."""
+
+    agent: _Slug | None = pydantic.Field(
+        default=None, description='The slug of an agent of the org.'
+    )
+    team: _Slug | None = pydantic.Field(
+        default=None,
+        description='The slug of a team of the org. Any member can take the '
+        'ticket.',
+    )
+    roles: typing.Annotated[
+        list[str], pydantic.AfterValidator(tickets_api.label_names)
+    ] = pydantic.Field(
+        default_factory=list[str],
+        max_length=20,
+        description='Roles of the ticket or the initiative, in order.',
+    )
+
+
+class InitiativeStage(pydantic.BaseModel):
+    """A stage of the process of an initiative (ADR 0039)."""
+
+    stage: str = pydantic.Field(
+        max_length=50,
+        pattern=r'^[a-z0-9][a-z0-9_-]*$',
+        description='The value of the ``stage`` custom field of a ticket.',
+    )
+    instructions: _Text = pydantic.Field(
+        default='',
+        max_length=10_000,
+        description='What the holder must do.',
+    )
+    exit: typing.Literal['finished', 'decision', 'fact'] = pydantic.Field(
+        default='finished',
+        description='``finished``: the ticket moves on when its holder '
+        'reports that the work is done. ``decision``: it moves on when the '
+        'approver says yes. ``fact``: it moves on when Imbi sees ``fact``.',
+    )
+    fact: ticket_stages.Fact | None = pydantic.Field(
+        default=None,
+        description='For ``fact``: what is true for every pull request of '
+        'the ticket and its subtickets. A project that does not deploy is '
+        'done when it releases, and one that does not release when the '
+        'pull request merges.',
+    )
+    environment: _Slug | None = pydantic.Field(
+        default=None,
+        description='For the fact ``deployed``: the slug of an environment '
+        'of the org.',
+    )
+    holder: StageHolder = pydantic.Field(
+        default_factory=StageHolder,
+        description='For ``finished`` and ``fact``. The approver holds the '
+        'ticket of a decision. With no holder, the owner has the ticket '
+        'while it waits for a fact.',
+    )
+    approver: InitiativeApproval = pydantic.Field(
+        default_factory=InitiativeApproval,
+        description='For ``decision``. Neither an agent nor a role: the '
+        'ticket moves on at once.',
+    )
+    on_no: str | None = pydantic.Field(
+        default=None,
+        description='For ``decision``: the earlier stage that a ticket goes '
+        'to after a no. ``null``: it closes.',
+    )
+
+    @pydantic.model_validator(mode='after')
+    def _exit(self) -> typing.Self:
+        holders = sum(
+            map(bool, (self.holder.agent, self.holder.team, self.holder.roles))
+        )
+        if self.exit == 'decision':
+            if holders:
+                raise ValueError('the approver holds a decision')
+        elif holders > 1 or (not holders and self.exit == 'finished'):
+            raise ValueError('the holder is an agent, a team, or roles')
+        elif self.on_no or any(self.approver.model_dump().values()):
+            raise ValueError('only a decision has an approver and on_no')
+        if (self.exit == 'fact') != (self.fact is not None):
+            raise ValueError('only the exit fact has a fact')
+        if (self.fact == 'deployed') != (self.environment is not None):
+            raise ValueError('only the fact deployed has an environment')
+        return self
+
+
+def _table(table: list[InitiativeStage]) -> list[InitiativeStage]:
+    seen: set[str] = set()
+    for stage in table:
+        if stage.stage in seen:
+            raise ValueError(f'the stage {stage.stage!r} is there twice')
+        if stage.on_no and stage.on_no not in seen:
+            raise ValueError(f'on_no of {stage.stage!r} is no earlier stage')
+        seen.add(stage.stage)
+    workers = {stage.holder.agent for stage in table} - {None}
+    for stage in table:
+        if stage.approver.agent in workers:
+            raise ValueError(
+                f'the agent {stage.approver.agent!r} cannot approve its own '
+                'work'
+            )
+    return table
 
 
 class InitiativeWrite(pydantic.BaseModel):
-    key: str = pydantic.Field(
-        pattern=r'^[A-Za-z][A-Za-z0-9]{1,9}$',
-        description='The short key, for example ``CSLEAD``: 2 to 10 '
-        'letters and digits. Unique in the org.',
-    )
+    key: prefixes.Key
     name: _Text = pydantic.Field(min_length=1, max_length=200)
     description: _Text = pydantic.Field(
         default='', max_length=tickets_api.MAX_TEXT_LENGTH
@@ -163,14 +278,19 @@ class InitiativeWrite(pydantic.BaseModel):
     approval: InitiativeApproval = pydantic.Field(
         default_factory=InitiativeApproval
     )
-
-    @pydantic.field_validator('key')
-    @classmethod
-    def _upper(cls, value: str) -> str:
-        value = value.upper()
-        if value in RESERVED_KEYS:
-            raise ValueError(f'{value} is a reserved key')
-        return value
+    stages: typing.Annotated[
+        list[InitiativeStage], pydantic.AfterValidator(_table)
+    ] = pydantic.Field(
+        default_factory=list[InitiativeStage],
+        max_length=ticket_stages.MAX_STAGES,
+        description='The stages of the process, in order. Empty: the '
+        'tickets follow no process.',
+    )
+    record_only: bool = pydantic.Field(
+        default=False,
+        description='Imbi does not use the stages. It only records in the '
+        'activity of each ticket where a fact would move it.',
+    )
 
     @pydantic.field_validator('name')
     @classmethod
@@ -383,11 +503,33 @@ class _Refs(typing.NamedTuple):
 
 
 def _refs(values: Row) -> _Refs:
-    assignees, approver = values['assignees'], values['approval']['agent']
+    assignees, process = values['assignees'], _process_refs(values)
     return _Refs(
-        set(assignees['teams']),
+        {*assignees['teams'], *process.teams},
         {*assignees['people'], *values['roles'].values()},
-        {*assignees['agents'], *([approver] if approver else [])},
+        {*assignees['agents'], *process.agents},
+    )
+
+
+def _environments(values: Row) -> set[str]:
+    """The environments that the stages wait for."""
+    table: list[Row] = values.get('stages') or []
+    return {env for s in table if (env := s.get('environment'))}
+
+
+def _process_refs(values: Row) -> _Refs:
+    """The teams and the agents that the approval setting and the stages
+    name."""
+    table = values['stages']
+    return _Refs(
+        {s['holder']['team'] for s in table} - {None},
+        set(),
+        {
+            values['approval']['agent'],
+            *(s['holder']['agent'] for s in table),
+            *(s['approver']['agent'] for s in table),
+        }
+        - {None},
     )
 
 
@@ -395,9 +537,9 @@ def _new_refs(values: Row, current: Row) -> _Refs:
     """The teams, people, and agents that a field of ``values`` names and
     the same field of ``current`` does not."""
     new, old = values['assignees'], current['assignees']
-    approver = values['approval']['agent']
+    process, was = _process_refs(values), _process_refs(current)
     return _Refs(
-        set(new['teams']) - set(old['teams']),
+        (set(new['teams']) - set(old['teams'])) | (process.teams - was.teams),
         {
             *(set(new['people']) - set(old['people'])),
             *(
@@ -406,14 +548,8 @@ def _new_refs(values: Row, current: Row) -> _Refs:
                 if current['roles'].get(role) != person
             ),
         },
-        {
-            *(set(new['agents']) - set(old['agents'])),
-            *(
-                [approver]
-                if approver and approver != current['approval']['agent']
-                else []
-            ),
-        },
+        (set(new['agents']) - set(old['agents']))
+        | (process.agents - was.agents),
     )
 
 
@@ -426,6 +562,9 @@ def _renamed(
     def swap(names: list[str], to: dict[str, str]) -> list[str]:
         return list(dict.fromkeys(to.get(name, name) for name in names))
 
+    def rename(name: str | None, to: dict[str, str]) -> str | None:
+        return name and to.get(name, name)
+
     assignees, approval = values['assignees'], values['approval']
     return {
         **values,
@@ -436,8 +575,23 @@ def _renamed(
         },
         'approval': {
             **approval,
-            'agent': agent_names.get(approval['agent'], approval['agent']),
+            'agent': rename(approval['agent'], agent_names),
         },
+        'stages': [
+            {
+                **stage,
+                'holder': {
+                    **stage['holder'],
+                    'agent': rename(stage['holder']['agent'], agent_names),
+                    'team': rename(stage['holder']['team'], team_names),
+                },
+                'approver': {
+                    **stage['approver'],
+                    'agent': rename(stage['approver']['agent'], agent_names),
+                },
+            }
+            for stage in values['stages']
+        ],
     }
 
 
@@ -475,10 +629,16 @@ async def _values(
     the id of a team or an agent that was deleted, or a person who left.
 
     Raises:
-        422: A team, a person, or an agent is not in the org.
+        422: A team, a person, an agent, or an environment is not in the
+            org.
 
     """
     values = data.model_dump()
+    environments = _environments(values) - _environments(current or {})
+    if environments:
+        await projects._validate_env_slugs(  # pyright: ignore[reportPrivateUsage]
+            db, org_slug, sorted(environments)
+        )
     wanted = _refs(values)
     new = _new_refs(values, current) if current else wanted
     team_ids, agent_ids, _ = await asyncio.gather(
@@ -495,12 +655,8 @@ async def _values(
     return _renamed(values, team_ids, agent_ids)
 
 
-def _holds(auth: permissions.AuthContext, needed: str) -> bool:
-    return auth.is_admin or permissions.holds(needed, auth.permissions)
-
-
 def _require(auth: permissions.AuthContext, needed: str, changed: str) -> None:
-    if not _holds(auth, needed):
+    if not tickets_api.holds(auth, needed):
         raise fastapi.HTTPException(
             status_code=403, detail=f'A change of {changed} needs {needed}'
         )
@@ -512,12 +668,12 @@ def _authorize(
     """Raise 403 unless the caller can change each of ``fields``."""
     for field in sorted(fields):
         _require(auth, FIELD_PERMISSIONS.get(field, 'initiative:write'), field)
-    # A limit on agents (ADR 0040).
-    if 'approval' in fields and auth.user is None:
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Only a person can change the approval setting',
-        )
+    # Limits on agents (ADR 0039, ADR 0040).
+    for field, name in _PERSON_FIELDS.items():
+        if field in fields and auth.user is None:
+            raise fastapi.HTTPException(
+                status_code=403, detail=f'Only a person can change {name}'
+            )
 
 
 def _actor(auth: permissions.AuthContext) -> initiatives.Actor:
@@ -534,12 +690,6 @@ def _changes(
         for field, value in after.items()
         if before.get(field) != value
     }
-
-
-def _conflict(key: str) -> typing.ContextManager[None]:
-    return conflict_on_unique_violation(
-        f'The key {key} is in use in the organization'
-    )
 
 
 async def _initiative(db: graph.Graph, org_id: str, key: str) -> Row:
@@ -588,9 +738,10 @@ async def create_initiative(
 
     Raises:
         403: The level is not ``medium`` and the caller does not have
-            ``initiative:level``, or there is guidance or an approval
-            setting and the caller does not have ``initiative:process``.
-            Or the caller is not a person and sets the approval.
+            ``initiative:level``, or there is guidance, a stage, or an
+            approval setting and the caller does not have
+            ``initiative:process``. Or the caller is not a person and sets
+            the approval or the stages.
         409: The key is in use.
         422: A team, a person, or an agent is not in the org.
 
@@ -600,7 +751,7 @@ async def create_initiative(
         data.model_dump(exclude_defaults=True).keys() & FIELD_PERMISSIONS,
     )
     values = await _values(db, org_slug, org_id, data)
-    with _conflict(data.key):
+    with teams_api.key_conflicts(data.key):
         await initiatives.create(
             db,
             org_id,
@@ -679,7 +830,7 @@ async def get_initiative_numbers(
         done = await numbers.done_by_day(conn, org_id, row['id'], days)
         costs = (
             await numbers.costs(conn, org_id, row['id'])
-            if _holds(auth, 'ticket:read')
+            if tickets_api.holds(auth, 'ticket:read')
             else None
         )
         tickets = await numbers.tickets_in_stages(conn, org_id, row['id'])
@@ -726,6 +877,22 @@ async def get_initiative_numbers(
     )
 
 
+@initiatives_router.get('/{key}/merge-checks')
+async def list_initiative_merge_checks(
+    org_slug: str, org_id: OrgId, key: str, db: graph.Pool, _: ReadAuth
+) -> list[merge_checks.MergeCheck]:
+    """Return the projects with an open pull request of the initiative
+    that a gate before the merge covers, and what is wrong with the
+    check in each repository.
+
+    Raises:
+        404: No such initiative.
+
+    """
+    row = await _initiative(db, org_id, key)
+    return await merge_checks.of_initiative(db, org_slug, org_id, row['id'])
+
+
 @initiatives_router.get('/{key}')
 async def get_initiative(
     org_id: OrgId, key: str, db: graph.Pool, _: ReadAuth
@@ -746,21 +913,28 @@ async def patch_initiative(
     key: str,
     operations: list[json_patch.PatchOperation],
     db: graph.Pool,
+    store: tickets.Store,
     auth: ReadAuth,
 ) -> Initiative:
     """Change an initiative with JSON Patch (RFC 6902).
 
-    The level needs ``initiative:level``, the guidance and the approval
-    setting need ``initiative:process``, and each other field needs
-    ``initiative:write``. To change who holds the role that approves
-    needs both, and a person.
+    The level needs ``initiative:level``, the guidance, the stages, and the
+    approval setting need ``initiative:process``, and each other field
+    needs ``initiative:write``. To change who holds a role that approves
+    needs both, and a person. Only a person changes the stages and the
+    approval setting.
+
+    After a change of the stages, each open ticket keeps its stage. When
+    its stage is gone, it goes to the nearest earlier one, or to the first
+    stage when there is none. A ticket that waits for an approver who
+    changed goes to the new one.
 
     Raises:
         400: The patch or its result is not valid.
         403: The caller cannot change one of the fields.
         404: No such initiative.
-        409: The key is in use, or the initiative changed during the
-            request.
+        409: The key is in use, tickets use the key that the initiative
+            has, or the initiative changed during the request.
         422: A ``test`` operation failed, or a team, a person, or an
             agent is not in the org.
 
@@ -783,14 +957,20 @@ async def patch_initiative(
     if not changes:
         return current
     fields = set(changes)
-    approver = data.approval.role
-    if approver and current.roles.get(approver) != data.roles.get(approver):
-        # Else a caller with only initiative:write could take the role
-        # and approve.
+    # Else a caller with only initiative:write could take the role and
+    # approve.
+    moved = {
+        role
+        for role in current.roles.keys() | data.roles.keys()
+        if current.roles.get(role) != data.roles.get(role)
+    }
+    if data.approval.role in moved:
         fields.add('approval')
+    if moved & {stage.approver.role for stage in data.stages}:
+        fields.add('stages')
     _authorize(auth, fields)
     values = await _values(db, org_slug, org_id, data, row)
-    with _conflict(data.key):
+    with teams_api.key_conflicts(data.key):
         updated = await initiatives.update(
             db,
             row,
@@ -800,6 +980,10 @@ async def patch_initiative(
         )
     if updated is None:
         raise _changed_meanwhile()
+    if fields & {'stages', 'record_only'}:
+        await store.restage(
+            org_id, row['id'], row, tickets_api.request_actor(auth)
+        )
     return await _response(db, org_id, data.key)
 
 

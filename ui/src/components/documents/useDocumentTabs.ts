@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { useStoredState } from '@/components/agents/useStoredState'
+import { lastSearch } from '@/lib/lastSearch'
 import type { Document } from '@/types'
 
 import { documentTitle } from './documentsHelpers'
@@ -63,7 +64,11 @@ export function useDocumentTabs(
 
   const select = useCallback(
     (id: null | string) =>
-      navigate(id ? `/documents/${encodeURIComponent(id)}` : '/documents'),
+      navigate(
+        id
+          ? `/documents/${encodeURIComponent(id)}`
+          : `/documents${lastSearch('/documents')}`,
+      ),
     [navigate],
   )
 

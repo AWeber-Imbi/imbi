@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode } from 'react'
 
 import {
   useMutation,
@@ -30,6 +30,7 @@ import {
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
@@ -111,8 +112,12 @@ function ScheduledJobsList() {
   const { user } = useAuth()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const queryClient = useQueryClient()
-  const [filter, setFilter] = useState<Filter>('all')
-  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useUrlParam<Filter>(
+    'show',
+    'all',
+    FILTERS.map(([key]) => key),
+  )
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('schedules', ['calls'])
 
   // A platform admin also sees the system jobs, which have no organization.

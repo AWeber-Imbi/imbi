@@ -41,7 +41,6 @@ from pydantic import json_schema
 from imbi.api import (
     blueprint_attributes,
     blueprint_sections,
-    blueprint_values,
     initiatives,
     storage,
     teams,
@@ -58,7 +57,14 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.api.llm import prompted
 from imbi.api.llm.dependencies import InjectAnthropicClient
-from imbi.api.tickets import code_channel, custom_fields, handoffs, order
+from imbi.api.tickets import (
+    code_channel,
+    custom_fields,
+    handoffs,
+    order,
+    owners,
+    stages,
+)
 from imbi.api.tickets.store import (
     MAX_LABEL_LENGTH,
     MAX_PROGRESS_NOTE_LENGTH,
@@ -152,7 +158,7 @@ def _checked(names: list[str]) -> list[str]:
     return names
 
 
-def _labels(values: list[str]) -> list[str]:
+def label_names(values: list[str]) -> list[str]:
     """Return the normalized labels without repeats, in order."""
     return _checked(normalize_labels(values))
 
@@ -169,7 +175,7 @@ def _roles[V](values: dict[str, V]) -> dict[str, V]:
 Labels = typing.Annotated[
     list[str],
     pydantic.Field(max_length=20),
-    pydantic.AfterValidator(_labels),
+    pydantic.AfterValidator(label_names),
 ]
 
 #: The people in named roles, ``{role: email}``. Role names are
@@ -697,10 +703,24 @@ class TicketUnit(pydantic.BaseModel):
     truncated: bool = False
 
 
+class TicketWorkflowRun(pydantic.BaseModel):
+    """The workflow run that made a ticket."""
+
+    id: uuid.UUID
+    workflow_slug: str
+    workflow_name: str
+
+
 class AgentTaskDetail(AgentTaskResponse):
     #: What the agent does now; ``null`` for a person ticket or a
     #: ticket that is not active.
     agent_activity: AgentActivity | None = None
+    #: The run whose agent or ``create_ticket`` step made the ticket.
+    #: Only the route of one ticket sets it.
+    workflow_run: TicketWorkflowRun | None = None
+    #: The gates of its process that a fact moved it past. It gets their
+    #: decisions before it closes (ADR 0039).
+    skipped_gates: list[str] | None = None
 
 
 class AgentTaskListItem(AgentTaskDetail):
@@ -1124,6 +1144,40 @@ class TicketParentSet(pydantic.BaseModel):
     )
 
 
+class TicketStageSet(pydantic.BaseModel):
+    """A move of a ticket to another stage of its process."""
+
+    stage: str = pydantic.Field(min_length=1, max_length=50)
+    note: str | None = pydantic.Field(
+        default=None,
+        max_length=MAX_TEXT_LENGTH,
+        description='Why, for the new holder of the ticket.',
+    )
+
+
+class TicketDecision(pydantic.BaseModel):
+    """The answer of an approver."""
+
+    stage: str = pydantic.Field(
+        min_length=1,
+        max_length=50,
+        description='The stage that the person decides.',
+    )
+    decision: stages.Decision
+    note: str | None = pydantic.Field(
+        default=None,
+        max_length=MAX_TEXT_LENGTH,
+        description='Why, for the new holder of the ticket.',
+    )
+
+
+class TicketOverride(pydantic.BaseModel):
+    """A yes of an administrator in place of the approver."""
+
+    stage: str = pydantic.Field(min_length=1, max_length=50)
+    reason: str = pydantic.Field(min_length=1, max_length=MAX_TEXT_LENGTH)
+
+
 class TicketInitiativeSet(pydantic.BaseModel):
     """The new initiative of a ticket."""
 
@@ -1227,9 +1281,15 @@ RETURN o.slug AS org, w.created_by AS created_by
 """
 
 _OWNER_QUERY: typing.LiteralString = """
-MATCH (u:User {{email: {email}}})
+MATCH (u:User {{email: {owner}}})
       -[:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
 RETURN u.is_admin AS is_admin, u.is_active AS is_active
+"""
+
+_ACCOUNT_OWNER_QUERY: typing.LiteralString = """
+MATCH (s:ServiceAccount {{slug: {owner}}})
+      -[:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
+RETURN false AS is_admin, s.is_active AS is_active
 """
 
 # --- Helpers -----------------------------------------------------------
@@ -1621,10 +1681,24 @@ async def _set_control(
 
 
 @contextlib.contextmanager
+def process_errors() -> abc.Generator[None]:
+    """Map the refusals of the process of a ticket to HTTP errors."""
+    try:
+        yield
+    except stages.StageUnknown as e:
+        raise _invalid('stage_unknown', str(e)) from e
+    except stages.GateOpen as e:
+        raise _conflict('gate_open', str(e)) from e
+    except stages.StageRefused as e:
+        raise _conflict('stage_refused', str(e)) from e
+
+
+@contextlib.contextmanager
 def write_errors(short_id: str) -> abc.Generator[None]:
     """Map the errors of a change to an agent ticket to HTTP errors."""
     try:
-        yield
+        with process_errors():
+            yield
     except tickets.TaskNotFound as e:
         raise fastapi.HTTPException(
             status_code=404, detail=f'Task {short_id!r} not found'
@@ -1646,13 +1720,16 @@ def write_errors(short_id: str) -> abc.Generator[None]:
         ) from e
 
 
-async def may_create(db: graph.Graph, org_slug: str, email: str) -> bool:
-    """Return whether the person can make agent tasks in the org.
+async def may_create(db: graph.Graph, org_slug: str, owner: str) -> bool:
+    """Return whether the owner of a ticket can make agent tasks in the
+    org.
 
-    The person must be an active member of the org, and an admin or a
-    holder of ``ticket:create``, as for a create of their own.
+    A person must be an active member of the org, and an admin or a
+    holder of ``ticket:create``, as for a create of their own. The
+    service account of an agent (a slug, not an email) must be an active
+    member that holds ``ticket:create``.
     """
-    return await _may(db, org_slug, email, 'ticket:create')
+    return await _may(db, org_slug, owner, 'ticket:create')
 
 
 async def may_read(db: graph.Graph, org_slug: str, email: str) -> bool:
@@ -1662,11 +1739,16 @@ async def may_read(db: graph.Graph, org_slug: str, email: str) -> bool:
 
 
 async def _may(
-    db: graph.Graph, org_slug: str, email: str, permission: str
+    db: graph.Graph, org_slug: str, owner: str, permission: str
 ) -> bool:
+    query: typing.LiteralString = _ACCOUNT_OWNER_QUERY
+    label: common_permissions.PrincipalLabel = 'ServiceAccount'
+    prop: common_permissions.PrincipalMatchProp = 'slug'
+    if owners.is_person(owner):
+        query, label, prop = _OWNER_QUERY, 'User', 'email'
     records = await db.execute(
-        _OWNER_QUERY,
-        {'email': email, 'org_slug': org_slug},
+        query,
+        {'owner': owner, 'org_slug': org_slug},
         ['is_admin', 'is_active'],
     )
     if not records or graph.parse_agtype(records[0]['is_active']) is False:
@@ -1676,7 +1758,7 @@ async def _may(
     return common_permissions.holds(
         permission,
         await common_permissions.load_principal_permissions(
-            db, 'User', 'email', email, org_slug=org_slug
+            db, label, prop, owner, org_slug=org_slug
         ),
     )
 
@@ -1874,7 +1956,8 @@ def _adds_teams(endpoint: abc.Callable[..., typing.Any]) -> typing.Any:
 def initiative_errors() -> abc.Generator[None]:
     """Map the errors of the initiative of a ticket to HTTP errors."""
     try:
-        yield
+        with process_errors():
+            yield
     except tickets.InitiativeNotFound as e:
         raise _invalid(
             'initiative_not_found', f'Initiative {str(e)!r} is not in the org'
@@ -2193,12 +2276,22 @@ async def make_task(
         tickets.ParentNotFound: ``parent`` is not in the org.
 
     """
+    process = tickets.follows_process(
+        origin.kind, origin.record
+    ) and await store.has_process(
+        org_id, initiative=data.initiative, parent=parent
+    )
     projects, _, team, values = await asyncio.gather(
         project_slugs(db, org_slug, data.project_ids),
         role_members(db, org_slug, data.roles),
         team_id(db, org_id, data.team),
         custom_fields.for_new(
-            db, data.type, data.priority, data.labels, data.custom_fields
+            db,
+            data.type,
+            data.priority,
+            data.labels,
+            data.custom_fields,
+            process=process,
         ),
     )
     if data.assignee_kind == 'person':
@@ -2210,40 +2303,46 @@ async def make_task(
     budget = assignee.budget
     agent_version = assignee.agent_version
     prompt_version = assignee.prompt_version
+    task = tickets.NewTask(
+        organization_id=org_id,
+        agent_id=assignee.agent_id,
+        agent_version=agent_version,
+        prompt_version=prompt_version,
+        service_account_id=assignee.service_account_id,
+        projects=projects,
+        title=data.title,
+        description=data.description,
+        origin_kind=origin.kind,
+        origin_id=origin.id,
+        origin=origin.record,
+        idempotency_key=key,
+        owner=owner,
+        budget=budget,
+        output_schema=output_schema,
+        parent=parent,
+        initiative=data.initiative,
+        priority=data.priority,
+        assignee_kind=data.assignee_kind,
+        assignee=data.assignee,
+        requires=[(r.short_id.upper(), r.gates) for r in data.requires],
+        type=data.type,
+        due_date=data.due_date,
+        labels=data.labels,
+        roles=data.roles,
+        team_id=team,
+        custom_fields=values,
+    )
+    if team is None and data.initiative is None and task.for_people:
+        task = dataclasses.replace(
+            task,
+            project_team_id=await teams.only_owner(
+                db, org_id, [id_ for id_, _ in projects]
+            ),
+        )
     try:
         with initiative_errors():
             return await store.create(
-                tickets.NewTask(
-                    organization_id=org_id,
-                    agent_id=assignee.agent_id,
-                    agent_version=agent_version,
-                    prompt_version=prompt_version,
-                    service_account_id=assignee.service_account_id,
-                    projects=projects,
-                    title=data.title,
-                    description=data.description,
-                    origin_kind=origin.kind,
-                    origin_id=origin.id,
-                    origin=origin.record,
-                    idempotency_key=key,
-                    owner=owner,
-                    budget=budget,
-                    output_schema=output_schema,
-                    parent=parent,
-                    initiative=data.initiative,
-                    priority=data.priority,
-                    assignee_kind=data.assignee_kind,
-                    assignee=data.assignee,
-                    requires=[
-                        (r.short_id.upper(), r.gates) for r in data.requires
-                    ],
-                    type=data.type,
-                    due_date=data.due_date,
-                    labels=data.labels,
-                    roles=data.roles,
-                    team_id=team,
-                    custom_fields=values,
-                ),
+                task,
                 actor,
                 {
                     'title': data.title,
@@ -2311,6 +2410,12 @@ async def _ticket_filters(
         fastapi.Query(description='The keys of initiatives.'),
     ] = None,
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    project_id: typing.Annotated[
+        list[str] | None,
+        fastapi.Query(
+            description='The ids of projects the tickets are associated with.'
+        ),
+    ] = None,
     filters: CustomFieldFilters = None,
     mine: bool = False,
     involved: bool = False,
@@ -2343,6 +2448,7 @@ async def _ticket_filters(
             'labels': label,
             'team_ids': team_ids,
             'initiatives': initiative,
+            'project_ids': project_id,
             'custom_fields': custom,
             'swarm_runs': swarm_runs,
         },
@@ -2495,7 +2601,9 @@ async def add_tickets_to_initiative(
         400: A custom field filter is not valid.
         403: The caller is not a member of the org.
         404: No such organization.
-        409: ``initiative_closed``.
+        409: ``initiative_closed``, or ``gate_open``: a ticket would leave
+            a process before its approval, and the caller has no
+            ``initiative:process``.
         422: ``initiative_not_found``, ``filter_required`` (no filter
             is given), or ``too_many_tickets``.
 
@@ -2509,7 +2617,11 @@ async def add_tickets_to_initiative(
         )
     with initiative_errors():
         moved, skipped = await store.add_to_initiative(
-            org_id, data.initiative, request_actor(auth), **filters.search
+            org_id,
+            data.initiative,
+            request_actor(auth),
+            skip_gates=_skips_gates(auth),
+            **filters.search,
         )
     return {'moved': moved, 'skipped': skipped}
 
@@ -2854,13 +2966,17 @@ async def read_ticket_feed(
 
 @tickets_router.get('/{short_id}', response_model=AgentTaskDetail)
 async def get_agent_task(
-    task: ReadableTask, store: tickets.Store
+    org_id: OrgId, task: ReadableTask, store: tickets.Store
 ) -> dict[str, typing.Any]:
-    """Get a task by its short id (``T-<n>``).
+    """Get a task by its short id (``T-12``).
 
     The service account of the task's agent can read its own task.
     """
-    return {**task, 'agent_activity': await store.agent_activity(task['id'])}
+    return {
+        **task,
+        'agent_activity': await store.agent_activity(task['id']),
+        'workflow_run': await store.workflow_run(org_id, task),
+    }
 
 
 @tickets_router.get(
@@ -3247,7 +3363,8 @@ async def set_ticket_status(
     ``in_progress`` -> ``blocked`` (with a ``reason``) and back;
     ``closed`` with an ``outcome`` from every status. A ``held`` ticket
     opens when its gating prerequisites are done. The assignee makes
-    these changes; other people need ``ticket:manage``.
+    these changes; other people need ``ticket:manage``. In a process, a
+    close as done moves the ticket to its next stage.
 
     Raises:
         403: The caller is not a person, or is not the assignee and has
@@ -3255,7 +3372,8 @@ async def set_ticket_status(
         404: No such task.
         409: The task is closed (``Task ... is closed``), is an agent
             ticket (``agent_ticket``), or cannot move from its status
-            (``transition_invalid``).
+            (``transition_invalid``). It waits for an approver
+            (``gate_open``).
 
     """
     user = auth.require_user
@@ -3263,14 +3381,15 @@ async def set_ticket_status(
     if (task['assignee'] or '').lower() != user.email.lower():
         await _require_manage(auth)
     try:
-        return await store.set_person_status(
-            org_id,
-            task['short_id'],
-            data.status,
-            request_actor(auth),
-            outcome=data.outcome,
-            reason=data.reason,
-        )
+        with process_errors():
+            return await store.set_person_status(
+                org_id,
+                task['short_id'],
+                data.status,
+                request_actor(auth),
+                outcome=data.outcome,
+                reason=data.reason,
+            )
     except tickets.TaskClosed as e:
         raise fastapi.HTTPException(
             status_code=409, detail=f'Task {short_id!r} is closed'
@@ -3325,9 +3444,11 @@ async def hand_off_ticket(
         409: The task is closed, is an agent ticket and goes to an agent
             (``agent_ticket``), has an open session (``session_open``),
             has a pinned chain (``chain_pinned``), or a cancel is not
-            done yet. The agent is disabled. Another person took the
-            unassigned ticket first, or ``only_unassigned`` is true and
-            the ticket has an assignee (``ticket_changed``).
+            done yet. It waits for an approver, and the request names
+            somebody else (``gate_open``). The agent is disabled.
+            Another person took the unassigned ticket first, or
+            ``only_unassigned`` is true and the ticket has an assignee
+            (``ticket_changed``).
         422: The agent or the person is not in the org.
 
     """
@@ -3344,6 +3465,11 @@ async def hand_off_ticket(
             check = _unassigned
     if data.assignee_kind == 'agent' == task['assignee_kind']:
         raise _agent_ticket(short_id)
+    if data.return_step and not owners.is_person(task['owner']):
+        raise _unprocessable(
+            'return_step needs an owner who is a person; the service '
+            f'account of an agent owns {short_id!r}'
+        )
     if data.assignee_kind == 'person':
         to = await person_assignee(db, org_slug, data.assignee)
     else:
@@ -3368,17 +3494,36 @@ async def hand_off_ticket(
     except tickets.WrongAssigneeKind as e:
         raise _agent_ticket(short_id) from e
     except tickets.SessionOpen as e:
-        raise _conflict(
-            'session_open',
-            f'Task {short_id!r} has an open session; pause it and hand it '
-            'off when the session closes',
-        ) from e
+        raise _session_open(short_id) from e
     except tickets.ChainPinned as e:
         raise _conflict(
             'chain_pinned',
             f'A runner holds the chain of task {short_id!r}; hand it off '
             'when the runner lets it go',
         ) from e
+
+
+def _ticket_changed(short_id: str) -> fastapi.HTTPException:
+    return _conflict(
+        'ticket_changed',
+        f'The owner or the assignee of task {short_id!r} changed; '
+        'read it again',
+    )
+
+
+def _chain_pinned(short_id: str) -> fastapi.HTTPException:
+    return _conflict(
+        'chain_pinned',
+        f'A runner works task {short_id!r} now; try again later',
+    )
+
+
+def _session_open(short_id: str) -> fastapi.HTTPException:
+    return _conflict(
+        'session_open',
+        f'Task {short_id!r} has an open session; pause it and hand it '
+        'off when the session closes',
+    )
 
 
 def _picks_up(
@@ -3402,11 +3547,14 @@ def _picks_up(
 _TEXT_FIELDS = frozenset({'title', 'description'})
 
 
+def holds(auth: permissions.AuthContext, needed: str) -> bool:
+    """Whether the caller has the permission."""
+    return auth.is_admin or common_permissions.holds(needed, auth.permissions)
+
+
 def _manages(auth: permissions.AuthContext) -> bool:
     """Whether the caller has ``ticket:manage``."""
-    return auth.is_admin or common_permissions.holds(
-        'ticket:manage', auth.permissions
-    )
+    return holds(auth, 'ticket:manage')
 
 
 def _is_party(
@@ -3526,6 +3674,154 @@ async def reopen_ticket(
         raise _conflict(e.reason, str(e)) from e
 
 
+@tickets_router.post('/{short_id}/stage', response_model=AgentTaskResponse)
+async def move_ticket_stage(
+    org_id: OrgId,
+    short_id: str,
+    data: TicketStageSet,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> dict[str, typing.Any]:
+    """Move a ticket to another stage of its process (ADR 0039).
+
+    The holder of the stage gets the ticket with the note. A ticket can go
+    back to each earlier stage, and then passes the gates after it again.
+    It can go forward when no gate is in the way. The owner and the
+    assignee make this change; other people need ``ticket:manage``.
+
+    Raises:
+        403: The caller is not a person, or has no permission.
+        404: No such task.
+        409: The task is closed, or its initiative has no process
+            (``stage_changed``). ``gate_open``: an approver must decide
+            first. ``session_open``: an agent works the ticket.
+        422: ``stage_unknown``.
+
+    """
+    _ = auth.require_user
+    task = await _get_task(store, org_id, short_id)
+    await _require_party_or_manage(auth, task)
+    check = None if _manages(auth) else functools.partial(_is_party, auth)
+    with _stage_errors(short_id):
+        return await store.move_stage(
+            org_id,
+            task['short_id'],
+            data.stage,
+            data.note,
+            request_actor(auth),
+            check=check,
+        )
+
+
+@tickets_router.post('/{short_id}/decision', response_model=AgentTaskResponse)
+async def decide_ticket_stage(
+    org_id: OrgId,
+    short_id: str,
+    data: TicketDecision,
+    store: tickets.Store,
+    auth: TaskReader,
+) -> dict[str, typing.Any]:
+    """Answer for a ticket that waits for an approver (ADR 0039).
+
+    Only the person who holds the role that approves the stage can answer.
+    The roles of the initiative say who that is; a role of the ticket does
+    not count. A yes moves the ticket on. A no moves it to the stage that
+    the process names, or closes it.
+
+    Raises:
+        403: The caller does not hold the role (``not_approver``).
+        404: No such task.
+        409: The task is closed, or does not wait at this stage
+            (``stage_changed``). ``session_open``: an agent works it.
+
+    """
+    _ = auth.require_user
+    with _stage_errors(short_id):
+        return await store.decide_stage(
+            org_id,
+            short_id.upper(),
+            data.stage,
+            data.decision,
+            data.note,
+            request_actor(auth),
+        )
+
+
+@tickets_router.post('/{short_id}/override', response_model=AgentTaskResponse)
+async def override_ticket_stage(
+    org_id: OrgId,
+    short_id: str,
+    data: TicketOverride,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('initiative:override')),
+    ],
+) -> dict[str, typing.Any]:
+    """Move a ticket past its approver, as an administrator (ADR 0039).
+
+    The log of the ticket records this as an override with its reason, not
+    as a decision of the role.
+
+    Raises:
+        403: The caller is not a person with ``initiative:override``.
+        404: No such task.
+        409: The task is closed, or does not wait at this stage
+            (``stage_changed``). ``session_open``: an agent works it.
+
+    """
+    _ = auth.require_user
+    with _stage_errors(short_id):
+        return await store.decide_stage(
+            org_id,
+            short_id.upper(),
+            data.stage,
+            'yes',
+            data.reason,
+            request_actor(auth),
+            override=True,
+        )
+
+
+@contextlib.contextmanager
+def _stage_errors(short_id: str) -> abc.Generator[None]:
+    try:
+        with write_errors(short_id):
+            yield
+    except tickets.StageChanged as e:
+        raise _conflict(
+            'stage_changed',
+            f'Task {short_id!r} does not wait at this stage; read it again',
+        ) from e
+    except tickets.NotApprover as e:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail={
+                'error': 'not_approver',
+                'message': 'You do not hold the role that approves this stage',
+            },
+        ) from e
+    except tickets.TicketHeld as e:
+        raise _conflict(
+            'task_held',
+            f'A prerequisite holds task {short_id!r}; close it first',
+        ) from e
+    except tickets.TaskChanged as e:
+        raise _ticket_changed(short_id) from e
+    except tickets.SessionOpen as e:
+        raise _session_open(short_id) from e
+    except tickets.ChainPinned as e:
+        raise _chain_pinned(short_id) from e
+
+
+def _skips_gates(auth: permissions.AuthContext) -> bool:
+    """Whether the caller can take a ticket out of a process before its
+    gates: a person who can change the process."""
+    return auth.user is not None and holds(auth, 'initiative:process')
+
+
 def _agent_ticket(short_id: str) -> fastapi.HTTPException:
     """409 for a handoff of an agent ticket to an agent."""
     return _conflict(
@@ -3595,7 +3891,9 @@ async def update_ticket(
         409: The task is closed, its roles changed while this
             request checked them (``roles_changed``), the caller is no
             longer its owner or assignee (``ticket_changed``), or the
-            agent claimed it (``ticket_claimed``).
+            agent claimed it (``ticket_claimed``). For a new ``stage`` on
+            a ticket that follows a process: ``gate_open``,
+            ``stage_refused``, or ``session_open``.
         422: A person in ``roles`` is not in the org, ``team`` is not
             a team of the org (``team_not_found``), or a custom field
             is not valid (``custom_fields_invalid``; only the sent
@@ -3630,8 +3928,11 @@ async def update_ticket(
             task['priority'],
             changes.get('labels', task['labels']),
         )
-        changes['custom_fields'] = blueprint_values.validate(
-            matches, data.custom_fields, partial=True
+        changes['custom_fields'] = custom_fields.validate(
+            matches,
+            data.custom_fields,
+            partial=True,
+            process=tickets.in_process(task),
         )
     if task is not None and data.roles:
         known = task['roles'] or {}
@@ -3655,17 +3956,17 @@ async def update_ticket(
                 f'The roles of task {short_id!r} changed; try again',
             ) from e
         except tickets.TaskChanged as e:
-            raise _conflict(
-                'ticket_changed',
-                f'The owner or the assignee of task {short_id!r} changed; '
-                'read it again',
-            ) from e
+            raise _ticket_changed(short_id) from e
         except tickets.TaskClaimed as e:
             raise _conflict(
                 'ticket_claimed',
                 f'The agent claimed task {short_id!r}; reply on it to '
                 'change what it does',
             ) from e
+        except tickets.SessionOpen as e:
+            raise _session_open(short_id) from e
+        except tickets.ChainPinned as e:
+            raise _chain_pinned(short_id) from e
 
 
 @tickets_router.post('/{short_id}/rank', response_model=AgentTaskResponse)
@@ -4506,7 +4807,9 @@ async def set_agent_task_parent(
         409: ``task_archived``: the log of the task is archived.
             ``parent_cycle``: the task is the new parent or one of its
             ancestors. ``initiative_closed``: the initiative of the new
-            parent is done or cancelled.
+            parent is done or cancelled. ``gate_open``: the task would
+            leave a process before its approval, and the caller has no
+            ``initiative:process``.
 
     """
     user = auth.require_user  # raises 403 for a caller that is not a person
@@ -4519,6 +4822,7 @@ async def set_agent_task_parent(
             task['short_id'],
             data.parent and data.parent.upper(),
             request_actor(auth),
+            skip_gates=_skips_gates(auth),
         )
 
 
@@ -4542,6 +4846,8 @@ async def set_agent_task_initiative(
         404: No such task.
         409: ``follows_parent``: the ticket has a parent, so it has the
             initiative of its parent. ``initiative_closed``.
+            ``gate_open``: the ticket would leave a process before its
+            approval, and the caller has no ``initiative:process``.
         422: ``initiative_not_found``.
 
     """
@@ -4551,6 +4857,7 @@ async def set_agent_task_initiative(
             short_id.upper(),
             data.initiative,
             request_actor(auth),
+            skip_gates=_skips_gates(auth),
         )
 
 

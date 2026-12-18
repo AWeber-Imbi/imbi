@@ -971,6 +971,22 @@ class ReadTaskTests(AgentTaskTestCase):
         self.assertEqual(await self.list_ids(q=self.project_id), ['T-2'])
         self.assertEqual(await self.list_ids(q='%'), [])
 
+    async def test_project_filter(self) -> None:
+        self.assertEqual(
+            await self.list_ids(project_id=self.project_id), ['T-2']
+        )
+        self.assertEqual(await self.list_ids(project_id='unknown'), [])
+        counts = await self.client.get(
+            self.url('counts'), params={'project_id': self.project_id}
+        )
+        self.assertEqual(sum(counts.json().values()), 1, counts.text)
+        for short_id, status in (('T-2', 200), ('T-1', 404)):
+            response = await self.client.get(
+                self.url(f'{short_id}/position'),
+                params={'project_id': self.project_id},
+            )
+            self.assertEqual(response.status_code, status, response.text)
+
     async def test_text_query_highlights(self) -> None:
         def highlights() -> typing.Any:
             return [task['highlights'] for task in found]
@@ -1109,12 +1125,14 @@ class ReadTaskTests(AgentTaskTestCase):
             },
         )
         self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual((await self.list_ids(owner=self.email))[:1], ['T-4'])
+        self.assertEqual(
+            (await self.list_ids(owner=self.email))[:1], ['IMBI-1']
+        )
         self.assertEqual(
             await self.list_ids(mine='true'), ['T-3', 'T-2', 'T-1']
         )
         self.assertEqual(
-            await self.list_ids(assignee=self.member.upper()), ['T-4']
+            await self.list_ids(assignee=self.member.upper()), ['IMBI-1']
         )
         counts = await self.client.get(
             self.url('counts'), params={'assignee': self.member}
@@ -1136,17 +1154,18 @@ class ReadTaskTests(AgentTaskTestCase):
                 },
             )
             self.assertEqual(response.status_code, 201, response.text)
-        # T-5: the member owns it, the caller has it.
-        for short_id in ('T-3', 'T-5'):
+        # IMBI-2: the member owns it, the caller has it.
+        for short_id in ('T-3', 'IMBI-2'):
             response = await self.client.post(
                 self.url(f'{short_id}/reassign'), json={'owner': self.member}
             )
             self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
-            await self.list_ids(involved='true'), ['T-5', 'T-4', 'T-2', 'T-1']
+            await self.list_ids(involved='true'),
+            ['IMBI-2', 'IMBI-1', 'T-2', 'T-1'],
         )
         self.assertEqual(
-            await self.list_ids(handed_off='true'), ['T-4', 'T-2', 'T-1']
+            await self.list_ids(handed_off='true'), ['IMBI-1', 'T-2', 'T-1']
         )
         # The queued group also has held tickets.
         async with self.pool.connection() as conn:
@@ -1157,7 +1176,7 @@ class ReadTaskTests(AgentTaskTestCase):
             )
         self.assertEqual(
             await self.list_ids(involved='true', group='queued'),
-            ['T-2', 'T-4', 'T-5', 'T-1'],
+            ['T-2', 'IMBI-1', 'IMBI-2', 'T-1'],
         )
         for params, total in (
             ({'involved': 'true'}, 4),
@@ -1171,7 +1190,7 @@ class ReadTaskTests(AgentTaskTestCase):
         self.assertEqual(response.json(), {'group': 'queued', 'index': 0})
         for short_id, params in (
             ('T-3', {'involved': 'true'}),
-            ('T-5', {'handed_off': 'true'}),
+            ('IMBI-2', {'handed_off': 'true'}),
         ):
             response = await self.client.get(
                 self.url(f'{short_id}/position'), params=params

@@ -3015,6 +3015,94 @@ class TagAndReleaseTestCase(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(httpx.HTTPStatusError):
             await plugin.request_reviewers(_ctx(), _CREDS, 7, ['ada'])
 
+    @respx.mock
+    async def test_set_commit_status(self) -> None:
+        url = 'https://api.github.com/repos/octo/demo/statuses/' + 'a' * 40
+        route = respx.post(url).mock(return_value=httpx.Response(201))
+        plugin = GitHubDeployment()
+        await plugin.set_commit_status(
+            _ctx(),
+            _CREDS,
+            'a' * 40,
+            state='pending',
+            context='imbi/approval',
+            description='LEADS-1 waits',
+        )
+        self.assertEqual(
+            json.loads(route.calls.last.request.content),
+            {
+                'state': 'pending',
+                'context': 'imbi/approval',
+                'description': 'LEADS-1 waits',
+                'target_url': None,
+            },
+        )
+        route.mock(return_value=httpx.Response(403))
+        with self.assertRaises(PluginPermissionMissing):
+            await plugin.set_commit_status(
+                _ctx(),
+                _CREDS,
+                'a' * 40,
+                state='success',
+                context='imbi/approval',
+                description='',
+            )
+
+    @respx.mock
+    async def test_requires_status(self) -> None:
+        base = 'https://api.github.com/repos/octo/demo'
+        respx.get(base).mock(
+            return_value=httpx.Response(200, json={'default_branch': 'main'})
+        )
+        rules = respx.get(f'{base}/rules/branches/main').mock(
+            return_value=httpx.Response(200, json=[])
+        )
+        classic = respx.get(f'{base}/branches/main').mock(
+            return_value=httpx.Response(200, json={'protection': {}})
+        )
+        plugin = GitHubDeployment()
+
+        async def requires(**credentials: str) -> str:
+            return await plugin.requires_status(
+                _ctx(), _CREDS | credentials, 'imbi/approval'
+            )
+
+        def rule(**source: int) -> httpx.Response:
+            check = {'context': 'imbi/approval'} | source
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        'type': 'required_status_checks',
+                        'parameters': {'required_status_checks': [check]},
+                    }
+                ],
+            )
+
+        self.assertEqual(await requires(), 'not_required')
+        rules.mock(return_value=rule())
+        self.assertEqual(await requires(app_id='7'), 'any_source')
+        rules.mock(return_value=rule(integration_id=7))
+        self.assertEqual(await requires(app_id='7'), 'required')
+        self.assertEqual(await requires(app_id='8'), 'any_source')
+        # No rules on an old GitHub Enterprise Server: branch protection.
+        rules.mock(return_value=httpx.Response(404))
+        self.assertEqual(await requires(app_id='7'), 'not_required')
+        checks = {'contexts': ['imbi/approval']}
+        classic.mock(
+            return_value=httpx.Response(
+                200, json={'protection': {'required_status_checks': checks}}
+            )
+        )
+        self.assertEqual(await requires(app_id='7'), 'any_source')
+        checks['checks'] = [{'context': 'imbi/approval', 'app_id': 7}]
+        classic.mock(
+            return_value=httpx.Response(
+                200, json={'protection': {'required_status_checks': checks}}
+            )
+        )
+        self.assertEqual(await requires(app_id='7'), 'required')
+
 
 class AuthenticationFailureTestCase(unittest.IsolatedAsyncioTestCase):
     """The deployment client converts 401 responses into

@@ -134,6 +134,8 @@ SCOPE_DEPLOYMENTS_SURVEY: dict[str, str] = {
 SCOPE_DEPLOYMENTS_WRITE: dict[str, str] = {'deployments': 'write'}
 #: Request reviewers on a pull request.
 SCOPE_PULL_REQUESTS_WRITE: dict[str, str] = {'pull_requests': 'write'}
+#: Set a commit status.
+SCOPE_STATUSES_WRITE: dict[str, str] = {'statuses': 'write'}
 
 _HTTP_TIMEOUT_SECONDS = 10.0
 # Cap pagination so a pathological repo (10k+ branches/tags) can't pin
@@ -651,6 +653,23 @@ def _check_runs_to_status(
             return 'pass'
         return 'unknown'
     return 'unknown'
+
+
+def _permission_missing(exc: httpx.HTTPStatusError) -> bool:
+    """An App installation without the permission: GitHub refuses the
+    scoped token (422 on access_tokens) or the request (403). A rate limit
+    is also a 403, but it is not a missing permission."""
+    response = exc.response
+    status = response.status_code
+    rate_limited = (
+        response.headers.get('x-ratelimit-remaining') == '0'
+        or 'retry-after' in response.headers
+        or 'rate limit' in response.text.lower()
+    )
+    return (status == http.HTTPStatus.FORBIDDEN and not rate_limited) or (
+        status == http.HTTPStatus.UNPROCESSABLE_ENTITY
+        and exc.request.url.path.endswith('/access_tokens')
+    )
 
 
 class GitHubDeployment(DeploymentCapability):
@@ -1646,23 +1665,96 @@ class GitHubDeployment(DeploymentCapability):
                 )
                 resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            # An App installation without the permission: GitHub refuses
-            # the scoped token (422 on access_tokens) or the request
-            # (403). A rate limit is also a 403, but it is not a missing
-            # permission.
-            response = exc.response
-            status = response.status_code
-            rate_limited = (
-                response.headers.get('x-ratelimit-remaining') == '0'
-                or 'retry-after' in response.headers
-                or 'rate limit' in response.text.lower()
-            )
-            if (status == http.HTTPStatus.FORBIDDEN and not rate_limited) or (
-                status == http.HTTPStatus.UNPROCESSABLE_ENTITY
-                and exc.request.url.path.endswith('/access_tokens')
-            ):
+            if _permission_missing(exc):
                 raise PluginPermissionMissing('Pull requests: write') from exc
             raise
+
+    async def set_commit_status(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        sha: str,
+        *,
+        state: typing.Literal['pending', 'success'],
+        context: str,
+        description: str,
+        target_url: str | None = None,
+    ) -> None:
+        try:
+            async with self._client(
+                ctx, credentials, SCOPE_STATUSES_WRITE, mutating=True
+            ) as client:
+                resp = await client.post(
+                    f'/statuses/{sha}',
+                    json={
+                        'state': state,
+                        'context': context,
+                        'description': description,
+                        'target_url': target_url,
+                    },
+                )
+                resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if _permission_missing(exc):
+                raise PluginPermissionMissing(
+                    'Commit statuses: write'
+                ) from exc
+            raise
+
+    async def requires_status(
+        self, ctx: PluginContext, credentials: dict[str, str], context: str
+    ) -> typing.Literal['required', 'any_source', 'not_required']:
+        async with self._client(
+            ctx, credentials, SCOPE_CONTENTS_READ
+        ) as client:
+            branch = urllib.parse.quote(
+                await self._fetch_default_branch(client), safe=''
+            )
+            rules, classic = await asyncio.gather(
+                client.get(f'/rules/branches/{branch}?per_page=100'),
+                client.get(f'/branches/{branch}'),
+            )
+            classic.raise_for_status()
+            # The App that may set the status; None: each source may.
+            sources: list[object] = []
+            # GitHub Enterprise Server before 3.11 has no rules.
+            if rules.status_code != http.HTTPStatus.NOT_FOUND:
+                rules.raise_for_status()
+                for rule in typing.cast(
+                    'list[dict[str, typing.Any]]', rules.json()
+                ):
+                    parameters: dict[str, typing.Any] = (
+                        rule.get('parameters') or {}
+                    )
+                    required: list[dict[str, typing.Any]] = (
+                        parameters.get('required_status_checks') or []
+                    )
+                    sources += [
+                        check.get('integration_id')
+                        for check in required
+                        if check['context'] == context
+                    ]
+            protection: dict[str, typing.Any] = (
+                classic.json().get('protection') or {}
+            )
+            checks: dict[str, typing.Any] = (
+                protection.get('required_status_checks') or {}
+            )
+            listed: list[dict[str, typing.Any]] = checks.get('checks') or []
+            sources += [
+                check.get('app_id')
+                for check in listed
+                if check['context'] == context
+            ]
+            if context in (checks.get('contexts') or []) and not sources:
+                sources.append(None)
+        if not sources:
+            return 'not_required'
+        app_id = credentials.get('app_id')
+        # GitHub waits for each rule, so one rule for the App is enough.
+        if app_id and any(str(source) == app_id for source in sources):
+            return 'required'
+        return 'any_source'
 
     # -- Deployments --------------------------------------------------------
 

@@ -26,6 +26,7 @@ import {
   useTicketMutation,
 } from '@/components/agents/taskQueries'
 import { RequestCard } from '@/components/agents/TaskTabs'
+import { GateActions } from '@/components/initiatives/GateActions'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -224,22 +225,35 @@ export function TodoActions({
       break
     case 'review':
       actions.push(
-        <LinkAction key="view" to={view} variant="default">
+        <LinkAction
+          key="view"
+          to={view}
+          variant={t.process_stage ? 'outline' : 'default'}
+        >
           Review result
         </LinkAction>,
-        <MutationAction
-          key="accept"
-          label="Accept and close"
+        <GateActions
+          assignee={t.assignee}
+          initiative={t.initiative}
+          key="gate"
           orgSlug={orgSlug}
-          run={close('done_acted')}
           shortId={id}
-        />,
-        <HandOffControl
-          key={`back:${orgSlug}:${id}`}
-          label="Send back"
-          orgSlug={orgSlug}
-          task={asTicket(t)}
-        />,
+          skipped={t.skipped_gates}
+          stage={t.process_stage}
+        >
+          <MutationAction
+            label="Accept and close"
+            orgSlug={orgSlug}
+            run={close('done_acted')}
+            shortId={id}
+          />
+          <HandOffControl
+            key={`back:${orgSlug}:${id}`}
+            label="Send back"
+            orgSlug={orgSlug}
+            task={asTicket(t)}
+          />
+        </GateActions>,
       )
       break
     case 'ship': {

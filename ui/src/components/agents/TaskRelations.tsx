@@ -41,6 +41,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn, sanitizeHttpUrl } from '@/lib/utils'
@@ -53,7 +54,7 @@ import type {
 } from '@/types'
 
 import { useAgentList } from './agentQueries'
-import { ticketsPath } from './agentsNav'
+import { useTicketHref } from './agentsNav'
 import { assigneeOf, statusKind, statusLabel } from './taskEvents'
 import {
   errorMessage,
@@ -139,7 +140,11 @@ export function TicketLinksTab({
   const links = useTicketLinks(orgSlug, task.short_id)
   const { data: agents } = useAgentList(orgSlug)
   const nameOf = (id: string) => agents?.find((a) => a.id === id)?.name ?? ''
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useUrlParam<Filter>(
+    'show',
+    'all',
+    Object.keys(FILTERS) as Filter[],
+  )
   const unlink = useTicketRelationMutation(
     orgSlug,
     (remove: () => Promise<unknown>) => remove(),
@@ -329,7 +334,7 @@ function AddHint() {
         pull request
       </span>
       <span>
-        <span className="text-primary font-mono">T-…</span> ticket
+        <span className="text-primary font-mono">CSLEAD-…</span> ticket
       </span>
       <span>
         <span className="text-primary font-mono">slug</span> project
@@ -467,7 +472,7 @@ function AddLinkBar({
             addUrl.reset()
             relate.reset()
           }}
-          placeholder="Paste a URL, a ticket ID like T-33016, or a project slug"
+          placeholder="Paste a URL, a ticket ID like CSLEAD-12, or a project slug"
           value={text}
         />
         {(!target || target.kind === 'url') && (
@@ -647,6 +652,7 @@ function HeldBy({
   orgSlug: string
   requires: TicketRelated[]
 }) {
+  const ticketHref = useTicketHref()
   const holding = requires.filter((t) => t.gates && statusKind(t) !== 'success')
   if (!holding.length) return null
   return (
@@ -655,7 +661,7 @@ function HeldBy({
       {holding.map((t, i) => (
         <span key={t.short_id}>
           {i > 0 && ', '}
-          <Link className="font-mono" to={ticketsPath(orgSlug, t.short_id)}>
+          <Link className="font-mono" to={ticketHref(orgSlug, t.short_id)}>
             {t.short_id}
           </Link>
         </span>
@@ -862,8 +868,9 @@ function RelatedRow({
   pending: boolean
   row: TicketRow
 }) {
+  const ticketHref = useTicketHref()
   const t = row.task
-  const to = ticketsPath(orgSlug, t.short_id)
+  const to = ticketHref(orgSlug, t.short_id)
   return (
     <LinkRow
       added={
@@ -968,12 +975,13 @@ function TreeState({
   orgSlug: string
   relations: TicketRelations
 }) {
+  const ticketHref = useTicketHref()
   if (tree.tickets < 2) return null
   return (
     <IconTooltip label={`Root: ${tree.root_short_id} ${tree.root_title}`}>
       <Link
         className="text-secondary text-xs hover:underline"
-        to={ticketsPath(orgSlug, tree.root_short_id)}
+        to={ticketHref(orgSlug, tree.root_short_id)}
       >
         Tree: {tree.open} of {tree.tickets} tickets open
       </Link>
@@ -993,6 +1001,7 @@ function UrlRow({
   orgSlug: string
   pending: boolean
 }) {
+  const ticketHref = useTicketHref()
   const href = sanitizeHttpUrl(l.url)
   const name = l.title ?? l.url
   const isPr = l.kind === 'pull_request'
@@ -1034,7 +1043,7 @@ function UrlRow({
               · {isPr ? 'opened by' : 'from'} child ticket{' '}
               <Link
                 className="font-mono hover:underline"
-                to={ticketsPath(orgSlug, l.via)}
+                to={ticketHref(orgSlug, l.via)}
               >
                 {l.via}
               </Link>

@@ -24,7 +24,7 @@ import fastapi
 import nanoid
 import pydantic
 
-from imbi.api import sbom
+from imbi.api import sbom, stage_approvals
 from imbi.api.auth import permissions, principals
 from imbi.api.domain.models import User
 from imbi.api.endpoints import _search_index
@@ -812,6 +812,7 @@ def _fold_attempt(
 
 @releases_router.post(
     '/',
+    dependencies=[fastapi.Depends(stage_approvals.agent_record)],
     status_code=201,
     response_model=ReleaseResponse,
     responses={
@@ -1736,6 +1737,7 @@ async def append_deployment_event(
 
 @releases_router.post(
     '/{release_id}/environments/{env_slug}',
+    dependencies=[fastapi.Depends(stage_approvals.agent_record)],
     response_model=ReleaseEnvironmentEdgeResponse,
 )
 async def record_deployment(

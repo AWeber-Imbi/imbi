@@ -8,6 +8,7 @@ import { FormHeader } from '@/components/admin/form-header'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ColorPicker } from '@/components/ui/color-picker'
+import { Combobox } from '@/components/ui/combobox'
 import {
   DynamicFormFields,
   validateDynamicFields,
@@ -18,7 +19,9 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
 import { Textarea } from '@/components/ui/textarea'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { useIconWithCleanup } from '@/hooks/useIconWithCleanup'
+import { useTeams } from '@/hooks/useOrgResources'
 import { ENVIRONMENT_BASE_FIELDS_SET } from '@/lib/constants'
 import { extractDynamicFields, slugify } from '@/lib/utils'
 import type { Environment, EnvironmentCreate } from '@/types'
@@ -54,6 +57,11 @@ export function EnvironmentForm({
   const [allowAutonomous, setAllowAutonomous] = useState(
     environment?.allow_autonomous ?? false,
   )
+  const [approvalTeam, setApprovalTeam] = useState(
+    environment?.approval_team ?? '',
+  )
+  const { selectedOrganization } = useOrganization()
+  const { data: teams = [] } = useTeams(selectedOrganization?.slug ?? '')
   const [description, setDescription] = useState(environment?.description || '')
   const [icon, setIcon] = useState(environment?.icon || '')
   const handleIconChange = useIconWithCleanup(icon, setIcon)
@@ -96,6 +104,7 @@ export function EnvironmentForm({
 
     onSave({
       allow_autonomous: allowAutonomous,
+      approval_team: approvalTeam || null,
       can_deploy: canDeploy,
       can_promote: canPromote,
       description: description.trim() || null,
@@ -318,6 +327,30 @@ export function EnvironmentForm({
                   default; people are unaffected either way
                 </p>
               </div>
+            </div>
+
+            <div>
+              <Label
+                className="text-secondary mb-1.5 block text-sm"
+                htmlFor="environment-approval-team"
+              >
+                Approval Team
+              </Label>
+              <Combobox
+                className="h-9 w-64"
+                disabled={isLoading}
+                id="environment-approval-team"
+                onChange={setApprovalTeam}
+                options={[
+                  { label: 'No approval', value: '' },
+                  ...teams.map((t) => ({ label: t.name, value: t.slug })),
+                ]}
+                value={approvalTeam}
+              />
+              <p className="text-tertiary mt-1 text-xs">
+                A member of this team approves each deploy to the environment,
+                also a deploy with no ticket. Only a person can change it
+              </p>
             </div>
 
             <div>

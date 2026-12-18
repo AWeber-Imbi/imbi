@@ -457,8 +457,10 @@ memory, and audited in `secret_audit_events`. Only the source changes.
   workload identity token (`bearer`, with `expires_at`) from the token cache
   of imbi-api. The proxy already renews an expiring token and retries once
   after a `401`.
-- The audit events and the task events are as before. `provider_id` holds
-  the AIProvider id, and the reference is `secret://imbi/model`.
+- The audit events are as before. `provider_id` holds the AIProvider id,
+  and the reference is `secret://imbi/model`. A model key step writes a
+  task event only when it is denied or fails: a runner renews the key every
+  few minutes, also while the task waits for a person.
 - An agent no longer has its own model key. A per-agent workload identity
   binding does not give the model key; the workload identity of the
   AIProvider, which is per organization, does.

@@ -27,13 +27,15 @@ def validate(
     *,
     partial: bool,
     noun: str = 'ticket',
+    skip: str | None = None,
 ) -> dict[str, typing.Any]:
     """Return the clean values, as JSON, or raise 422.
 
     A full check (a create) gives each missing field its default. With
     ``partial`` (a ``PATCH``), only the keys in ``values`` are checked,
     and a ``None`` value stays ``None`` (it clears the key). ``noun``
-    names the object in the error message.
+    names the object in the error message. ``skip`` is a property that
+    the blueprints do not control for this object.
 
     Raises:
         422: ``custom_fields_invalid``, with ``missing`` (the property
@@ -48,6 +50,8 @@ def validate(
     bounds = _bounds(matches)
     fields: dict[str, typing.Any] = {}
     for name, field in model.model_fields.items():
+        if name == skip:
+            continue
         annotation = field.rebuild_annotation()
         if name in bounds:
             annotation = typing.Annotated[annotation, bounds[name]]

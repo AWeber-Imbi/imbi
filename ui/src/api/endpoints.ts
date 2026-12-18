@@ -173,6 +173,7 @@ import type {
   MCPServerTestResult,
   MCPServerUpdate,
   MemberInvite,
+  MergeCheck,
   MfaSetup,
   MfaStatus,
   OperationsLogFilters,
@@ -226,11 +227,13 @@ import type {
   TagFormat,
   Team,
   TeamCreate,
+  TeamKey,
   TeamMember,
   Ticket,
   TicketAttachment,
   TicketCounts,
   TicketCreate,
+  TicketDecision,
   TicketDetail,
   TicketEvent,
   TicketFilterable,
@@ -239,6 +242,7 @@ import type {
   TicketLink,
   TicketLinkSet,
   TicketListItem,
+  TicketOverride,
   TicketPosition,
   TicketProject,
   TicketRelations,
@@ -2298,6 +2302,23 @@ export const setDefaultAIModel = (
     slug,
   })
 
+// The key of a team is the prefix of its ticket ids (ADR 0041). `null`
+// gives the key back.
+const teamKeyPath = (orgSlug: string, teamSlug: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/teams/${encodeURIComponent(teamSlug)}/key`
+
+export const getTeamKey = (
+  orgSlug: string,
+  teamSlug: string,
+  signal?: AbortSignal,
+) => apiClient.get<TeamKey>(teamKeyPath(orgSlug, teamSlug), undefined, signal)
+
+export const setTeamKey = (
+  orgSlug: string,
+  teamSlug: string,
+  key: null | string,
+) => apiClient.put<TeamKey>(teamKeyPath(orgSlug, teamSlug), { key })
+
 // Prompt CMS. A prompt is addressed by `namespace/slug`; versions are
 // immutable, and labels are movable pointers to one version.
 // With an organization, the routes under
@@ -2810,6 +2831,26 @@ export const createInitiativeDocument = (
   data: DocumentCreate,
 ) =>
   apiClient.post<Document>(`${initiativePath(orgSlug, key)}/documents/`, data)
+
+/** Link a document of the org to an initiative (A18). */
+export const linkInitiativeDocument = (
+  orgSlug: string,
+  key: string,
+  documentId: string,
+) =>
+  apiClient.put<void>(
+    `${initiativePath(orgSlug, key)}/documents/${encodeURIComponent(documentId)}`,
+  )
+
+/** Remove the link of a document to an initiative. The document stays. */
+export const unlinkInitiativeDocument = (
+  orgSlug: string,
+  key: string,
+  documentId: string,
+) =>
+  apiClient.delete<void>(
+    `${initiativePath(orgSlug, key)}/documents/${encodeURIComponent(documentId)}`,
+  )
 
 // Documents attached to a project type.
 export const createProjectTypeDocument = (
@@ -4365,7 +4406,7 @@ export const getAgentToolCatalog = (
 export const restoreAgentVersion = (orgSlug: string, slug: string, n: number) =>
   apiClient.post<Agent>(`${agentPath(orgSlug, slug)}/versions/${n}/restore`)
 
-// Tickets (ADR 0020, ADR 0028). A ticket is addressed by its short id (`T-<n>`).
+// Tickets (ADR 0020, ADR 0028). A ticket is addressed by its short id (`T-12`).
 const ticketsApiPath = (orgSlug: string) =>
   `/organizations/${encodeURIComponent(orgSlug)}/tickets`
 
@@ -4396,6 +4437,8 @@ export interface TicketListParams {
   mine?: boolean
   offset?: number
   owner?: string[]
+  /** Tickets associated with one of these projects, by id. */
+  project_id?: string[]
   q?: string
   status?: TicketStatus[]
   /** Also list the tickets of swarm runs (ADR 0029). */
@@ -4551,6 +4594,20 @@ export const setTicketStatus = (
   body: TicketStatusSet,
 ) => apiClient.post<Ticket>(`${ticketPath(orgSlug, shortId)}/status`, body)
 
+/** Answer for a ticket that waits at a gate (ADR 0039). */
+export const decideTicketStage = (
+  orgSlug: string,
+  shortId: string,
+  body: TicketDecision,
+) => apiClient.post<Ticket>(`${ticketPath(orgSlug, shortId)}/decision`, body)
+
+/** Move a ticket past a gate in place of its approver, with a reason. */
+export const overrideTicketStage = (
+  orgSlug: string,
+  shortId: string,
+  body: TicketOverride,
+) => apiClient.post<Ticket>(`${ticketPath(orgSlug, shortId)}/override`, body)
+
 /** Hand a ticket to an agent or a person (ADR 0028). */
 export const handOffTicket = (
   orgSlug: string,
@@ -4670,6 +4727,18 @@ export const getInitiativeNumbers = (
   apiClient.get<InitiativeNumbers>(
     `${initiativePath(orgSlug, key)}/numbers`,
     { days },
+    signal,
+  )
+
+/** The repositories where a gate before the merge does not hold. */
+export const listInitiativeMergeChecks = (
+  orgSlug: string,
+  key: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<MergeCheck[]>(
+    `${initiativePath(orgSlug, key)}/merge-checks`,
+    undefined,
     signal,
   )
 

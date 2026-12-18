@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Trash2,
   UserRoundPen,
+  Workflow,
 } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
@@ -40,6 +41,12 @@ import {
   setTicketPriority,
   updateTicket,
 } from '@/api/endpoints'
+import { GateActions } from '@/components/initiatives/GateActions'
+import {
+  isGate,
+  useProcessStage,
+} from '@/components/initiatives/initiativeData'
+import { StageLine } from '@/components/initiatives/StageLine'
 import { TicketInitiativeField } from '@/components/initiatives/TicketInitiativeField'
 import { BlueprintFields } from '@/components/ProjectAttributesSection'
 import { Button } from '@/components/ui/button'
@@ -77,7 +84,7 @@ import { AgentActivityIcon } from './AgentActivityIcon'
 import { formatMoney } from './agentDraft'
 import { useAgentList } from './agentQueries'
 import { agentReport } from './agentReport'
-import { agentsPath, ticketsPath } from './agentsNav'
+import { agentsPath, useTicketHref } from './agentsNav'
 import { ConversationTab } from './ConversationTab'
 import type { RevealState } from './conversationTurns'
 import { HandOffControl, TakeButton } from './HandOffControl'
@@ -181,6 +188,7 @@ export function TaskDetail({
   tab?: string
 }) {
   const navigate = useNavigate()
+  const ticketHref = useTicketHref()
   const { hash, search } = useLocation()
   const task = useTicket(orgSlug, shortId)
   useAssistantPageContext(
@@ -227,8 +235,8 @@ export function TaskDetail({
     if (tab === undefined) {
       navigate(
         linked
-          ? `${ticketsPath(orgSlug, shortId, 'trajectory')}${search}${hash}`
-          : `${ticketsPath(orgSlug, shortId, lastTab)}${search}`,
+          ? `${ticketHref(orgSlug, shortId, 'trajectory')}${search}${hash}`
+          : `${ticketHref(orgSlug, shortId, lastTab)}${search}`,
         { replace: true },
       )
       return
@@ -239,7 +247,7 @@ export function TaskDetail({
         (tab === 'activity' || tab === 'conversation' || tab === 'actions'))
     if (!old) return
     navigate(
-      `${ticketsPath(orgSlug, shortId, 'trajectory')}${search}${linked ? hash : ''}`,
+      `${ticketHref(orgSlug, shortId, 'trajectory')}${search}${linked ? hash : ''}`,
       { replace: true },
     )
   }, [hash, lastTab, navigate, orgSlug, search, shortId, tab])
@@ -309,17 +317,17 @@ export function TaskDetail({
       ? lastView
       : null
   const current: TabKey = view ? 'activity' : (route as TabKey)
-  const go = (key: RouteKey) => navigate(ticketsPath(orgSlug, shortId, key))
+  const go = (key: RouteKey) => navigate(ticketHref(orgSlug, shortId, key))
   const showInConversation = (seq: number) =>
-    navigate(ticketsPath(orgSlug, shortId, 'conversation'), {
+    navigate(ticketHref(orgSlug, shortId, 'conversation'), {
       state: { revealSeq: seq } satisfies RevealState,
     })
   const inspectInTrajectory = (seq: number) => {
     if (tab !== 'conversation')
-      navigate(`${ticketsPath(orgSlug, shortId, 'conversation')}${search}`, {
+      navigate(`${ticketHref(orgSlug, shortId, 'conversation')}${search}`, {
         replace: true,
       })
-    navigate(`${ticketsPath(orgSlug, shortId, 'trajectory')}#e${seq}`)
+    navigate(`${ticketHref(orgSlug, shortId, 'trajectory')}#e${seq}`)
   }
 
   return (
@@ -400,7 +408,7 @@ export function TaskDetail({
               onShowInConversation={showInConversation}
               onShowInTrajectory={(seq) =>
                 navigate(
-                  `${ticketsPath(orgSlug, shortId, 'trajectory')}#e${seq}`,
+                  `${ticketHref(orgSlug, shortId, 'trajectory')}#e${seq}`,
                 )
               }
               task={t}
@@ -902,13 +910,14 @@ function parseRoute(raw: unknown): RouteKey | undefined {
 function TaskDelete({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
   const canDelete = useHasPermission('ticket:delete', orgSlug)
   const navigate = useNavigate()
+  const ticketHref = useTicketHref()
   const [confirm, setConfirm] = useState(false)
   const queryClient = useQueryClient()
   // Navigate before the refresh, so the deleted task is not read again.
   const remove = useMutation({
     mutationFn: () => deleteTicket(orgSlug, task.short_id),
     onSuccess: () => {
-      navigate(ticketsPath())
+      navigate(ticketHref())
       queryClient.removeQueries({
         queryKey: queryKeys.ticket(orgSlug, task.short_id),
       })
@@ -972,7 +981,15 @@ function TaskHeader({
   const agent = agents?.find((a) => a.id === task.agent_id)
   const trigger = TRIGGERS[task.origin.kind]
   const TriggerIcon = trigger.icon
+  const run = task.workflow_run
   const phases = phaseTimeline(events, end)
+  const process = useProcessStage(
+    orgSlug,
+    task.status === 'closed' ? null : task.initiative?.key,
+    task.custom_fields.stage,
+  )
+  // While the process loads, as at a gate: the server can refuse the rest.
+  const atGate = process === null || (!!process && isGate(process.stage))
   return (
     <div className="border-tertiary flex shrink-0 flex-col gap-3 border-b px-6 pt-5 pb-4">
       <div className="flex items-start gap-3">
@@ -986,19 +1003,34 @@ function TaskHeader({
           className="mt-1 size-4"
         />
         <StatusBadge status={statusKind(task)}>{statusLabel(task)}</StatusBadge>
+        {atGate && (
+          <GateActions
+            assignee={task.assignee}
+            initiative={task.initiative?.key}
+            orgSlug={orgSlug}
+            shortId={task.short_id}
+            skipped={task.skipped_gates}
+            stage={task.custom_fields.stage}
+          />
+        )}
         {task.assignee_kind === 'person' ? (
-          <PersonStatusControls orgSlug={orgSlug} task={task} />
+          <PersonStatusControls
+            cancelOnly={atGate}
+            orgSlug={orgSlug}
+            task={task}
+          />
         ) : (
           <>
             <TaskControls orgSlug={orgSlug} task={task} />
             <TaskRetry orgSlug={orgSlug} task={task} />
           </>
         )}
-        <TakeButton orgSlug={orgSlug} task={task} />
+        {!atGate && <TakeButton orgSlug={orgSlug} task={task} />}
         <HandOffControl orgSlug={orgSlug} task={task} />
         <TicketReopen orgSlug={orgSlug} task={task} />
         <TaskDelete orgSlug={orgSlug} task={task} />
       </div>
+      <StageLine orgSlug={orgSlug} task={task} />
       <ProgressNote orgSlug={orgSlug} task={task} />
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <Fact>
@@ -1045,6 +1077,17 @@ function TaskHeader({
           {trigger.label}
           {task.origin.user && ` · ${task.origin.user}`}
         </Fact>
+        {run && (
+          <Fact icon={<Workflow className="size-3.5" />}>
+            <Link
+              aria-label={`Workflow run of ${run.workflow_name}`}
+              className="text-primary hover:underline"
+              to={agentsPath('workflows', run.workflow_slug, 'runs', run.id)}
+            >
+              {run.workflow_name}
+            </Link>
+          </Fact>
+        )}
         <TaskActivityCard
           elapsedMs={end - Date.parse(task.created_at)}
           events={events}
@@ -1095,6 +1138,7 @@ function TaskHeader({
 function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
   const canCreate = useHasPermission('ticket:create', orgSlug)
   const navigate = useNavigate()
+  const ticketHref = useTicketHref()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [note, setNote] = useState('')
@@ -1114,7 +1158,7 @@ function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.tickets(orgSlug),
       })
-      navigate(ticketsPath(orgSlug, copy.short_id))
+      navigate(ticketHref(orgSlug, copy.short_id))
     },
   })
   // A 400 or 422 means the API did not make the task, so the note

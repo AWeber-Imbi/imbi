@@ -23,6 +23,7 @@ import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 
 import { CopyId } from './CopyId'
@@ -53,7 +54,7 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
     (typesQuery.data ?? []).map((t) => [t.type, t.label]),
   )
   const typeLabel = (type: string) => typeLabels.get(type) ?? toTitleCase(type)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-secret-providers')
   const q = search.trim().toLowerCase()
   const searched = (providersQuery.data ?? []).filter(

@@ -13,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext'
 import { deriveChipColors } from '@/lib/chip-colors'
 import type { Environment } from '@/types'
 
+import { DeployApprovalCard } from './DeployApprovalCard'
 import { EnvironmentDetail } from './EnvironmentDetail'
 import { EnvironmentNav } from './EnvironmentNav'
 import { buildPipeline, defaultStageSlug } from './pipeline'
@@ -109,9 +110,23 @@ export function DeploymentsTab({
   const selectStage = (slug: string) => {
     const next = new URLSearchParams(searchParams)
     next.set('env', slug)
+    next.delete('approve')
     setSearchParams(next, { replace: true })
   }
   const selectedStage = stages.find((s) => s.env.slug === effectiveSlug) ?? null
+  // `&approve=<sha>`: the approval of a deploy of the selected stage.
+  const approveSha = searchParams.get('approve')
+  // Close only the approval of `sha`: the URL can show another by now.
+  const closeApproval = (sha: string) =>
+    setSearchParams(
+      (prev) => {
+        if (prev.get('approve') !== sha) return prev
+        const next = new URLSearchParams(prev)
+        next.delete('approve')
+        return next
+      },
+      { replace: true },
+    )
 
   const actions = useDeploymentActions({
     onBuildStarted,
@@ -156,20 +171,32 @@ export function DeploymentsTab({
         stages={stages}
       />
       {selectedStage ? (
-        <EnvironmentDetail
-          accent={
-            selectedStage.env.label_color
-              ? deriveChipColors(selectedStage.env.label_color, isDarkMode)
-              : null
-          }
-          actions={actions}
-          canTrigger={canTrigger}
-          hold={holds?.find((h) => h.environment === selectedStage.env.slug)}
-          orgSlug={orgSlug}
-          projectId={projectId}
-          recentCommits={recentCommits}
-          stage={selectedStage}
-        />
+        <div className="flex min-w-0 flex-col gap-4">
+          {approveSha && searchParams.get('env') === selectedStage.env.slug && (
+            <DeployApprovalCard
+              environment={selectedStage.env.slug}
+              key={approveSha}
+              onDone={closeApproval}
+              orgSlug={orgSlug}
+              projectId={projectId}
+              sha={approveSha}
+            />
+          )}
+          <EnvironmentDetail
+            accent={
+              selectedStage.env.label_color
+                ? deriveChipColors(selectedStage.env.label_color, isDarkMode)
+                : null
+            }
+            actions={actions}
+            canTrigger={canTrigger}
+            hold={holds?.find((h) => h.environment === selectedStage.env.slug)}
+            orgSlug={orgSlug}
+            projectId={projectId}
+            recentCommits={recentCommits}
+            stage={selectedStage}
+          />
+        </div>
       ) : null}
     </div>
   )

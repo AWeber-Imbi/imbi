@@ -1,17 +1,21 @@
 """Team management endpoints."""
 
+import contextlib
 import datetime
 import logging
 import typing
+from collections import abc
 
 import fastapi
 import pydantic
 
-from imbi.api.auth import permissions
+from imbi.api import teams
+from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import props_template, set_clause
 from imbi.api.relationships import relationship_link
-from imbi.common import blueprints, graph, models
+from imbi.api.tickets import prefixes
+from imbi.common import blueprints, graph, models, relational
 from imbi.common import patch as json_patch
 
 LOGGER = logging.getLogger(__name__)
@@ -428,12 +432,14 @@ async def delete_team(
     query = """
     MATCH (t:Team {{slug: {slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+    WITH t, o, t.id AS id
     DETACH DELETE t
-    RETURN t
+    RETURN id, o.id AS org_id
     """
     records = await db.execute(
         query,
         {'slug': slug, 'org_slug': org_slug},
+        ['id', 'org_id'],
     )
 
     if not records:
@@ -441,6 +447,92 @@ async def delete_team(
             status_code=404,
             detail=f'Team with slug {slug!r} not found',
         )
+    team_id, org_id = (
+        str(graph.parse_agtype(records[0][k])) for k in ('id', 'org_id')
+    )
+    # A key that tickets use stays, so that no id is given again.
+    with contextlib.suppress(prefixes.KeyLocked):
+        async with db.pool.connection() as conn, conn.transaction():
+            await prefixes.claim(conn, org_id, None, team_id=team_id)
+
+
+class TeamKeySet(pydantic.BaseModel):
+    key: prefixes.Key | None = pydantic.Field(
+        description='``null``: the team has no key, and its tickets get '
+        'another prefix.'
+    )
+
+
+@contextlib.contextmanager
+def key_conflicts(key: str | None) -> abc.Generator[None]:
+    """Raise 409 when the key is in use, or tickets use the old key."""
+    with conflict_on_unique_violation(
+        f'The key {key} is in use in the organization'
+    ):
+        try:
+            yield
+        except prefixes.KeyLocked as e:
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail=f'Tickets use the key {e}, so it cannot change',
+            ) from e
+
+
+async def _team_id(db: graph.Graph, org_id: str, slug: str) -> str:
+    found = await teams.ids_by_slug(db, org_id, [slug])
+    if slug not in found:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Team with slug {slug!r} not found'
+        )
+    return found[slug]
+
+
+@teams_router.get('/{slug}/key')
+async def get_team_key(
+    org_id: organizations.MemberOrgId,
+    slug: str,
+    db: graph.Pool,
+    _: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('team:read')),
+    ],
+) -> prefixes.TeamKey:
+    """Return the key of a team, the prefix of the ids of its tickets.
+
+    Raises:
+        404: No such team.
+
+    """
+    team_id = await _team_id(db, org_id, slug)
+    async with db.pool.connection() as conn:
+        return await prefixes.of_team(conn, org_id, team_id)
+
+
+@teams_router.put('/{slug}/key')
+async def set_team_key(
+    org_id: organizations.MemberOrgId,
+    slug: str,
+    data: TeamKeySet,
+    db: graph.Pool,
+    _: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('team:update')),
+    ],
+) -> prefixes.TeamKey:
+    """Set the key of a team. The tickets that it has keep their ids.
+
+    Raises:
+        404: No such team.
+        409: An initiative or another team has the key, or tickets use
+            the key that the team has.
+
+    """
+    team_id = await _team_id(db, org_id, slug)
+    with key_conflicts(data.key):
+        async with db.pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(conn, org_id)
+            await prefixes.claim(conn, org_id, data.key, team_id=team_id)
+            return await prefixes.of_team(conn, org_id, team_id)
 
 
 @teams_router.get('/{slug}/members', name='list_team_members')

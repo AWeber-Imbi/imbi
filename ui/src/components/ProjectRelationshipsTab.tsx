@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { List, ListRow } from '@/components/ui/list'
 import { Sk } from '@/components/ui/skeleton'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { buildRelationshipEdges } from '@/lib/relationship-edges'
 import type { Project, ProjectRelationship } from '@/types'
 
@@ -48,7 +49,11 @@ export function ProjectRelationshipsTab({
       getProjectRelationships(orgSlug, projectId, signal),
     queryKey: ['project-relationships', orgSlug, projectId],
   })
-  const [filter, setFilter] = useState<RelFilter>('all')
+  const [filter, setFilter] = useUrlParam<RelFilter>('show', 'all', [
+    'all',
+    'used-by',
+    'uses',
+  ])
   const [editDialogOpen, setEditDialogOpen] = useState(false)
 
   const sub = 'text-tertiary'

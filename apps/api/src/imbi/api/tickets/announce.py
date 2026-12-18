@@ -2,9 +2,11 @@
 
 Each entry of :data:`imbi.common.valkey.TICKET_REQUESTS_STREAM` is one
 request. The slackbot sends it as a direct message to ``recipient``, the
-person on the ticket. An entry with ``escalation`` set comes from the
-sweeper after the agent's response SLA, and the slackbot posts it to
-``slack_channel``. It also posts there when the direct message fails.
+person on the ticket, or posts it to ``slack_channel`` when there is none
+(the service account of an agent owns the ticket). An entry with
+``escalation`` set comes from the sweeper after the agent's response SLA,
+and the slackbot posts it to ``slack_channel``. It also posts there when
+the direct message fails.
 An entry with ``resolved`` set tells the slackbot that the request is
 resolved (in the UI or in Slack) or withdrawn (by a hand-off or a close).
 An entry with ``swarm_run`` set is not a request: it tells the owner
@@ -18,6 +20,7 @@ import typing
 import orjson
 from valkey import asyncio as valkey_asyncio
 
+from imbi.api.tickets import owners
 from imbi.common import valkey
 
 LOGGER = logging.getLogger(__name__)
@@ -28,12 +31,12 @@ type Row = dict[str, typing.Any]
 FIELDS = ('kind', 'title', 'why', 'options', 'artifacts', 'artifact_digests')
 
 
-def recipient(ticket: Row) -> str:
+def recipient(ticket: Row) -> str | None:
     """The person on the ticket: the assignee of a person ticket, else
-    the owner."""
+    the owner. ``None`` when that is the service account of an agent."""
     if ticket['assignee_kind'] == 'person' and ticket['assignee']:
         return str(ticket['assignee'])
-    return str(ticket['owner'])
+    return owners.owner_person(ticket)
 
 
 def entry(

@@ -40,7 +40,7 @@ export function UserDocumentsTab({
       patch: (documentId, operations) =>
         patchOrgDocument(orgSlug, documentId, operations),
       queryKey: ['userDocuments', orgSlug, email] as const,
-      remove: (documentId) => deleteOrgDocument(orgSlug, documentId),
+      remove: (document) => deleteOrgDocument(orgSlug, document.id),
       showAuthor: false,
       templateContext: 'user',
     }),

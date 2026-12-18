@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiClient } from '@/api/client'
 import { GraphQueryProvider } from '@/contexts/GraphQueryContext'
 import { ThemeProvider } from '@/contexts/ThemeContext'
+import { render } from '@/test/utils'
 import type { GraphQueryResult } from '@/types'
 
 // Stubs live in ../__mocks__/ so vitest's auto-mock convention picks them up.

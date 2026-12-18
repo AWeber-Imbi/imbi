@@ -77,6 +77,53 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 
 ## Next release
 
+1. After you deploy, run `imbi-api setup-permissions`. It adds
+   `initiative:override`, which lets an administrator move a ticket past the
+   approver of a stage (ADR 0039). Only the Administrator role gets it.
+2. At the first start, Imbi adds the columns `stages` to
+   `tickets.initiatives`, `approves` and `stage` to `tickets.sessions`, and
+   `deciding` and `work_schema` to `tickets.tickets`. Set the stages
+   of an initiative only when all the pods have the new release: a pod of the
+   earlier release does not stop a ticket at a gate.
+3. The guidance of an initiative now replaces the base prompt of the
+   organization for the agents that work its tickets. Before, Imbi only
+   kept it. Examine the initiatives that have guidance.
+4. At the first start, Imbi adds the columns `facts` and `skipped_gates`
+   to `tickets.tickets`, and `record_only` to `tickets.initiatives`. A stage
+   that waits for a fact moves the tickets each minute. To compare it with the
+   workflows that do this now, first select **Only record** in the process.
+5. Before you deploy, run `imbi-api setup-clickhouse` from the image of the
+   new release, in a one-off container with the environment of imbi-api. It
+   adds the column `head_sha` to `pull_requests`. An approval of an open pull
+   request that Imbi stored before the pull request synced again does not
+   count: approve the pull request again after it syncs. A gate now refuses a
+   deployment or a release that has a change with no approval.
+6. At the first start, Imbi adds the table `tickets.merge_checks`. Before you
+   set a gate before a merge, give the GitHub App of Imbi **Commit statuses:
+   Read and write**, and accept the new permission on each installation.
+7. At the first start, Imbi adds the table `tickets.deploy_approvals`. An
+   environment needs a deploy approval only after a person sets its
+   **Approval Team**, so nothing changes until you do. Set it only after
+   every imbi-api replica runs this release: an older replica does not
+   check the approval.
+
+## 2.87.0
+
+1. Deploy imbi-api and imbi-slackbot at the same time. A request or a
+   handoff can now have no recipient, and the slackbot of 2.86.0 cannot
+   read it.
+2. Behavior change: the service account of an agent owns a ticket that a
+   workflow makes for the agent when no person started or caused the run.
+   Before, the person who activated the workflow owned it. Requests and
+   reviews of such a ticket go to the Slack channel of a team. See
+   [Tickets that an agent owns](../admin/tickets.md#tickets-that-an-agent-owns).
+    - Before you deploy, find the workflows that use the `owner` of a
+      ticket as an email address. The owner can now be the slug of a
+      service account.
+    - Tickets that exist keep their owner.
+
+## 2.86.0
+
 1. After you deploy, run `imbi-api setup-permissions`. It adds the
    permissions of initiatives (ADR 0038). Each person role can view
    initiatives, and the Developer role can create and edit them. Only the
@@ -110,6 +157,20 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 8. Before you set `initiative` on a **Create ticket** step or on the
    `create_ticket` webhook action, deploy imbi-api, imbi-workflows, and
    imbi-gateway.
+9. Behavior change: new tickets get ids with other prefixes than `T`
+   (ADR 0041). A ticket that a person makes for a person or for nobody is
+   `IMBI-<n>`, the tickets of a swarm run are `SWARM-<n>`, and a ticket in
+   an initiative starts with the key of the initiative. Tickets that exist
+   keep their ids. See [Ticket ids](../admin/tickets.md#ticket-ids).
+    - Before you deploy, find the tools that expect `T-<n>`, such as GitHub
+      autolink references and scripts, and add the other prefixes.
+    - Deploy all the Imbi services. A workflow step or a link preview of the
+      previous release does not accept the new ids.
+    - Choose the keys of initiatives and teams with care: a key cannot
+      change after a ticket uses it.
+10. Behavior change: the Tickets page starts with the **Assignee is Me**
+    filter. A person removes the filter to see all tickets. Tell the people
+    who use the page to look at the work of a team.
 
 ## 2.85.0
 

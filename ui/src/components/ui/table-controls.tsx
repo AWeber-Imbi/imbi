@@ -1,6 +1,9 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode } from 'react'
 
 import { ChevronDown, ChevronsUpDown, ChevronUp } from 'lucide-react'
+
+import { useUrlPatch } from '@/hooks/useUrlPatch'
+import { toggled } from '@/lib/utils'
 
 import { Button } from './button'
 import { FilterPopover } from './filter-popover'
@@ -26,21 +29,21 @@ export function headerWithFilter(text: ReactNode, control: ReactNode) {
  * selected, or when one of its values is selected. The options of a
  * facet are the values of `rows`, with their row counts. A facet whose
  * key is in `hidden` does not filter: its column, and so its only filter
- * control, is not shown.
+ * control, is not shown. The selection is in the URL, in one search param
+ * per facet, named for its key. Give each of two tables on one page its
+ * own `scope`, the prefix of its params.
  */
 export function useTableFacets<K extends string, T>(
   keys: readonly K[],
   values: (row: T, key: K) => string[],
   rows: T[],
   hidden: readonly string[] = [],
+  scope = '',
 ) {
-  const [facets, setFacets] = useState(
-    () =>
-      Object.fromEntries(keys.map((k) => [k, [] as string[]])) as Record<
-        K,
-        string[]
-      >,
-  )
+  const [params, patch] = useUrlPatch()
+  const facets = Object.fromEntries(
+    keys.map((k) => [k, params.getAll(scope + k)]),
+  ) as Record<K, string[]>
   const matches = (row: T) =>
     keys.every(
       (k) =>
@@ -66,34 +69,33 @@ export function useTableFacets<K extends string, T>(
       <FilterPopover
         activeFilters={new Set(facets[key])}
         label={label}
-        onClear={() => setFacets({ ...facets, [key]: [] })}
+        onClear={() => patch({ [scope + key]: null })}
         onToggle={(slug) =>
-          setFacets({
-            ...facets,
-            [key]: facets[key].includes(slug)
-              ? facets[key].filter((s) => s !== slug)
-              : [...facets[key], slug],
-          })
+          patch({ [scope + key]: toggled(facets[key], slug) })
         }
         options={options}
       />
     )
   }
   const clear = () =>
-    setFacets(
-      Object.fromEntries(keys.map((k) => [k, [] as string[]])) as Record<
-        K,
-        string[]
-      >,
-    )
+    patch(Object.fromEntries(keys.map((k) => [scope + k, null])))
   return { clear, facet, matches }
 }
 
-/** A sort header button and the sort it applies to the rows. */
+/**
+ * A sort header button and the sort it applies to the rows. The sort is in
+ * the URL, in `sort` and `dir`; a `sort` that is not in `keys` is ignored.
+ */
 export function useTableSort<K extends string, T>(
+  keys: readonly K[],
   value: (row: T, key: K) => SortValue,
 ) {
-  const [sort, setSort] = useState<null | { dir: -1 | 1; key: K }>(null)
+  const [params, patch] = useUrlPatch()
+  const sortKey = keys.find((k) => k === params.get('sort'))
+  const sort = sortKey && {
+    dir: params.get('dir') === 'desc' ? -1 : 1,
+    key: sortKey,
+  }
   const sortButton = (key: K, text: string) => {
     const active = sort?.key === key
     const Icon = !active
@@ -105,11 +107,10 @@ export function useTableSort<K extends string, T>(
       <Button
         className={SORT_BUTTON_CLASS}
         onClick={() =>
-          setSort((s) =>
-            s?.key === key
-              ? { dir: s.dir === 1 ? -1 : 1, key }
-              : { dir: 1, key },
-          )
+          patch({
+            dir: active && sort.dir === 1 ? 'desc' : 'asc',
+            sort: key,
+          })
         }
         type="button"
         variant="ghost"

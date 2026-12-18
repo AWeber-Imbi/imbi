@@ -31,6 +31,7 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { queryKeys } from '@/lib/queryKeys'
@@ -300,7 +301,7 @@ function SourceDetailSkeleton() {
 function SourceList({ orgSlug }: { orgSlug: string }) {
   const canWrite = useHasPermission('swarm_source:write', orgSlug)
   const [adding, setAdding] = useState(false)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-swarm-sources')
   const sources = useQuery({
     queryFn: ({ signal }) => listSwarmSources(orgSlug, signal),

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
+import { ProjectTicketsTab } from '@/components/project/ProjectTicketsTab'
 import { LegacyTasksRedirect } from '@/pages/LegacyTasksRedirect'
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import type { TicketListItem } from '@/types'
@@ -24,12 +25,14 @@ vi.mock('@/api/endpoints', () => ({
   createTicket: vi.fn(),
   deleteTicket: vi.fn(),
   getAgentToolCatalog: vi.fn(),
+  getProjectListItem: vi.fn(),
   getProjectsSlim: vi.fn(),
   getTicket: vi.fn(),
   getTicketPosition: vi.fn(),
   getTicketSchema: vi.fn(() => Promise.resolve({ sections: [] })),
   listAdminUsers: vi.fn(),
   listAgents: vi.fn(),
+  listInitiatives: vi.fn(() => Promise.resolve([])),
   listTeams: vi.fn(() => Promise.resolve([])),
   listTicketEvents: vi.fn(),
   listTickets: vi.fn(),
@@ -194,6 +197,8 @@ describe('Tasks', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.sessionStorage.clear()
+    // Cleared filters: without them, the page shows only my tickets.
+    window.sessionStorage.setItem('imbi.tickets.filters', '')
     vi.stubGlobal(
       'IntersectionObserver',
       class {
@@ -234,6 +239,171 @@ describe('Tasks', () => {
       'href',
       '/tickets/acme/T-4',
     )
+  })
+
+  it('lists the tickets of a project in its Tickets tab', async () => {
+    window.history.pushState({}, '', '/projects/widget/p-1/tickets')
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    expect((await screen.findByText('Busy')).closest('a')).toHaveAttribute(
+      'href',
+      '/projects/widget/p-1/tickets/T-4',
+    )
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'] }),
+      expect.anything(),
+    )
+    expect(endpoints.listTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'] }),
+      expect.anything(),
+    )
+  })
+
+  it('filters the inbox by project', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      { archived: false, id: 'p-9', slug: 'widget' },
+    ] as never)
+    renderAt('/tickets?project=p-9')
+    await screen.findByText('Busy')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-9'] }),
+      expect.anything(),
+    )
+    expect(await screen.findByText('Project is')).toBeInTheDocument()
+    expect(screen.getByText('widget')).toBeInTheDocument()
+    // A new list query does not read the projects again.
+    fireEvent.click(screen.getByRole('button', { name: 'Show swarm runs' }))
+    await waitFor(() =>
+      expect(endpoints.countTickets).toHaveBeenCalledWith(
+        'acme',
+        expect.objectContaining({ swarm_runs: true }),
+        expect.anything(),
+      ),
+    )
+    expect(endpoints.getProjectsSlim).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers a selected archived project in the Project menu', async () => {
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      { archived: false, id: 'p-9', slug: 'widget' },
+    ] as never)
+    vi.mocked(endpoints.getProjectListItem).mockResolvedValue({
+      archived: true,
+      id: 'p-8',
+      slug: 'legacy',
+    } as never)
+    renderAt('/tickets?project=p-8')
+    await screen.findByText('Busy')
+    expect(await screen.findByText('legacy')).toBeInTheDocument()
+    expect(endpoints.getProjectListItem).toHaveBeenCalledWith(
+      'acme',
+      'p-8',
+      expect.anything(),
+    )
+    expect(endpoints.getProjectListItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the Project filter out of a project Tickets tab', async () => {
+    window.history.pushState({}, '', '/projects/widget/p-1/tickets?project=p-9')
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'] }),
+      expect.anything(),
+    )
+    expect(endpoints.countTickets).not.toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-9'] }),
+      expect.anything(),
+    )
+    expect(screen.queryByText('Project is')).not.toBeInTheDocument()
+    expect(endpoints.getProjectsSlim).not.toHaveBeenCalled()
+    // No count for a filter the tab does not show.
+    expect(screen.getByRole('button', { name: 'Filter' })).toHaveTextContent(
+      /^Filter$/,
+    )
+  })
+
+  it('keeps the Project filter of the Tickets page in a project tab', async () => {
+    window.sessionStorage.setItem('imbi.tickets.filters', '?project=p-2')
+    window.history.pushState(
+      {},
+      '',
+      '/projects/widget/p-1/tickets?state=running',
+    )
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ project_id: ['p-1'], status: ['running'] }),
+      expect.anything(),
+    )
+    expect(window.sessionStorage.getItem('imbi.tickets.filters')).toBe(
+      '?state=running&project=p-2',
+    )
+    expect(window.location.search).toBe('?state=running')
+  })
+
+  it('drops a Project parameter from a project tab address', async () => {
+    window.sessionStorage.setItem('imbi.tickets.filters', '?project=p-2')
+    window.history.pushState(
+      {},
+      '',
+      '/projects/widget/p-1/tickets?project=p-9&state=running',
+    )
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    await waitFor(() => expect(window.location.search).toBe('?state=running'))
+    expect(window.sessionStorage.getItem('imbi.tickets.filters')).toBe(
+      '?state=running&project=p-2',
+    )
+  })
+
+  it('offers the initiative action in a project tab without filters', async () => {
+    vi.mocked(endpoints.listInitiatives).mockResolvedValue([
+      { key: 'I-1', name: 'Launch' },
+    ] as never)
+    window.history.pushState({}, '', '/projects/widget/p-1/tickets')
+    render(
+      <ProjectTicketsTab
+        basePath="/projects/widget/p-1/tickets"
+        orgSlug="acme"
+        projectId="p-1"
+      />,
+    )
+    await screen.findByText('Busy')
+    expect(
+      await screen.findByRole('button', {
+        name: 'Add these tickets to an initiative',
+      }),
+    ).toBeInTheDocument()
   })
 
   it('shows the summary fields of a row as chips', async () => {
@@ -697,7 +867,7 @@ describe('Tasks', () => {
       ),
     )
     expect(screen.getByText('Assignee is')).toBeInTheDocument()
-    expect(window.location.search).toBe('?assignee=me')
+    expect(window.location.search).toBe('?assignee=me&q=billing')
   })
 
   it('names each assignee, with the domain when two share a name', async () => {
@@ -820,13 +990,16 @@ describe('Tasks', () => {
     fireEvent.change(screen.getByLabelText('Filter tickets'), {
       target: { value: 'billing' },
     })
+    await waitFor(() => expect(window.location.search).toContain('q=billing'))
     fireEvent.click(screen.getByRole('link', { name: 'Away' }))
     await screen.findByText('Elsewhere')
     fireEvent.click(screen.getByRole('link', { name: 'Back to tickets' }))
     expect(await screen.findByLabelText('Filter tickets')).toHaveValue(
       'billing',
     )
-    await waitFor(() => expect(window.location.search).toBe('?state=closed'))
+    await waitFor(() =>
+      expect(window.location.search).toBe('?state=closed&q=billing'),
+    )
   })
 
   it('reads the filters from the address', async () => {
@@ -982,6 +1155,99 @@ describe('Tasks', () => {
     await screen.findByText('Old work')
     expect(screen.queryByText('Busy')).not.toBeInTheDocument()
     await waitFor(() => expect(window.location.search).toBe('?state=closed'))
+  })
+
+  it('starts with my tickets and keeps the filter cleared', async () => {
+    window.sessionStorage.removeItem('imbi.tickets.filters')
+    const { unmount } = renderAt('/tickets')
+    await screen.findByText('Busy')
+    expect(window.location.search).toBe('?assignee=me')
+    expect(endpoints.countTickets).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ mine: true }),
+      expect.anything(),
+    )
+    expect(endpoints.countTickets).not.toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({ mine: false }),
+      expect.anything(),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove the Assignee filter' }),
+    )
+    await waitFor(() => expect(window.location.search).toBe(''))
+    unmount()
+    renderAt('/tickets')
+    await screen.findByText('Busy')
+    expect(window.location.search).toBe('')
+  })
+
+  it('keeps the filter cleared when session storage is blocked', async () => {
+    const blocked = vi
+      .spyOn(window, 'sessionStorage', 'get')
+      .mockImplementation(() => {
+        throw new Error('blocked')
+      })
+    try {
+      renderAt('/tickets')
+      await screen.findByText('Busy')
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Remove the Assignee filter' }),
+      )
+      await waitFor(() =>
+        expect(endpoints.countTickets).toHaveBeenLastCalledWith(
+          'acme',
+          expect.objectContaining({ mine: false }),
+          expect.anything(),
+        ),
+      )
+      expect(window.location.search).toBe('')
+    } finally {
+      blocked.mockRestore()
+    }
+  })
+
+  it('says how to see all tickets when I have none', async () => {
+    window.sessionStorage.removeItem('imbi.tickets.filters')
+    serve([])
+    renderAt('/tickets')
+    expect(
+      await screen.findByText(/^You have no tickets\. Remove the Assignee/),
+    ).toBeInTheDocument()
+  })
+
+  it('opens a link with search text and run groups', async () => {
+    renderAt('/tickets?q=fix&group=run')
+    const box = await screen.findByLabelText('Filter tickets')
+    expect(box).toHaveValue('fix')
+    await waitFor(() =>
+      expect(endpoints.countTickets).toHaveBeenCalledWith(
+        'acme',
+        expect.objectContaining({ group_by: 'run', q: 'fix' }),
+        expect.anything(),
+      ),
+    )
+    fireEvent.change(box, { target: { value: 'deploy' } })
+    await waitFor(() =>
+      expect(window.location.search).toBe('?q=deploy&group=run'),
+    )
+  })
+
+  it('clears the search that Back restored, before the delay ends', async () => {
+    renderAt('/tickets?assignee=me')
+    const box = await screen.findByLabelText('Filter tickets')
+    act(() => {
+      window.history.pushState(
+        { idx: 1, key: 'back' },
+        '',
+        '/tickets?assignee=me&q=fix',
+      )
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(box).toHaveValue('fix'), { interval: 5 })
+    fireEvent.change(box, { target: { value: '' } })
+    await waitFor(() => expect(window.location.search).toBe('?assignee=me'))
+    expect(box).toHaveValue('')
   })
 
   it('keeps the filters when a task opens', async () => {
@@ -1735,6 +2001,21 @@ describe('Tasks', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('links the workflow run that made the ticket', async () => {
+    vi.mocked(endpoints.getTicket).mockResolvedValue({
+      ...closedTask(1),
+      workflow_run: {
+        id: 'run-1',
+        workflow_name: 'Nightly',
+        workflow_slug: 'nightly',
+      },
+    })
+    renderAt('/tickets/acme/T-11')
+    expect(
+      await screen.findByRole('link', { name: 'Workflow run of Nightly' }),
+    ).toHaveAttribute('href', '/agents/workflows/nightly/runs/run-1')
+  })
+
   it('explains why a workflow step ticket has no retry', async () => {
     vi.mocked(endpoints.getTicket).mockResolvedValue({
       ...closedTask(1),
@@ -2210,7 +2491,7 @@ describe('Tasks', () => {
       expect(bars[2]).toHaveClass('bg-(--ds-border-info)')
       expect(within(row).getByRole('link')).toHaveAttribute(
         'href',
-        '/tickets/acme/T-23',
+        '/tickets/acme/T-23?group=run',
       )
     })
 
@@ -2226,18 +2507,18 @@ describe('Tasks', () => {
           .map((a) => a.getAttribute('href'))
       // The last two children of T-21 show until Show all.
       expect(shown()).toEqual([
-        '/tickets/acme/T-21',
-        '/tickets/acme/T-26',
-        '/tickets/acme/T-27',
-        '/tickets/acme/T-22',
-        '/tickets/acme/T-24',
-        '/tickets/acme/T-23',
+        '/tickets/acme/T-21?group=run',
+        '/tickets/acme/T-26?group=run',
+        '/tickets/acme/T-27?group=run',
+        '/tickets/acme/T-22?group=run',
+        '/tickets/acme/T-24?group=run',
+        '/tickets/acme/T-23?group=run',
         '/agents/workflows/impl/runs/run-1',
       ])
       fireEvent.click(
         within(list).getByRole('button', { name: 'Show all 3 child tasks' }),
       )
-      expect(shown()).toContain('/tickets/acme/T-25')
+      expect(shown()).toContain('/tickets/acme/T-25?group=run')
       expect(within(list).getByText('Open run')).toBeInTheDocument()
       fireEvent.click(expand)
       expect(
@@ -2253,7 +2534,7 @@ describe('Tasks', () => {
         within(list)
           .getAllByRole('link')
           .find((a) => a.getAttribute('aria-current') === 'page'),
-      ).toHaveAttribute('href', '/tickets/acme/T-24')
+      ).toHaveAttribute('href', '/tickets/acme/T-24?group=run')
     })
 
     it('opens the run that holds the ticket it reveals', async () => {
@@ -2277,11 +2558,13 @@ describe('Tasks', () => {
           scrollIntoView.mock.contexts.map((el) =>
             (el as HTMLElement).getAttribute('href'),
           ),
-        ).toContain('/tickets/acme/T-24'),
+        ).toContain('/tickets/acme/T-24?group=run'),
       )
     })
 
     it('fetches the page of a collapsed group to open the revealed run', async () => {
+      // A new browser tab groups as the user did the last time.
+      window.sessionStorage.removeItem('imbi.tickets.filters')
       vi.mocked(window.localStorage.getItem).mockImplementation((key) =>
         key === 'imbi.tasks.collapsed'
           ? '["running"]'
@@ -2386,7 +2669,7 @@ describe('Tasks', () => {
       const list = screen.getByRole('list', { name: 'Tickets of PSE-1' })
       const link = within(list)
         .getAllByRole('link')
-        .find((a) => a.getAttribute('href') === '/tickets/acme/T-25')
+        .find((a) => a.getAttribute('href') === '/tickets/acme/T-25?group=run')
       expect(link).toHaveAttribute('aria-current', 'page')
     })
 

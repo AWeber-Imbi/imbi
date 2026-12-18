@@ -482,7 +482,7 @@ class FactsTestCase(_WorkflowTestCase):
             **changes,
         }
 
-    async def _ticket(self, short_id: str, pr_url: str) -> None:
+    async def _ticket(self, short_id: str, pr_url: str | None) -> None:
         ticket_id = uuid.uuid4()
         async with self.pool.connection() as conn:
             await conn.execute(
@@ -498,6 +498,8 @@ class FactsTestCase(_WorkflowTestCase):
                     pg_json.Jsonb({'kind': 'human'}),
                 ),
             )
+            if pr_url is None:
+                return
             await conn.execute(
                 'INSERT INTO tickets.ticket_links (organization_id,'
                 ' ticket_id, url, kind, added_by_kind, added_by)'
@@ -519,6 +521,8 @@ class FactsTestCase(_WorkflowTestCase):
             },
         ]
         await self._ticket('T-40', url.upper() + '/')
+        for short_id in ('T-3', 'T-12'):
+            await self._ticket(short_id, None)
         payload = await self.facts.payload(self._row())
         self.assertEqual(
             payload,

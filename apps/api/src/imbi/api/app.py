@@ -22,6 +22,8 @@ from imbi.api import (
     preferences,
     secret_broker,
     settings,
+    stage_agents,
+    stage_approvals,
     swarms,
     tickets,
     version,
@@ -125,6 +127,8 @@ def create_app() -> fastapi.FastAPI:
             lifespans.iggy_metrics_hook,
             graph.graph_lifespan,
             tickets.store_lifespan,
+            stage_agents.hook,
+            stage_approvals.hook,
             # Before harness: its fencer must be registered before the
             # lease sweep starts, and stay until the sweep stops.
             secret_broker.store_lifespan,

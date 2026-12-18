@@ -8,6 +8,7 @@ import { formatMoney } from '@/components/agents/agentDraft'
 import { formatShare } from '@/components/agents/agentUsage'
 import { matches as textMatches } from '@/components/agents/taskSearch'
 import {
+  emptyRoles,
   initiativePath,
   labelOf,
   LEVELS,
@@ -34,6 +35,7 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { formatDate } from '@/lib/formatDate'
 import type { Initiative } from '@/types'
 
@@ -70,8 +72,12 @@ export function InitiativesPage() {
   const shareOf = (i: Initiative) =>
     pool?.shares.find((s) => s.initiative?.key === i.key)
   const [creating, setCreating] = useState(false)
-  const [search, setSearch] = useState('')
-  const [status, setStatus] = useState<Initiative['status']>('active')
+  const [search, setSearch] = useUrlSearch()
+  const [status, setStatus] = useUrlParam<Initiative['status']>(
+    'status',
+    'active',
+    STATUSES,
+  )
   const [hidden, setHidden] = useHiddenColumns('initiatives')
   const inStatus = data.filter((i) => i.status === status)
   const { facet, matches } = useTableFacets(
@@ -139,6 +145,11 @@ export function InitiativesPage() {
                 <div>
                   <div className="text-primary font-medium">{i.name}</div>
                   <div className="text-tertiary font-mono text-xs">{i.key}</div>
+                  {emptyRoles(i).length > 0 && (
+                    <div className="text-warning text-xs">
+                      Nobody has the role {emptyRoles(i).join(', ')}
+                    </div>
+                  )}
                 </div>
               ),
             },

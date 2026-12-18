@@ -46,7 +46,7 @@ import pydantic
 from imbi.api import teams, tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects, pull_requests
-from imbi.api.tickets import custom_fields
+from imbi.api.tickets import custom_fields, stages
 from imbi.common import clickhouse, graph, models
 
 ticket_todo_router = fastapi.APIRouter(tags=['Agent Tasks'])
@@ -140,6 +140,12 @@ class TodoTicket(pydantic.BaseModel):
     #: owner, and after it returned.
     return_step: str | None = None
     progress_note: str | None = None
+    #: The key of the initiative.
+    initiative: str | None = None
+    #: The stage of the ticket in the process of its initiative.
+    process_stage: str | None = None
+    #: See the ticket.
+    skipped_gates: list[str] | None = None
     projects: list[TodoProject]
     pull_requests: list[TodoPullRequest]
     #: The releases of the project by environment, in pipeline order;
@@ -360,6 +366,17 @@ def _classify(
     return None
 
 
+def _waits_on_other(row: dict[str, typing.Any], email: str) -> bool:
+    """Whether the ticket waits for the decision of another person, or of
+    a role that nobody has, in the process of its initiative (ADR 0039).
+    Its owner cannot decide."""
+    return bool(
+        row['status'] == 'needs_review'
+        and (row['assignee'] or '').lower() != email.lower()
+        and tickets.in_process(row)
+    )
+
+
 def _needed_release(indexes: list[int | None]) -> int | None:
     """The release index that an environment needs for every merged PR
     of a ticket: the latest one. ``None`` when there is no merged PR,
@@ -404,13 +421,13 @@ async def list_ticket_todo(
         403: The caller is not a member of the org.
 
     """
+    email = auth.user.email if auth.user is not None else ''
     (targets, envs), rows, summaries = await asyncio.gather(
         _org_settings(db, org_id),
-        store.todo(org_id, auth.user.email)
-        if auth.user is not None
-        else asyncio.sleep(0, []),
+        store.todo(org_id, email) if email else asyncio.sleep(0, []),
         custom_fields.summaries(db),
     )
+    rows = [row for row in rows if not _waits_on_other(row, email)]
     urls = sorted({url for row in rows for url in row['pr_urls']})
     single = sorted(
         {
@@ -474,8 +491,9 @@ async def list_ticket_todo(
         stage, since = classified
         waited = max((now - since).total_seconds() / 3600, 0.0)
         target = target_by_stage[stage]
-        if target is not None and row['initiative_level']:
-            target *= getattr(targets.by_level, row['initiative_level'])
+        initiative: dict[str, typing.Any] = row['initiative'] or {}
+        if target is not None and initiative:
+            target *= getattr(targets.by_level, initiative['level'])
         score = None
         if target is not None:
             score = (_URGENT if row['priority'] == 'urgent' else 0) + (
@@ -530,6 +548,11 @@ async def list_ticket_todo(
                 request_title=row['request_title'],
                 return_step=row['return_step'],
                 progress_note=row['progress_note'],
+                initiative=initiative.get('key'),
+                skipped_gates=row['skipped_gates'],
+                process_stage=stages.current(row)
+                if tickets.in_process(row)
+                else None,
                 projects=ticket_projects,
                 pull_requests=linked,
                 track=[

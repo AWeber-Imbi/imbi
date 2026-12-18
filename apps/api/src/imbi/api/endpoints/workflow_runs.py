@@ -58,12 +58,14 @@ from imbi.api import tickets as ticket_store
 from imbi.api.auth import organizations, permissions
 from imbi.api.email import client as email_client
 from imbi.api.email import templates as email_templates
+from imbi.api.endpoints import agents as agents_api
 from imbi.api.endpoints import project_deployments, tickets
 from imbi.api.endpoints import swarms as swarms_api
 from imbi.api.plugins.resolution import ResolvedCapability
 from imbi.api.secret_broker import broker as secrets_broker
 from imbi.api.secret_broker import providers as secret_providers
 from imbi.api.swarms import service as swarm_service
+from imbi.api.tickets import owners, stages
 from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import (
     http_calls,
@@ -399,7 +401,7 @@ class StepAgentTask(agent_step.TicketAttributes):
     """The attributes of :class:`agent_step.TicketAttributes` are set
     when the task is closed."""
 
-    #: The short id, ``T-<n>``.
+    #: The short id, for example ``T-12``.
     task_id: str
     status: str
     outcome: str | None
@@ -869,6 +871,7 @@ async def _step_owner(
     run: workflows.Row,
     step: workflows.Row,
     ticket_owner: str | None = None,
+    agent_id: str | None = None,
 ) -> str | None:
     """Return the owner of the task of an agent step, or ``None``.
 
@@ -878,7 +881,9 @@ async def _step_owner(
     the run's origin (``origin['user']``) owns the tasks when they can
     also make agent tasks: the person who started a manual run, or the
     person who caused a webhook delivery, as the gateway resolved them.
-    Otherwise the activator owns them.
+    Otherwise the service account of the agent ``agent_id`` owns them,
+    when it can make agent tasks, else the activator. With no
+    ``agent_id`` (a ticket for a person), the activator owns them.
 
     ``ticket_owner`` is the owner of the ticket whose change or
     comment started the run (see :func:`_ticket_owner`): a ticket
@@ -886,7 +891,7 @@ async def _step_owner(
     person of the run. They own the task when they can make agent
     tasks, so that the agent's requests, and its hand-offs to its
     owner, reach the person whose ticket the run works. Otherwise the
-    activator owns it, as for any other run.
+    rules of any other run apply.
 
     An operator who retried the step with a note owns its task: the
     agent acts on the note as the person who wrote it, never as another
@@ -907,9 +912,14 @@ async def _step_owner(
         return ticket_owner
     origin: dict[str, typing.Any] = run['origin'] or {}
     person: str | None = origin.get('user')
-    if person and person != activator:
-        if await tickets.may_create(db, org_slug, person):
-            return person
+    if person and (
+        person == activator or await tickets.may_create(db, org_slug, person)
+    ):
+        return person
+    if agent_id:
+        account = await agents_api.service_account_slug(db, agent_id)
+        if account and await tickets.may_create(db, org_slug, account):
+            return account
     return activator
 
 
@@ -923,7 +933,8 @@ async def _ticket_owner(
     change only when no person made it (a workflow, an agent, or the
     system): the change records no actor, so a person's change could be
     another person's. A run that another person started cannot make a
-    person own a task they did not ask for.
+    person own a task they did not ask for. The service account of an
+    agent does not count: it owns only the tickets of its own agent.
     """
     if run['origin_kind'] not in ticket_trigger.KINDS:
         return None
@@ -939,7 +950,7 @@ async def _ticket_owner(
     else:
         author = None
     ticket = await tasks.get(org_id, short_id)
-    if ticket is None or not ticket['owner']:
+    if ticket is None or not owners.is_person(ticket['owner']):
         return None
     owner = str(ticket['owner'])
     if author is not None and owner.casefold() != author.casefold():
@@ -1037,7 +1048,7 @@ async def _pinned_agent_ids(
 
 
 #: A rendered parent ticket: a short id, as ``slack_step.TICKET`` takes.
-_SHORT_ID = re.compile(r'T-[0-9]+')
+_SHORT_ID = re.compile(slack_step.SHORT_ID)
 
 
 def _parent_ticket(
@@ -2471,6 +2482,7 @@ async def assign_step_ticket(
             ticket_store.ChainPinned: 'chain_pinned',
             ticket_store.CancelPending: 'cancel_pending',
             ticket_store.RolesChanged: 'roles_changed',
+            stages.GateOpen: 'gate_open',
         }
         try:
             # The roles are read again under the lock, so a person who
@@ -2681,6 +2693,7 @@ async def create_step_ticket(
                 run,
                 step,
                 await _ticket_owner(tasks, org_id, run),
+                None if params.owner else params.agent_id,
             ),
             str(workflow['id']),
         ),
@@ -2952,6 +2965,7 @@ async def step_agent_task(
             run,
             step,
             await _ticket_owner(tasks, org_id, run),
+            agent_id,
         )
         if owner is None:
             raise fastapi.HTTPException(

@@ -43,6 +43,7 @@ from .components import (
     components_router,
 )
 from .dashboard import dashboard_org_router
+from .deploy_approvals import deploy_approvals_router
 from .document_analytics import (
     document_analytics_org_router,
     document_analytics_router,
@@ -239,6 +240,7 @@ project_router.include_router(
     prefix='/services',
 )
 project_router.include_router(release_period_status_router)
+project_router.include_router(deploy_approvals_router)
 project_router.include_router(
     documents_project_router,
     prefix='/documents',
@@ -1300,7 +1302,10 @@ _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
     ('tickets', 'ticket_dependencies'),
     ('tickets', 'ticket_projects'),
     ('tickets', 'tickets'),
+    ('tickets', 'ticket_prefixes'),
     ('tickets', 'initiatives'),
+    ('tickets', 'merge_checks'),
+    ('tickets', 'deploy_approvals'),
     ('tickets', 'share_pools'),
     ('tickets', 'ticket_id_sequences'),
     ('workflow_runtime', 'plugin_step_calls'),

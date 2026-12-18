@@ -265,7 +265,7 @@ async def assert_not_in_release_period(
     )
 
 
-def _one_commit_on_top(diff: plugin_base.CompareResult | None) -> bool:
+def one_commit_on_top(diff: plugin_base.CompareResult | None) -> bool:
     """``True`` when ``diff`` shows its head as exactly one commit on
     top of its base: one ahead, none behind. ``None`` (a failed
     compare) is ``False``, so the check fails closed."""
@@ -318,7 +318,7 @@ async def assert_promote_can_ship(
         if (
             sha is not None
             and covers(found, environment, sha, tag)
-            and _one_commit_on_top(await compare(sha, tagged_sha))
+            and one_commit_on_top(await compare(sha, tagged_sha))
         ):
             # Read again after the compare, so that a revoke during
             # the compare refuses the promote.
@@ -330,18 +330,14 @@ async def assert_promote_can_ship(
     )
 
 
-async def _assert_approved(
-    db: graph.Graph,
-    org: OrgPeriods,
+async def one_commit(
     project_id: str,
-    environment: str,
     refs: collections.abc.Sequence[str],
-    new_tag: str | None,
+    new_tag: str | None = None,
 ) -> str | None:
-    """The gate of :func:`assert_not_in_release_period` on ``org``."""
-    periods = org.active(environment)
-    if not periods:
-        return None
+    """The full sha that all of ``refs`` name, or ``None`` when they do
+    not name exactly one. ``new_tag``: see
+    :func:`assert_not_in_release_period`."""
     resolved = await asyncio.gather(
         *(resolve_sha(project_id, ref) for ref in refs if ref)
     )
@@ -356,7 +352,22 @@ async def _assert_approved(
         shas |= tagged
         if len(tagged) > 1:
             shas.add(None)
-    sha = shas.pop() if len(shas) == 1 else None
+    return shas.pop() if len(shas) == 1 else None
+
+
+async def _assert_approved(
+    db: graph.Graph,
+    org: OrgPeriods,
+    project_id: str,
+    environment: str,
+    refs: collections.abc.Sequence[str],
+    new_tag: str | None,
+) -> str | None:
+    """The gate of :func:`assert_not_in_release_period` on ``org``."""
+    periods = org.active(environment)
+    if not periods:
+        return None
+    sha = await one_commit(project_id, refs, new_tag)
     if sha is not None and covers(
         await approvals(db, org.org_id, project_id=project_id),
         environment,

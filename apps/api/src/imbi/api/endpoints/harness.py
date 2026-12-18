@@ -42,7 +42,13 @@ import fastapi
 import pydantic
 from fastapi import responses
 
-from imbi.api import agent_tools, harness, secret_broker, tickets
+from imbi.api import (
+    agent_tools,
+    harness,
+    initiatives,
+    secret_broker,
+    tickets,
+)
 from imbi.api import settings as api_settings
 from imbi.api.auth import autonomous, organizations, permissions
 from imbi.api.endpoints import _helpers
@@ -954,6 +960,9 @@ async def _identity(
                 )
             ).model_copy(
                 update={
+                    'system_prompt_prefix': await initiatives.agent_prompt(
+                        db, task, merged.system_prompt_prefix
+                    ),
                     'model_upstream': upstream,
                     'plugins': _with_swarm_plugins(
                         task, merged.plugins, config.allowed_marketplaces

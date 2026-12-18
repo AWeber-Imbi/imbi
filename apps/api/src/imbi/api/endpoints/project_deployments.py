@@ -25,7 +25,13 @@ import httpx
 import nanoid
 import pydantic
 
-from imbi.api import blueprint_values, component_facts, release_periods
+from imbi.api import (
+    blueprint_values,
+    component_facts,
+    deploy_approvals,
+    release_periods,
+    stage_approvals,
+)
 from imbi.api.auth import autonomous, permissions, principals
 from imbi.api.commit_sync import queue as commit_sync_queue
 from imbi.api.commit_sync import service as commit_sync_service
@@ -66,7 +72,7 @@ from imbi.api.release_promote import queue as release_promote_queue
 from imbi.api.release_promote import service as release_promote_service
 from imbi.api.scoring import OptionalValkeyClient
 from imbi.api.scoring import queue as score_queue
-from imbi.api.workflows import release_trigger, run_store
+from imbi.api.workflows import release_trigger, run_store, shipped
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import (
     blueprints,
@@ -2891,6 +2897,7 @@ async def ingest_drift_notes(
 @project_deployments_router.post(
     '/environments/{env_slug}/deployments',
     status_code=201,
+    dependencies=[fastapi.Depends(stage_approvals.agent_record)],
     response_model=UnattachedDeploymentResponse,
 )
 async def record_unattached_deployment(
@@ -3366,9 +3373,46 @@ async def _assert_ref_unmoved(
             status_code=409,
             detail=(
                 f'{ref} moved from {sha} to {current.sha} after Imbi '
-                f'checked it, so Imbi did not deploy it.'
+                f'checked it, so Imbi did not use it.'
             ),
         )
+
+
+async def _assert_can_ship(
+    db: graph.Graph,
+    org_slug: str,
+    project_id: str,
+    environment: str,
+    refs: list[str],
+    *,
+    new_tag: str | None = None,
+) -> str | None:
+    """Refuse a change that a release period, a gate of a process, or an
+    environment that needs an approval for each deploy holds.
+    Return the sha that they checked, if any."""
+    period = await release_periods.assert_not_in_release_period(
+        db, org_slug, project_id, environment, refs, new_tag=new_tag
+    )
+    gate = await stage_approvals.assert_approved(
+        db,
+        project_id,
+        environment,
+        refs,
+        new_tag=new_tag,
+        contains=_contains(db, org_slug, project_id),
+    )
+    approved = await deploy_approvals.assert_approved(
+        db, org_slug, project_id, environment, refs, new_tag=new_tag
+    )
+    checked = {sha for sha in (gate, period, approved) if sha}
+    if len(checked) > 1:
+        # The ref moved while the gates read it: each gate must check the
+        # commit that ships.
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'{", ".join(refs)} moved during the checks; try again',
+        )
+    return gate or period or approved
 
 
 async def _handle_deploy(
@@ -3414,7 +3458,7 @@ async def _handle_deploy(
         committish=body.committish[:7].lower(),
     )
     # The dispatch ships ``ref_label`` when it is set, so it is gated too.
-    approved = await release_periods.assert_not_in_release_period(
+    approved = await _assert_can_ship(
         db,
         org_slug,
         project_id,
@@ -3773,6 +3817,7 @@ async def _cut_tag_and_release(
     prerelease: bool,
     warnings: list[str],
     project_id: str,
+    approved: str | None = None,
     log_context: str = '',
 ) -> tuple[TagCut, typing.Any]:
     """Cut a git tag *and* create its release at ``from_committish``.
@@ -3781,6 +3826,8 @@ async def _cut_tag_and_release(
     deployment to gate the release on so both halves run in one step.
     ``promote`` deliberately does *not* use this: it cuts the tag now
     (:func:`_cut_tag`) and defers the release to :func:`publish_release`.
+    ``approved``: the sha that a gate checked. The tag must name it, also
+    when the tag was there before or Imbi could not cut it.
     Returns how the tag cut went (:data:`TagCut`) and the
     plugin-returned ``ReleaseInfo`` (see :func:`_create_remote_release`).
     """
@@ -3797,6 +3844,9 @@ async def _cut_tag_and_release(
         warnings=warnings,
         project_id=project_id,
         log_context=log_context,
+    )
+    await _assert_ref_unmoved(
+        handler, ctx, _resolve_credentials(ctx, credentials), tag, approved
     )
     release_info = await _create_remote_release(
         db,
@@ -4624,7 +4674,7 @@ async def _handle_promote(
     # Before the tag cut: a refused promote creates no tag or release.
     # An existing ``tag`` is what ships, so it must name the commit; a
     # tag not cut yet is cut at ``from_committish``.
-    approved = await release_periods.assert_not_in_release_period(
+    approved = await _assert_can_ship(
         db,
         org_slug,
         project_id,
@@ -5039,6 +5089,37 @@ def _watcher_auth() -> permissions.AuthContext:
     return principals.system_auth(
         principals.RELEASE_PROMOTE, 'Imbi Release Promote'
     )
+
+
+async def watcher_capability(
+    db: graph.Graph, org_slug: str, project_id: str
+) -> tuple[DeploymentCapability, PluginContext, dict[str, str]]:
+    """The deployment capability of a project, for work that Imbi does
+    with no caller."""
+    resolved, ctx, credentials = await _resolve_and_context(
+        db, org_slug, project_id, _watcher_auth(), best_effort_identity=True
+    )
+    return _handler(resolved), ctx, _resolve_credentials(ctx, credentials)
+
+
+def _contains(
+    db: graph.Graph, org_slug: str, project_id: str
+) -> stage_approvals.Contains:
+    """Ask the remote, as Imbi, if a commit has another. It resolves the
+    capability only when a gate asks."""
+    found: list[tuple[DeploymentCapability, PluginContext, dict[str, str]]]
+    found = []
+
+    async def contains(head: str, commit: str) -> bool:
+        if not found:
+            found.append(await watcher_capability(db, org_slug, project_id))
+        handler, ctx, credentials = found[0]
+        result = await call_with_timeout(
+            handler.compare(ctx, credentials, base=commit, head=head)
+        )
+        return result.behind == 0
+
+    return contains
 
 
 async def _project_delivery(
@@ -5912,6 +5993,18 @@ async def complete_promote_build(
     )
 
     if not deploy:
+        # The build can have tagged a commit with more changes. The tag
+        # exists now, but Imbi does not finish or announce the release.
+        await stage_approvals.assert_approved(
+            db,
+            project_id,
+            None,
+            [tagged.sha if tagged is not None else tag],
+            new_tag=tag,
+            built=True,
+            contains=_contains(db, org_slug, project_id),
+            release_id=release_id,
+        )
         LOGGER.info(
             'release-promote finished build-only release %s for project %s',
             tag,
@@ -5951,6 +6044,16 @@ async def complete_promote_build(
         )
         return in_flight
 
+    tagged_sha = tagged.sha if tagged is not None else None
+
+    def compare(
+        base: str, head: str
+    ) -> collections.abc.Awaitable[plugin_base.CompareResult | None]:
+        return _best_effort(
+            handler.compare(ctx, creds, base=base, head=head),
+            f'compare {base}...{head} for project {project_id}',
+        )
+
     # A period may have started since the request-time gate, so gate
     # again, on what the tag ships.
     await release_periods.assert_promote_can_ship(
@@ -5960,11 +6063,28 @@ async def complete_promote_build(
         to_environment,
         approved=approved,
         tag=tag,
-        tagged_sha=tagged.sha if tagged is not None else None,
-        compare=lambda base, head: _best_effort(
-            handler.compare(ctx, creds, base=base, head=head),
-            f'compare {base}...{head} for project {project_id}',
-        ),
+        tagged_sha=tagged_sha,
+        compare=compare,
+    )
+    # The build can have tagged a commit with more changes.
+    checked = await stage_approvals.assert_approved(
+        db,
+        project_id,
+        to_environment,
+        [tagged_sha or tag],
+        new_tag=tag,
+        built=True,
+        contains=_contains(db, org_slug, project_id),
+        release_id=release_id,
+    )
+    await deploy_approvals.assert_build_can_ship(
+        db,
+        org_slug,
+        project_id,
+        to_environment,
+        approved=approved,
+        tagged_sha=tagged_sha,
+        compare=compare,
     )
 
     # Look up before the dispatch: a failed lookup must stop the promote
@@ -5977,7 +6097,11 @@ async def complete_promote_build(
             for key, value in ctx.environment_config.items()
         }
     await _assert_ref_unmoved(
-        handler, ctx, creds, tag, tagged.sha if tagged is not None else None
+        handler,
+        ctx,
+        creds,
+        tag,
+        tagged.sha if tagged is not None else checked,
     )
     run = await call_with_timeout(
         handler.trigger_deployment(ctx, creds, ref_or_sha=tag, inputs=inputs)
@@ -6467,6 +6591,7 @@ def _build_release_notes_prompt(
     suggested_version: str | None = None,
     dependency_changes: collections.abc.Sequence[str] | None = None,
     *,
+    ticket_keys: collections.abc.Iterable[str] = (),
     today: datetime.date | None = None,
 ) -> str:
     today = today or datetime.datetime.now(datetime.UTC).date()
@@ -6500,6 +6625,8 @@ def _build_release_notes_prompt(
                     _truncate_commit_body(commit.body), '    '
                 ).rstrip()
             )
+    if keys := sorted(ticket_keys, key=shipped.key_order):
+        body_lines.extend(['', f'Imbi ticket keys: {", ".join(keys)}'])
     if dependency_changes is not None:
         body_lines.append('')
         if dependency_changes:
@@ -6644,6 +6771,15 @@ async def draft_release_notes(
         ),
         notes_markdown=_fallback_notes(commits),
     )
+    tickets: collections.abc.Collection[str] = shipped.ticket_keys(
+        *(
+            text
+            for c in commits[:_PROMPT_COMMIT_CAP]
+            for text in (c.message, c.body)
+        )
+    )
+    if tickets:
+        tickets = await shipped.only_tickets(db.pool, ctx.org_id, tickets)
     completion = await anthropic.complete_json(
         _build_release_notes_prompt(
             ctx.project_slug,
@@ -6656,6 +6792,7 @@ async def draft_release_notes(
             await _dependency_changes(
                 db, project_id, body.last_tag, body.head_sha
             ),
+            ticket_keys=tickets,
             today=today,
         ),
         schema=DraftReleaseNotes,
@@ -7671,6 +7808,14 @@ async def cut_release(
     await _assert_no_release_in_flight(
         db, project_id, tag=body.tag, action='release'
     )
+    approved = await stage_approvals.assert_approved(
+        db,
+        project_id,
+        None,
+        [body.committish],
+        new_tag=body.tag,
+        contains=_contains(db, org_slug, project_id),
+    )
 
     resolved, ctx, credentials = await _resolve_and_context(
         db, org_slug, project_id, auth, source=source
@@ -7739,6 +7884,7 @@ async def cut_release(
         prerelease=body.prerelease,
         warnings=warnings,
         project_id=project_id,
+        approved=approved,
         log_context='release-cut',
     )
     release_url = (release_info.html_url if release_info else None) or (
@@ -7908,6 +8054,15 @@ async def publish_release(
     # and a sibling release cut from the same commit must not veto this
     # one's ratification.
     await _assert_not_blocked(db, project_id, tag=tag)
+    approved = await stage_approvals.assert_approved(
+        db,
+        project_id,
+        None,
+        [str(release.get('committish') or tag)],
+        new_tag=tag,
+        built=True,
+        contains=_contains(db, org_slug, project_id),
+    )
 
     resolved, ctx, credentials = await _resolve_and_context(
         db,
@@ -7921,6 +8076,9 @@ async def publish_release(
         best_effort_identity=True,
     )
     handler = _handler(resolved)
+    await _assert_ref_unmoved(
+        handler, ctx, _resolve_credentials(ctx, credentials), tag, approved
+    )
 
     warnings: list[str] = []
     release_info = await _create_remote_release(

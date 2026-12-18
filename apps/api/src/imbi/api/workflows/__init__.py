@@ -118,6 +118,7 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
                 deployments=announcer,
                 releases=releases,
                 swarm_store=SwarmStore(pool),
+                db=_graph,
             )
         )
         try:

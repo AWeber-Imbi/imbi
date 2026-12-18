@@ -17,7 +17,9 @@ back. When the transaction created the ticket or changed its status,
 the change hooks run next (:func:`register_change_hook`).
 """
 
+import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import datetime
 import decimal
@@ -36,7 +38,15 @@ from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
 from imbi.api import blueprint_attributes
-from imbi.api.tickets import announce, code_channel, handoffs, log
+from imbi.api.tickets import (
+    announce,
+    code_channel,
+    handoffs,
+    log,
+    owners,
+    prefixes,
+    stages,
+)
 from imbi.api.tickets import order as backlog_order
 from imbi.common import relational
 from imbi.common.labels import (
@@ -127,6 +137,41 @@ _fields_filter: OutboxFilter | None = None
 #: ``fields_outbox`` rows.
 _labels_filter: OutboxFilter | None = None
 
+#: Returns an agent, by organization id and agent id, as the assignee of a
+#: ticket. ``None``: it is gone or disabled.
+type AgentResolver = abc.Callable[[str, str], abc.Awaitable[HandOff | None]]
+
+_agent_resolver: AgentResolver | None = None
+
+#: Finds the newest commit of each pull request, by :func:`url_key`.
+type CommitReader = abc.Callable[[list[str]], abc.Awaitable[dict[str, str]]]
+
+_commit_reader: CommitReader | None = None
+
+#: The agents that the running method of the store knows; see
+#: :func:`_agent`.
+_agents: contextvars.ContextVar[
+    dict[tuple[str, str], HandOff | None] | None
+] = contextvars.ContextVar('agents', default=None)
+
+
+class _AgentUnknown(Exception):
+    """A process needs this agent. The method rolls back, finds it with
+    no lock held, and runs again."""
+
+    def __init__(self, organization_id: str, agent_id: str) -> None:
+        super().__init__(agent_id)
+        self.key = (organization_id, agent_id)
+
+
+async def _resolve_agent(
+    organization_id: str, agent_id: str
+) -> HandOff | None:
+    if _agent_resolver is None:
+        return None
+    return await _agent_resolver(organization_id, agent_id)
+
+
 #: The event types of a creation and a status change.
 _CHANGE_EVENTS = frozenset({'ticket.created', 'state.changed'})
 
@@ -176,6 +221,19 @@ def register_labels_filter(labels_filter: OutboxFilter | None) -> None:
     ``fields_outbox``."""
     global _labels_filter
     _labels_filter = labels_filter
+
+
+def register_agent_resolver(resolver: AgentResolver | None) -> None:
+    """Set how a process finds the agent that holds a stage."""
+    global _agent_resolver
+    _agent_resolver = resolver
+
+
+def register_commit_reader(reader: CommitReader | None) -> None:
+    """Set how an approval finds the commits that it covers. ``None``:
+    an approval covers no pull request."""
+    global _commit_reader
+    _commit_reader = reader
 
 
 async def after_commit(
@@ -261,6 +319,10 @@ MAX_LABEL_LENGTH = 50
 
 #: The most tickets that :meth:`TicketStore.add_to_initiative` finds.
 MAX_MOVED = 500
+#: Each no of an agent approver sends the work back, and each stage has the
+#: budget of its agent. After this many, a person decides, so the cost
+#: of a ticket has a limit.
+MAX_AGENT_NOS = 3
 
 #: The event name of a ticket column whose name is not the event name.
 _EVENT_NAMES = {'team_id': 'team'}
@@ -367,15 +429,45 @@ _WAITING_COUNT: typing.LiteralString = (
     + ') AS count'
 )
 
+#: The pull request links of the ticket ``t`` and of its descendants,
+#: each exact URL once: the pull request lookup matches exact URLs.
+_PR_URLS: typing.LiteralString = (
+    ' ARRAY(WITH RECURSIVE down (organization_id, id) AS ('
+    ' SELECT t.organization_id, t.id'
+    ' UNION SELECT c.organization_id, c.id'
+    ' FROM tickets.tickets AS c JOIN down'
+    ' ON c.organization_id = down.organization_id'
+    ' AND c.parent_id = down.id)'
+    ' SELECT l.url FROM tickets.ticket_links AS l'
+    ' JOIN down ON l.organization_id = down.organization_id'
+    " AND l.ticket_id = down.id WHERE l.kind = 'pull_request'"
+    ' GROUP BY l.url ORDER BY min(l.added_at), l.url)'
+    ' AS pr_urls'
+)
+
+#: Whether the tickets of an initiative follow its stages.
+_IN_FORCE: typing.LiteralString = (
+    " (stages <> '[]'::jsonb AND NOT record_only)"
+)
+
+#: The ``initiative`` column of task ``t``; see :data:`READ_COLUMNS`.
+_INITIATIVE: typing.LiteralString = (
+    " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"  # noqa: S608
+    " 'level', i.level, 'roles', i.roles, 'status', i.status,"
+    " 'process'," + _IN_FORCE + ')'
+    ' FROM tickets.initiatives AS i'
+    ' WHERE i.id = t.initiative_id) AS initiative'
+)
+
 #: The open tickets that ``%(email)s`` owns or that are assigned to
 #: them as a person, with when each To do stage started for them (see
 #: :meth:`TicketStore.todo`).
 _TODO: typing.LiteralString = (
-    'SELECT t.id, t.short_id, t.title, t.status, t.priority,'
+    'SELECT t.id, t.short_id, t.title, t.status, t.priority,'  # noqa: S608
     ' t.owner, t.assignee_kind, t.assignee, t.agent_id, t.created_at,'
     ' t.backlog_rank, t.initiative_id, t.labels, t.return_step,'
-    ' t.progress_note,'
-    ' t.type, t.custom_fields,'
+    ' t.progress_note, t.skipped_gates,'
+    ' t.type, t.custom_fields, t.origin_kind, t.origin,'
     ' r.id AS request_id,'
     ' r.title AS request_title,'
     ' r.opened_at AS answer_since,'
@@ -402,27 +494,13 @@ _TODO: typing.LiteralString = (
     # A note to the holder (the same from and to) is no new assignment.
     " AND e.payload->'from' IS DISTINCT FROM e.payload->'to'))))"
     ' AS assigned_since,'
-    ' (SELECT i.level FROM tickets.initiatives AS i'
-    ' WHERE i.id = t.initiative_id) AS initiative_level,'
-    ' (SELECT count(*) FROM tickets.ticket_dependencies AS d'
+    + _INITIATIVE
+    + ', (SELECT count(*) FROM tickets.ticket_dependencies AS d'
     ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'
     ' AND dt.id = d.dependent_ticket_id'
     ' WHERE d.organization_id = t.organization_id'
     " AND d.prerequisite_ticket_id = t.id AND dt.status <> 'closed')"
-    ' AS dependents,'
-    # The pull request links of the ticket and of its descendants,
-    # each exact URL once: the pull request lookup matches exact URLs.
-    ' ARRAY(WITH RECURSIVE down (organization_id, id) AS ('
-    ' SELECT t.organization_id, t.id'
-    ' UNION SELECT c.organization_id, c.id'
-    ' FROM tickets.tickets AS c JOIN down'
-    ' ON c.organization_id = down.organization_id'
-    ' AND c.parent_id = down.id)'
-    ' SELECT l.url FROM tickets.ticket_links AS l'
-    ' JOIN down ON l.organization_id = down.organization_id'
-    " AND l.ticket_id = down.id WHERE l.kind = 'pull_request'"
-    ' GROUP BY l.url ORDER BY min(l.added_at), l.url)'
-    ' AS pr_urls,'
+    ' AS dependents,' + _PR_URLS + ','
     " ARRAY(SELECT json_build_object('id', tp.project_id,"
     " 'slug', tp.project_slug) FROM tickets.ticket_projects AS tp"
     ' WHERE tp.organization_id = t.organization_id'
@@ -628,19 +706,15 @@ _MIN_RANK_GAP = 1e-9
 #: The columns of task ``t`` from other tables. Every task row has them.
 #: ``projects``: the projects (F13), oldest first, as a JSON list of
 #: ``project_id`` and ``project_slug``. ``initiative``: the ``key``,
-#: ``name``, ``level``, ``roles``, and ``status`` of the initiative, or
-#: ``NULL``.
+#: ``name``, ``level``, ``roles``, and ``status`` of the initiative, and
+#: whether it has a process, or ``NULL``.
 READ_COLUMNS: typing.LiteralString = (
-    '(SELECT coalesce(jsonb_agg(jsonb_build_object('
+    '(SELECT coalesce(jsonb_agg(jsonb_build_object('  # noqa: S608
     "'project_id', p.project_id, 'project_slug', p.project_slug)"
     " ORDER BY p.added_at, p.project_id), '[]'::jsonb)"
     ' FROM tickets.ticket_projects AS p'
     ' WHERE p.organization_id = t.organization_id AND p.ticket_id = t.id)'
-    ' AS projects,'
-    " (SELECT jsonb_build_object('key', i.key, 'name', i.name,"
-    " 'level', i.level, 'roles', i.roles, 'status', i.status)"
-    ' FROM tickets.initiatives AS i'
-    ' WHERE i.id = t.initiative_id) AS initiative'
+    ' AS projects,' + _INITIATIVE
 )
 
 #: The seconds with no heartbeat after which a running agent shows as
@@ -744,15 +818,21 @@ _LINKS: typing.LiteralString = (
     ' SELECT * FROM closest ORDER BY added_at, url'
 )
 
-#: The tickets with an id in ``%s`` and their descendants that have
-#: another initiative than ``%s``, locked, with the key of theirs.
-_MOVING: typing.LiteralString = (
+#: The tickets with an id in ``%s`` and their descendants, as
+#: ``down (organization_id, id)``.
+_DOWN: typing.LiteralString = (
     'WITH RECURSIVE down (organization_id, id) AS ('
     ' SELECT organization_id, id FROM tickets.tickets WHERE id = ANY(%s)'
     ' UNION SELECT c.organization_id, c.id FROM tickets.tickets AS c'
     ' JOIN down ON c.organization_id = down.organization_id'
     ' AND c.parent_id = down.id)'
-    ' SELECT t.id, (SELECT i.key FROM tickets.initiatives AS i'
+)
+
+#: Those that have another initiative than ``%s``, locked, with the key
+#: of theirs.
+_MOVING: typing.LiteralString = (
+    _DOWN  # noqa: S608
+    + ' SELECT t.id, (SELECT i.key FROM tickets.initiatives AS i'
     ' WHERE i.id = t.initiative_id) FROM tickets.tickets AS t'
     ' WHERE t.id IN (SELECT id FROM down)'
     ' AND t.initiative_id IS DISTINCT FROM %s::uuid'
@@ -841,6 +921,14 @@ class PlacedByPerson(ValueError):
 
 class TaskClosed(ValueError):
     """The task is closed. A closed task does not change."""
+
+
+class StageChanged(ValueError):
+    """The ticket is not in the stage that the caller names."""
+
+
+class NotApprover(ValueError):
+    """The person does not hold the role that approves the stage."""
 
 
 class AttemptStale(ValueError):
@@ -1070,11 +1158,30 @@ class NewTask:
     roles: Row = dataclasses.field(default_factory=dict[str, typing.Any])
     #: The id of the team node of the ticket. ``None``: no team.
     team_id: str | None = None
+    #: The id of the team that owns all its projects. Its key is the
+    #: prefix of the ticket id when the ticket has no team. See
+    #: :mod:`imbi.api.tickets.prefixes`.
+    project_team_id: str | None = None
     #: The values of the custom fields, checked against the ``Ticket``
     #: blueprints (:mod:`imbi.api.tickets.custom_fields`).
     custom_fields: Row = dataclasses.field(
         default_factory=dict[str, typing.Any]
     )
+
+    @property
+    def by_swarm(self) -> bool:
+        """Whether a swarm run makes the ticket."""
+        return self.origin_kind == SWARM_RUN_ORIGIN
+
+    @property
+    def for_people(self) -> bool:
+        """Whether a person makes the ticket for a person or for nobody
+        yet. A workflow that a person started is not a person."""
+        return (
+            self.assignee_kind == 'person'
+            and self.origin_kind == 'human'
+            and 'workflow_run_id' not in self.origin
+        )
 
 
 LinkKind = typing.Literal['pull_request', 'reference']
@@ -1087,6 +1194,12 @@ class Link:
     url: str
     title: str | None = None
     kind: LinkKind = 'reference'
+
+
+def url_key(url: str) -> str:
+    """The form of the URL of a pull request that joins the links of
+    tickets and the synced pull requests."""
+    return url.lower().rstrip('/')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1289,9 +1402,11 @@ class _Relate:
         """Hold or release ``task`` by its gates; see :func:`_sync_gate`."""
         write = _Write(self.conn, task)
         await _sync_gate(write, actor)
-        self.events.setdefault(task['id'], []).extend(write.events)
-        if write.outbox:
-            self.outbox.add(task['id'])
+        for change in (write, *write.released):
+            key = change.task['id']
+            self.events.setdefault(key, []).extend(change.events)
+            if change.outbox:
+                self.outbox.add(key)
 
 
 #: The tickets that a person owns or is the person assignee of.
@@ -1329,6 +1444,14 @@ def _person_filters(
 _WORKED_BY = (
     '(agent_id = ANY(%s) OR EXISTS (SELECT 1 FROM tickets.sessions AS s'
     ' WHERE s.ticket_id = t.id AND s.agent_id = ANY(%s)))'
+)
+
+
+#: A ticket ``t`` associated with a project of the parameter.
+_IN_PROJECTS = (
+    'EXISTS (SELECT 1 FROM tickets.ticket_projects AS tp'
+    ' WHERE tp.organization_id = t.organization_id'
+    ' AND tp.ticket_id = t.id AND tp.project_id = ANY(%s))'
 )
 
 
@@ -1372,6 +1495,7 @@ def _search_filters(
     handed_off_by: str | None = None,
     worked_by: list[str] | None = None,
     initiatives: list[str] | None = None,
+    project_ids: list[str] | None = None,
 ) -> tuple[list[sql.Composable], list[typing.Any]]:
     """The ``WHERE`` conditions of :meth:`Store.search` and their
     parameters. The tickets of swarm runs are left out unless
@@ -1383,7 +1507,8 @@ def _search_filters(
     ``worked_by`` matches the tickets that one of these agents is
     assigned to or worked in a ticket session, so a ticket that an
     agent handed off stays in that agent's history. ``initiatives``
-    are keys.
+    are keys. ``project_ids`` matches the tickets associated with
+    one of these projects.
     """
     conditions: list[sql.Composable] = [sql.SQL('organization_id = %s')]
     params: list[typing.Any] = [organization_id]
@@ -1423,6 +1548,9 @@ def _search_filters(
         conditions.append(sql.SQL('labels @> %s'))
         params.append(normalize_labels(labels))
     _owner_filters(conditions, params, team_ids, initiatives)
+    if project_ids:
+        conditions.append(sql.SQL(_IN_PROJECTS))
+        params.append(list(project_ids))
     for field, op, values in custom_fields or ():
         if op in ('exists', 'not_exists'):
             not_ = 'NOT ' if op == 'not_exists' else ''
@@ -1472,7 +1600,8 @@ def _search_filters(
 def _retry_deadlock[**P, R](
     method: abc.Callable[P, abc.Awaitable[R]],
 ) -> abc.Callable[P, abc.Awaitable[R]]:
-    """Run ``method`` again once when PostgreSQL aborts it in a deadlock.
+    """Run ``method`` again once when PostgreSQL aborts it in a deadlock,
+    and when it needs an agent that it does not know (:func:`_agent`).
 
     A change that locks two or more tickets cannot use one lock order
     for all others: a parent move locks the child, then the parent; a
@@ -1485,15 +1614,37 @@ def _retry_deadlock[**P, R](
 
     @functools.wraps(method)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        found: dict[tuple[str, str], HandOff | None] = {}
+        token = _agents.set(found)
+        retried = False
         try:
-            return await method(*args, **kwargs)
-        except psycopg.errors.DeadlockDetected:
-            # ponytail: one retry covers a pair; loop if three-way
-            # deadlocks show up.
-            LOGGER.warning('Deadlock in %s; retrying', method.__name__)
-            return await method(*args, **kwargs)
+            while True:
+                try:
+                    return await method(*args, **kwargs)
+                except _AgentUnknown as e:
+                    found[e.key] = await _resolve_agent(*e.key)
+                except psycopg.errors.DeadlockDetected:
+                    # ponytail: one retry covers a pair; loop if
+                    # three-way deadlocks show up.
+                    if retried:
+                        raise
+                    retried = True
+                    LOGGER.warning('Deadlock in %s; retrying', method.__name__)
+        finally:
+            _agents.reset(token)
 
     return wrapper
+
+
+async def _publish(write: _Write) -> None:
+    """Publish what the write changed, after its commit."""
+    await after_commit(
+        write.task, write.events, write.ledger, outbox=write.outbox
+    )
+    for released in write.released:
+        await after_commit(
+            released.task, released.events, outbox=released.outbox
+        )
 
 
 class TicketStore:
@@ -1540,13 +1691,7 @@ class TicketStore:
                 if write.events:
                     # Event writes change ``last_seq``.
                     write.task = await _fetch_task(conn, write.task['id'])
-        await after_commit(
-            write.task, write.events, write.ledger, outbox=write.outbox
-        )
-        for released in write.released:
-            await after_commit(
-                released.task, released.events, outbox=released.outbox
-            )
+        await _publish(write)
 
     async def move_legacy_projects(self) -> int:
         """Move the old single project of each task (``tasks.project_id``)
@@ -1623,6 +1768,8 @@ class TicketStore:
             InitiativeNotFound: ``task.initiative`` is not in the
                 organization.
             InitiativeClosed: It is not active.
+            stages.StageRefused: The process of the initiative does not
+                permit the stage of the new ticket.
 
         """
         task_id = uuid.uuid4()
@@ -1679,7 +1826,28 @@ class TicketStore:
                     for p in prerequisites
                 ):
                     status = 'held'
-                short_id = await _next_short_id(conn, task.organization_id)
+                process = (
+                    await _process_of(conn, initiative_id)
+                    if follows_process(task.origin_kind, task.origin)
+                    else None
+                )
+                # The process sets the stage, after the insert.
+                fields, stage = (
+                    stages.split(task.custom_fields)
+                    if process
+                    else (task.custom_fields, None)
+                )
+                event_payload = {
+                    **event_payload,
+                    **({'custom_fields': fields} if process else {}),
+                }
+                short_id = await prefixes.next_short_id(
+                    conn,
+                    task,
+                    initiative_id,
+                    initiative,
+                    child=parent_id is not None,
+                )
                 await conn.execute(
                     'INSERT INTO tickets.tickets (id, organization_id,'
                     ' short_id, agent_id, agent_version, prompt_version,'
@@ -1723,7 +1891,7 @@ class TicketStore:
                         list(task.labels),
                         pg_json.Jsonb(task.roles),
                         task.team_id,
-                        pg_json.Jsonb(task.custom_fields),
+                        pg_json.Jsonb(fields),
                         initiative_id,
                         task.organization_id,
                     ),
@@ -1813,8 +1981,13 @@ class TicketStore:
                         for t in relate.tasks
                         if t['id'] in relate.events
                     ]
-                if prerequisites:
-                    row = await _fetch_task(conn, task_id)
+                write = _Write(
+                    conn, row, [event], by_person=by_person, outbox=outbox
+                )
+                if process is not None:
+                    await _start(write, process, stage, actor)
+                if prerequisites or process is not None:
+                    write.task = await _fetch_task(conn, task_id)
         except (
             psycopg.errors.UniqueViolation,
             InitiativeClosed,
@@ -1826,10 +1999,10 @@ class TicketStore:
             if existing is None:
                 raise
             return existing, False
-        await after_commit(row, [event], outbox=outbox)
+        await _publish(write)
         for ticket, events in linked:
             await log.publish(ticket, events)
-        return row, True
+        return write.task, True
 
     async def _made_before(self, task: NewTask, err: Exception) -> Row | None:
         """Return the task that has the idempotency key of ``task``, when
@@ -1904,6 +2077,7 @@ class TicketStore:
         handed_off_by: str | None = None,
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
+        project_ids: list[str] | None = None,
     ) -> list[Row]:
         """Return tasks in the organization, newest first.
 
@@ -1941,6 +2115,7 @@ class TicketStore:
             handed_off_by,
             worked_by,
             initiatives,
+            project_ids,
         )
         if group_by == 'run':
             return await self._search_units(
@@ -2006,6 +2181,7 @@ class TicketStore:
         handed_off_by: str | None = None,
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
+        project_ids: list[str] | None = None,
     ) -> tuple[str, int] | None:
         """Return the inbox group of the task ``short_id`` and its index
         in that group, in the order of :meth:`search` with the same
@@ -2029,6 +2205,7 @@ class TicketStore:
             handed_off_by,
             worked_by,
             initiatives,
+            project_ids,
         )
         if group_by == 'run':
             return await self._unit_position(
@@ -2082,6 +2259,7 @@ class TicketStore:
         handed_off_by: str | None = None,
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
+        project_ids: list[str] | None = None,
     ) -> dict[str, int]:
         """Return the number of tasks in each inbox group that
         :meth:`search` with the same filters finds. A group with no
@@ -2106,6 +2284,7 @@ class TicketStore:
             handed_off_by,
             worked_by,
             initiatives,
+            project_ids,
         )
         if group_by == 'run':
             return await self._count_units(conditions, params)
@@ -2324,7 +2503,8 @@ class TicketStore:
         to them). ``dependents`` counts the open tickets that depend on
         it. ``pr_urls`` and ``projects`` are its pull request links and
         its projects. ``type`` and ``custom_fields`` give its summary
-        fields. Emails match without case.
+        fields. ``initiative`` is as in :data:`READ_COLUMNS`. Emails
+        match without case.
         """
         params = {
             'org': organization_id,
@@ -3077,7 +3257,8 @@ class TicketStore:
         owner: str,
         actor: Actor,
     ) -> Row:
-        """Give the task a new owner and write ``owner.changed``.
+        """Give the task a new owner and write ``owner.changed``. When the
+        owner decides the stage of the task, the new one gets it.
 
         Raises:
             TaskNotFound: No such task.
@@ -3092,6 +3273,15 @@ class TicketStore:
                     actor,
                 )
                 await write.update({'owner': owner})
+                found = await _at_gate(write)
+                if (
+                    found
+                    # Not while its approver agent has it.
+                    and write.task['assignee_kind'] == 'person'
+                    and write.task['assignee'] != owner
+                    and _approves(write.task, *found, owner)
+                ):
+                    await _give(write, HandOff('person', owner), actor, True)
         return write.task
 
     async def set_slack_channel(
@@ -3201,6 +3391,7 @@ class TicketStore:
         )
         return row
 
+    @_retry_deadlock
     async def set_fields_changed(
         self,
         organization_id: str,
@@ -3226,6 +3417,9 @@ class TicketStore:
         that is not claimed: its status is ``held`` or ``queued``, and
         no runner claimed it in its current attempt.
 
+        On a ticket that follows a process, a new ``stage`` is a move; see
+        :meth:`move_stage`.
+
         Raises:
             TaskNotFound: No such task.
             TaskClosed: The task is closed.
@@ -3234,6 +3428,9 @@ class TicketStore:
             TaskChanged: ``check`` returns false for the locked row.
             TaskClaimed: ``unclaimed`` is set and the agent claimed the
                 task.
+            stages.StageRefused: The process does not permit the move.
+            SessionOpen: The move needs a hand-off, and an agent works the
+                ticket.
 
         """
         async with self._write(organization_id, short_id) as write:
@@ -3252,6 +3449,10 @@ class TicketStore:
                 raise TaskClaimed(short_id)
             changed: Row = {}
             before = write.task
+            fields: Row = changes.get('custom_fields') or {}
+            process = await _process(write) if stages.FIELD in fields else None
+            if process is not None:
+                changes = {**changes, 'custom_fields': stages.split(fields)[0]}
             for field, value in changes.items():
                 old = write.task[field]
                 if field == 'custom_fields':
@@ -3285,7 +3486,10 @@ class TicketStore:
                         before['labels'] or [], write.task['labels'] or []
                     ),
                 )
-        return write.task, bool(changed)
+            moved = process is not None and await _request_move(
+                write, process, fields[stages.FIELD], None, actor
+            )
+        return write.task, bool(changed) or moved
 
     @_retry_deadlock
     async def rank(
@@ -3748,10 +3952,8 @@ class TicketStore:
         """Return the status of the workflow run that made ``task``
         (``origin.workflow_run_id``); ``None`` when no run of the
         organization made it."""
-        origin: dict[str, typing.Any] = task.get('origin') or {}
-        try:
-            run_id = uuid.UUID(str(origin.get('workflow_run_id')))
-        except ValueError:
+        run_id = _origin_run_id(task, 'workflow_run_id')
+        if run_id is None:
             return None
         async with self._pool.connection() as conn:
             cursor = await conn.execute(
@@ -3761,6 +3963,29 @@ class TicketStore:
             )
             found = await cursor.fetchone()
         return found[0] if found else None
+
+    async def workflow_run(
+        self, organization_id: str, task: Row
+    ) -> Row | None:
+        """Return the ``id`` of the workflow run that made ``task``, with
+        an agent step or a ``create_ticket`` step, and the slug and the
+        name of its workflow; ``None`` when no run of the organization
+        made it."""
+        run_id = _origin_run_id(task, 'workflow_run_id', CREATED_BY_RUN)
+        if run_id is None:
+            return None
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT r.id, w.slug AS workflow_slug,'
+                ' w.name AS workflow_name FROM workflow_runtime.runs AS r'
+                ' JOIN workflows.workflows AS w ON w.id = r.workflow_id'
+                ' WHERE r.organization_id = %s AND r.id = %s',
+                (organization_id, run_id),
+            )
+            return await cursor.fetchone()
 
     async def links(
         self,
@@ -3944,6 +4169,8 @@ class TicketStore:
         short_id: str,
         parent: str | None,
         actor: Actor,
+        *,
+        skip_gates: bool = False,
     ) -> None:
         """Move the task, with its descendants, under ``parent``, or make
         it a root when ``parent`` is ``None``. They get the initiative
@@ -3960,8 +4187,10 @@ class TicketStore:
             TaskArchived: The log of the task is archived.
             ParentCycle: The task is ``parent`` or one of its ancestors.
             InitiativeClosed: The initiative of ``parent`` is not active.
+            stages.GateOpen: See :func:`_move`.
 
         """
+        moved: list[_Write] = []
         async with self._pool.connection() as conn:
             async with conn.transaction():
                 await _lock_trees(conn, organization_id)
@@ -4007,16 +4236,16 @@ class TicketStore:
                 task = await _update_task(
                     conn, task['id'], {'parent_id': new_id}
                 )
-                changed = [(task, [event])]
                 if new is not None:
-                    changed += await _move(
+                    moved = await _move(
                         conn,
                         [task['id']],
                         new['initiative_id'],
                         _initiative(new).get('key'),
                         actor,
+                        skip_gates=skip_gates,
                     )
-        await log.publish_many(changed)
+        await _publish_moved([_Write(conn, task, [event]), *moved])
 
     @_retry_deadlock
     async def set_initiative(
@@ -4025,6 +4254,8 @@ class TicketStore:
         short_id: str,
         initiative: str | None,
         actor: Actor,
+        *,
+        skip_gates: bool = False,
     ) -> Row:
         """Move the task, with its descendants, to the initiative with
         this key, or to no initiative, and return it. Each ticket that
@@ -4037,6 +4268,7 @@ class TicketStore:
             InitiativeClosed: The initiative is not active.
             FollowsParent: The task has a parent, so it can only have
                 the initiative of its parent.
+            stages.GateOpen: See :func:`_move`.
 
         """
         async with self._pool.connection() as conn:
@@ -4053,10 +4285,15 @@ class TicketStore:
                 if task['parent_id'] is not None:
                     raise FollowsParent(short_id)
                 moved = await _move(
-                    conn, [task['id']], new_id, initiative, actor
+                    conn,
+                    [task['id']],
+                    new_id,
+                    initiative,
+                    actor,
+                    skip_gates=skip_gates,
                 )
-        await log.publish_many(moved)
-        return next(t for t, _ in moved if t['id'] == task['id'])
+        await _publish_moved(moved)
+        return next(w.task for w in moved if w.task['id'] == task['id'])
 
     @_retry_deadlock
     async def add_to_initiative(
@@ -4064,6 +4301,8 @@ class TicketStore:
         organization_id: str,
         initiative: str,
         actor: Actor,
+        *,
+        skip_gates: bool = False,
         **filters: typing.Any,
     ) -> tuple[int, int]:
         """Move each task that ``filters`` find (see :meth:`search`),
@@ -4075,6 +4314,7 @@ class TicketStore:
             InitiativeNotFound: No such initiative.
             InitiativeClosed: The initiative is not active.
             TooManyTickets: The filters find too many tasks.
+            stages.GateOpen: See :func:`_move`.
 
         """
         conditions, params = _search_filters(organization_id, **filters)
@@ -4114,9 +4354,10 @@ class TicketStore:
                     new_id,
                     initiative,
                     actor,
+                    skip_gates=skip_gates,
                 )
-        await log.publish_many(moved)
-        return len(moved), len(roots.keys() - {t['id'] for t, _ in moved})
+        await _publish_moved(moved)
+        return len(moved), len(roots.keys() - {w.task['id'] for w in moved})
 
     async def projects(self, task: Row) -> list[Row]:
         """Return the projects associated with ``task``, oldest first."""
@@ -4263,14 +4504,17 @@ class TicketStore:
             session = await _fetch_one(
                 write.conn,
                 'INSERT INTO tickets.sessions'
-                ' (id, ticket_id, agent_id, session_key, harness_instance)'
-                ' VALUES (%s, %s, %s, %s, %s) RETURNING *',
+                ' (id, ticket_id, agent_id, session_key, harness_instance,'
+                ' approves, stage)'
+                ' VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *',
                 (
                     uuid.uuid4(),
                     task['id'],
                     task['agent_id'],
                     key,
                     harness_instance,
+                    task['deciding'],
+                    stages.current(task),
                 ),
             )
             if session is None:  # pragma: no cover - RETURNING yields a row
@@ -4344,6 +4588,7 @@ class TicketStore:
                     )
         return write.task
 
+    @_retry_deadlock
     async def close_session(
         self,
         organization_id: str,
@@ -4411,6 +4656,8 @@ class TicketStore:
                         await _cancel_reason(write.conn, task['id']),
                         actor,
                     )
+                elif await _hand_over(write, session, actor):
+                    pass
                 elif (
                     running
                     and write.task['runner_lost_count'] >= RUNNER_LOST_LIMIT
@@ -4950,6 +5197,7 @@ class TicketStore:
         *,
         attempt: int | None = None,
         agent_id: str | None = None,
+        session_id: uuid.UUID | None = None,
     ) -> Row:
         """Close the task with ``outcome``; see :func:`_close`.
 
@@ -4963,12 +5211,18 @@ class TicketStore:
         With ``agent_id``, the write applies only while the task is
         assigned to that agent. A task that went to a person (for
         example as ``needs_review``) after the caller read it does not
-        close.
+        close. In a process, the agent must have an open session to
+        finish a stage: else a repeat of the call finishes the next one,
+        and :func:`_worked` does not see its work. With ``session_id``,
+        that session must be open, for each outcome: the same agent can
+        have the next stage.
 
         Raises:
             TaskNotFound: No such task.
             TaskClosed: The task is closed, or it is not assigned to
                 ``agent_id``.
+            SessionNotFound: The task has no such session.
+            SessionClosed: See above.
             AttemptStale: ``attempt`` is not the current attempt.
 
         """
@@ -4989,8 +5243,21 @@ class TicketStore:
                 )
                 if await cursor.fetchone() is None:
                     raise AttemptStale(short_id)
-            await _close(write, outcome, reason, actor)
-            if structured_output is not None:
+            if agent_id is not None and await _process(write) is not None:
+                if session_id is not None:
+                    await _open_session(
+                        write.conn, write.task['id'], session_id
+                    )
+                elif outcome in DONE_OUTCOMES and not await _session_open(
+                    write.conn, write.task['id']
+                ):
+                    raise SessionClosed(short_id)
+            decided = write.task['deciding']
+            await _close(
+                write, outcome, reason, actor, output=structured_output
+            )
+            # Not a decision of a process: its event has it.
+            if structured_output is not None and not decided:
                 await write.update(
                     {'structured_output': _jsonb(structured_output)}
                 )
@@ -5046,6 +5313,7 @@ class TicketStore:
             WrongAssigneeKind: The task is an agent ticket.
             TransitionInvalid: The move is not in
                 :data:`PERSON_TRANSITIONS`.
+            stages.GateOpen: The ticket waits for its approver.
 
         """
         changed = True
@@ -5056,6 +5324,8 @@ class TicketStore:
             if status == 'closed' and outcome is not None:
                 await _close(write, outcome, reason, actor)
             elif task['status'] in PERSON_TRANSITIONS.get(status, ()):
+                if await _at_gate(write):
+                    raise stages.GateOpen('the stage waits for its approver')
                 if status == 'in_progress':
                     await backlog_order.start(write.conn, task)
                 code = 'started'
@@ -5201,6 +5471,19 @@ class TicketStore:
             if agent:
                 await _queue_done_chain(write.conn, task['id'])
             await _sync_gate(write, actor)
+            # The process can have changed while the ticket was closed.
+            await _set_deciding(write, False)
+            if process := await _process(write):
+                table = process['stages']
+                at = stages.index(table, stages.current(task))
+                if (
+                    at < 0
+                    or stages.is_gate(table[at])
+                    # Not the last stage: that closes the ticket again.
+                    or (stages.passes(table[at]) and at + 1 < len(table))
+                ):
+                    # It did not start yet, or the gate still waits.
+                    await _enter(write, process, max(at, 0), actor, reason)
         return write.task
 
     async def handed_off(
@@ -5297,6 +5580,8 @@ class TicketStore:
             RolesChanged: ``roles_read`` is given and the task has other
                 :func:`effective_roles` now.
             TaskChanged: ``check`` returns false for the locked row.
+            stages.GateOpen: The ticket waits for an approver, and ``to``
+                is not the approver.
 
         """
         async with self._write(organization_id, short_id) as write:
@@ -5317,7 +5602,9 @@ class TicketStore:
                     raise SessionOpen(short_id)
                 if await _chain_state(write.conn, task) in PINNED_CHAIN_STATES:
                     raise ChainPinned(short_id)
-            if to.assignee_kind == task['assignee_kind']:
+            if at := await _at_gate(write):
+                await _to_approver(write, *at, to, actor)
+            elif to.assignee_kind == task['assignee_kind']:
                 if to.assignee != task['assignee']:
                     await write.event(
                         'assignee.changed',
@@ -5352,6 +5639,388 @@ class TicketStore:
                 await _hand_off(write, to, actor)
         # Every change of the hand-off writes an event.
         return write.task, bool(write.events)
+
+    async def has_process(
+        self,
+        organization_id: str,
+        *,
+        initiative: str | None,
+        parent: str | None,
+    ) -> bool:
+        """Whether a new ticket with this initiative, or under this
+        parent, gets an initiative that has a process."""
+        if initiative is None and parent is None:
+            return False
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT' + _IN_FORCE + ' FROM tickets.initiatives'  # noqa: S608
+                ' WHERE organization_id = %(org)s AND CASE'
+                ' WHEN %(parent)s::text IS NULL THEN key = %(key)s'
+                ' ELSE id = (SELECT initiative_id FROM tickets.tickets'
+                ' WHERE organization_id = %(org)s'
+                ' AND short_id = %(parent)s) END',
+                {
+                    'org': organization_id,
+                    'key': initiative,
+                    'parent': parent,
+                },
+            )
+            row = await cursor.fetchone()
+        return bool(row and row[0])
+
+    @_retry_deadlock
+    async def move_stage(
+        self,
+        organization_id: str,
+        short_id: str,
+        stage: str,
+        note: str | None,
+        actor: Actor,
+        *,
+        check: abc.Callable[[Row], bool] | None = None,
+    ) -> Row:
+        """Move the ticket to another stage of its process, and hand it
+        to the holder of that stage with ``note``. A move to the stage
+        that it has changes nothing.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+            TaskChanged: ``check`` returns false for the locked row.
+            StageChanged: The ticket follows no process.
+            stages.StageRefused: The process does not permit the move.
+            SessionOpen: An agent works the ticket.
+            CancelPending: A cancel waits for the harness.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            if check is not None and not check(write.task):
+                raise TaskChanged(short_id)
+            process = await _process(write)
+            if process is None:
+                raise StageChanged(short_id)
+            await _request_move(write, process, stage, note, actor)
+        return write.task
+
+    @_retry_deadlock
+    async def decide_stage(
+        self,
+        organization_id: str,
+        short_id: str,
+        stage: str,
+        decision: stages.Decision,
+        note: str | None,
+        actor: Actor,
+        *,
+        override: bool = False,
+    ) -> Row:
+        """Decide a gate as the person in its role. With ``override``, the
+        caller checked that an administrator decides in place of the role.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+            StageChanged: The ticket does not wait at the gate ``stage``.
+            NotApprover: The actor does not hold the role.
+            SessionOpen: An agent works the ticket.
+            CancelPending: A cancel waits for the harness.
+            TicketHeld: A yes, but a prerequisite holds the ticket.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            at = await _at_gate(write)
+            if at is None or stages.current(write.task) != stage:
+                raise StageChanged(short_id)
+            if not override and not (
+                actor.kind == 'human' and _approves(write.task, *at, actor.id)
+            ):
+                raise NotApprover(short_id)
+            if decision == 'yes' and write.task['status'] == 'held':
+                raise TicketHeld(short_id)
+            await _check_idle(write)
+            await _decide(write, *at, decision, note, actor, override=override)
+        return write.task
+
+    async def restage(
+        self,
+        organization_id: str,
+        initiative_id: uuid.UUID,
+        before: Row,
+        actor: Actor,
+    ) -> None:
+        """Apply a change of the process to the open tickets of the
+        initiative. ``before`` is its row before the change. A ticket keeps
+        its stage. When the stage is gone, it goes to the nearest earlier
+        one. When the gate that it waits at changed, it goes to the new
+        approver.
+
+        A ticket that an interrupted call left has an unknown stage, so it
+        is before each gate."""
+        # ponytail: one transaction per ticket, in the request, as in
+        # cancel_initiative.
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT short_id FROM tickets.tickets'
+                ' WHERE organization_id = %s AND initiative_id = %s'
+                " AND status <> 'closed' ORDER BY created_at, id",
+                (organization_id, initiative_id),
+            )
+            found = await cursor.fetchall()
+        for (short_id,) in found:
+            try:
+                await self._restage(
+                    organization_id, short_id, initiative_id, before, actor
+                )
+            except TaskNotFound, TaskClosed:
+                continue
+            except Exception:
+                # The table is saved. The gates hold without this.
+                LOGGER.exception('Ticket %s did not get its stage', short_id)
+
+    @_retry_deadlock
+    async def _restage(
+        self,
+        organization_id: str,
+        short_id: str,
+        initiative_id: uuid.UUID,
+        before: Row,
+        actor: Actor,
+    ) -> None:
+        async with self._write(organization_id, short_id) as write:
+            if write.task['initiative_id'] != initiative_id:
+                return
+            process = await _process(write)
+            if process is None or before['record_only']:
+                # The next round of the facts starts from the beginning.
+                await write.update({'facts': None})
+            if process is None:
+                await _set_deciding(write, False)
+                return
+            if before['record_only']:
+                before = {**before, 'stages': []}  # It had no process.
+            table = process['stages']
+            stage = stages.current(write.task)
+            at = stages.index(table, stage)
+            left = sorted(stages.skipped(table, write.task))
+            if len(left) != len(write.task['skipped_gates'] or []):
+                names = [table[i]['stage'] for i in left]
+                await write.update({'skipped_gates': _jsonb(names)})
+            if at < 0:
+                at = stages.nearest(before['stages'], process['stages'], stage)
+            elif (
+                not before['record_only']
+                and not stages.passes(process['stages'][at])
+                and _gate_of(before, stage) == _gate_of(process, stage)
+            ):
+                return
+            await _enter(write, process, at, actor)
+
+    async def waits_for_facts(self) -> list[Row]:
+        """Return the open tickets of each process that has a stage that
+        waits for a fact, with their pull requests and their table.
+        ``told``: the failed deployments that their holders know of."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT t.organization_id, t.short_id, t.initiative_id,'  # noqa: S608
+                ' t.origin_kind, t.origin, t.custom_fields, t.facts,'
+                ' t.skipped_gates,'
+                ' i.stages, i.record_only,' + _PR_URLS + ','
+                " ARRAY(SELECT e.payload->>'deployment_id'"
+                ' FROM tickets.events AS e WHERE e.ticket_id = t.id'
+                " AND e.type = 'stage.deploy_failed') AS told"
+                ' FROM tickets.initiatives AS i'
+                ' JOIN tickets.tickets AS t ON t.initiative_id = i.id'
+                ' AND t.organization_id = i.organization_id'
+                " WHERE i.status = 'active' AND t.status <> 'closed'"
+                ' AND i.stages @? \'$[*] ? (@.exit == "fact")\''
+            )
+            return [
+                row
+                for row in await cursor.fetchall()
+                if follows_process(row['origin_kind'], row['origin'])
+            ]
+
+    async def gated(self, organization_id: str | None = None) -> list[Row]:
+        """Return the tickets of each process with a gate, with their pull
+        requests and their table, of one organization or of all. A ticket
+        that closed as done has each decision, so it is not here. The
+        status of the initiative does not count: its changes still need
+        their approval."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT t.id, t.short_id, t.initiative_id,'  # noqa: S608
+                ' t.organization_id, t.origin_kind,'
+                ' t.origin, t.status, t.custom_fields, t.skipped_gates,'
+                ' i.stages,' + _PR_URLS + ' FROM tickets.initiatives AS i'
+                ' JOIN tickets.tickets AS t ON t.initiative_id = i.id'
+                ' AND t.organization_id = i.organization_id'
+                ' WHERE i.organization_id = coalesce(%s, i.organization_id)'
+                ' AND NOT i.record_only'
+                ' AND i.stages @? \'$[*] ? (@.exit == "decision")\''
+                " AND (t.status <> 'closed' OR t.outcome IS NULL"
+                ' OR t.outcome <> ALL(%s))',
+                (organization_id, list(DONE_OUTCOMES)),
+            )
+            return [
+                row
+                for row in await cursor.fetchall()
+                if row['pr_urls']
+                and follows_process(row['origin_kind'], row['origin'])
+            ]
+
+    async def new_pull_request_links(
+        self, links: abc.Collection[str], age: datetime.timedelta
+    ) -> set[str]:
+        """The ``links``, as :func:`url_key` forms, that a ticket added as a
+        pull request less than ``age`` ago."""
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT DISTINCT rtrim(lower(url), '/')"
+                " FROM tickets.ticket_links WHERE kind = 'pull_request'"
+                " AND rtrim(lower(url), '/') = ANY(%s)"
+                ' AND added_at > now() - %s',
+                (list(links), age),
+            )
+            return {row[0] for row in await cursor.fetchall()}
+
+    async def decisions(
+        self, ticket_ids: abc.Iterable[uuid.UUID]
+    ) -> dict[uuid.UUID, Row]:
+        """The last decision of each gate of each ticket, by the stage."""
+        async with self._pool.connection() as conn:
+            # For the same stage, the last one stays.
+            cursor = await conn.execute(
+                "SELECT ticket_id, jsonb_object_agg(payload->>'stage',"
+                ' payload ORDER BY seq) FROM tickets.events'
+                " WHERE ticket_id = ANY(%s) AND type = 'stage.decided'"
+                ' GROUP BY ticket_id',
+                (list(ticket_ids),),
+            )
+            return dict(await cursor.fetchall())
+
+    @_retry_deadlock
+    async def observe_facts(
+        self,
+        organization_id: str,
+        short_id: str,
+        initiative_id: uuid.UUID,
+        urls: abc.Sequence[str],
+        facts: stages.Facts,
+        failed: Row | None,
+        actor: Actor,
+    ) -> None:
+        """Move the ticket to where its facts put it
+        (:func:`stages.follow`), and tell its holder about a rollback or a
+        failed deployment. A gate on the way stays open, and the ticket
+        gets its decision before it closes. An initiative that only
+        records gets the event of the move and not the move.
+
+        ``urls``: the pull requests that gave the facts. When the ticket
+        has others now, the next round finds the facts again. ``failed``:
+        the newest deployment of the work to the environment that the
+        ticket waits for, when it failed."""
+        async with self._write(organization_id, short_id) as write:
+            task = write.task
+            process = await _fetch_one(
+                write.conn,
+                'SELECT stages, roles, record_only FROM tickets.initiatives'
+                " WHERE id = %s AND status = 'active' FOR SHARE",
+                (initiative_id,),
+            )
+            if process is None or task['initiative_id'] != initiative_id:
+                return
+            links = await _fetch_one(
+                write.conn,
+                'SELECT' + _PR_URLS + ' FROM tickets.tickets AS t'
+                ' WHERE t.id = %s',
+                (task['id'],),
+            )
+            if set(links['pr_urls'] if links else ()) != set(urls):
+                return
+            table = process['stages']
+            at = stages.place(table, task)
+            to = stages.follow(table, at, task['facts'] or (), facts)
+            await write.update({'facts': _jsonb(stages.true_keys(facts))})
+            gates = [
+                i
+                for i in range(max(at, 0), to or 0)
+                if stages.is_gate(table[i])
+            ]
+            if to is not None:
+                fact = stages.fact_key(table[to - 1 if to > at else to])
+                observed = {
+                    'fact': fact,
+                    'from': stages.current(task),
+                    'to': table[to]['stage'] if to < len(table) else None,
+                    'gates': [table[i]['stage'] for i in gates],
+                    'record_only': process['record_only'],
+                    'rollback': to <= at,
+                    # The fact does not apply to the projects of the work.
+                    'fallback': facts.get(fact or '') is False,
+                }
+                # The ticket of an initiative that only records stays, so
+                # each round finds the same move.
+                if not (
+                    process['record_only']
+                    and await _last_observed(write.conn, task['id'])
+                    == observed
+                ):
+                    await write.event('stage.observed', observed, actor)
+            if process['record_only']:
+                return
+            if (
+                failed
+                and 0 <= at < len(table)
+                and failed['environment'] == table[at].get('environment')
+            ):
+                await _tell_failed(write, failed, actor)
+            if to is None:
+                return
+            if to <= at:
+                note = (
+                    f'A rollback: the work is not in {table[to]["stage"]} now.'
+                )
+                await _enter(write, process, to, actor, note)
+                return
+            skipped = {*stages.skipped(table, task), *gates}
+            await _enter(write, process, to, actor, skipped=skipped)
+
+
+async def _last_observed(conn: Conn, ticket_id: uuid.UUID) -> Row | None:
+    row = await _fetch_one(
+        conn,
+        'SELECT payload FROM tickets.events WHERE ticket_id = %s'
+        " AND type = 'stage.observed' ORDER BY seq DESC LIMIT 1",
+        (ticket_id,),
+    )
+    return row['payload'] if row else None
+
+
+async def _tell_failed(write: _Write, deployment: Row, actor: Actor) -> None:
+    """Tell the holder of the ticket one time that a deployment
+    failed."""
+    event = 'stage.deploy_failed'
+    cursor = await write.conn.execute(
+        'SELECT 1 FROM tickets.events WHERE ticket_id = %s AND type = %s'
+        " AND payload->>'deployment_id' = %s",
+        (write.task['id'], event, deployment['deployment_id']),
+    )
+    if await cursor.fetchone():
+        return
+    await write.event(event, deployment, actor)
+    task = write.task
+    if task['assignee_kind'] == 'person' and task['assignee']:
+        holder = _assignee_of(task)
+        note = f'The deployment to {deployment["environment"]} failed.'
+        await write.event(
+            'handed_off', {'from': holder, 'to': holder, 'note': note}, actor
+        )
 
 
 async def requeue_chain(
@@ -5388,10 +6057,13 @@ async def requeue_chain(
         cursor = await conn.execute(
             'UPDATE tickets.sessions'
             " SET closed_at = NOW(), close_reason = 'runner_lost'"
-            ' WHERE ticket_id = %s AND closed_at IS NULL RETURNING id',
+            ' WHERE ticket_id = %s AND closed_at IS NULL'
+            ' RETURNING id, stage, approves',
             (task['id'],),
         )
-        for (session_id,) in await cursor.fetchall():
+        closed: Row | None = None
+        for session_id, stage, approves in await cursor.fetchall():
+            closed = {'stage': stage, 'approves': approves}
             await write.event(
                 'session.closed',
                 {'session_id': str(session_id), 'reason': 'runner_lost'},
@@ -5426,6 +6098,8 @@ async def requeue_chain(
             await _close(
                 write, 'failed_external', EXTERNAL_WRITE_REPORTED, actor
             )
+        elif closed and await _hand_over(write, closed, actor):
+            pass
         elif write.task['runner_lost_count'] >= RUNNER_LOST_LIMIT:
             # The runner fails the same way each time: a person decides.
             await _close(write, 'failed_external', RUNNER_LOST, actor)
@@ -5539,7 +6213,8 @@ async def _sync_gate(write: _Write, actor: Actor) -> None:
 
     A ``queued`` (agent) or ``open`` (person) ticket that an open gating
     prerequisite holds becomes ``held``. A ``held`` person ticket that
-    nothing holds becomes ``open``. A ``held`` agent ticket becomes
+    nothing holds becomes ``open``, or ``needs_review`` at a gate of its
+    process. A ``held`` agent ticket becomes
     ``queued``, ``paused`` when its control is ``pause``, or ``blocked``
     when it has an open request. Other statuses do not change. The
     caller holds the row lock of the ticket.
@@ -5557,12 +6232,22 @@ async def _sync_gate(write: _Write, actor: Actor) -> None:
     elif task['status'] == 'held':
         status: Status = 'queued'
         if task['assignee_kind'] == 'person':
-            status = 'open'
+            status = 'needs_review' if await _at_gate(write) else 'open'
         elif task['control'] == 'pause':
             status = 'paused'
         elif await _request_open(write.conn, task['id']):
             status = 'blocked'  # It still waits for an answer.
         await _set_status(write, status, 'released', actor)
+        process = await _process(write)
+        if process is None:
+            return
+        table = process['stages']
+        at = stages.index(table, stages.current(task))
+        if at >= 0 and (
+            stages.passes(table[at])
+            or stages.seen(table, at, task['facts'] or ())
+        ):
+            await _enter(write, process, at, actor)
 
 
 def _done(task: Row) -> bool:
@@ -5594,12 +6279,18 @@ async def _release_dependents(
         dependents = await cursor.fetchall()
     released: list[_Write] = []
     for dependent in dependents:
+        if released:
+            # The end of an earlier one can have released it.
+            dependent = await _fetch_task(conn, dependent['id'])
+            if dependent['status'] != 'held':
+                continue
         # A person's close of the prerequisite is not their own change
         # of the dependent: its release counts in the lineage cap.
         write = _Write(conn, dependent, own=False)
         await _sync_gate(write, actor)
         if write.events:
-            released.append(write)
+            # The release can end it, which releases more tickets.
+            released += [write, *write.released]
     return released
 
 
@@ -5610,7 +6301,7 @@ def _returns(task: Row, outcome: Outcome, actor: Actor) -> bool:
     owner = (task['owner'] or '').lower()
     return bool(
         task['return_step']
-        and owner
+        and owners.is_person(owner)
         and outcome in DONE_OUTCOMES
         and task['assignee_kind'] == 'person'
         and (task['assignee'] or '').lower() != owner
@@ -5658,30 +6349,67 @@ async def _close(
     actor: Actor,
     *,
     state_reason: str = 'outcome_set',
+    output: Row | None = None,
 ) -> None:
-    """Close the task with an outcome.
+    """End the work of the holder with an outcome.
+
+    In a process, the ticket goes to its next stage (see
+    :func:`_leave`), with ``output``, the structured output of the agent.
+
+    An agent ticket that a person made does not close: it goes to its
+    owner as ``needs_review``, with the outcome in ``state.changed``
+    (:func:`_needs_review`). Each other ticket closes (:func:`_end`).
+
+    Raises:
+        stages.GateOpen: A person closes a ticket as done that waits for
+            an approver.
+
+    """
+    process = None if outcome in _NO_REVIEW_OUTCOMES else await _process(write)
+    if process is not None:
+        if write.task['control'] == 'cancel':
+            # The cancel waits for the end of the session.
+            outcome = 'cancelled_by_human'
+        elif await _leave(write, process, outcome, reason, actor, output):
+            return
+    elif _needs_review(write.task, outcome):
+        await _to_review(write, outcome, reason, actor)
+        return
+    elif _returns(write.task, outcome, actor):
+        await _return_to_owner(write, reason, actor)
+        return
+    await _end(write, outcome, reason, actor, state_reason)
+
+
+async def _to_review(
+    write: _Write, outcome: Outcome, reason: str | None, actor: Actor
+) -> None:
+    """Give the ticket of an agent to its owner as ``needs_review``. It
+    goes to nobody when the service account of an agent owns it;
+    ``handoffs`` tells the team."""
+    await _close_sessions(write, 'handed_off', actor)
+    await _hand_off(
+        write,
+        HandOff('person', owners.owner_person(write.task), note=reason),
+        actor,
+        review=outcome,
+    )
+
+
+async def _end(
+    write: _Write,
+    outcome: Outcome,
+    reason: str | None,
+    actor: Actor,
+    state_reason: str = 'outcome_set',
+) -> None:
+    """Close the task.
 
     Close each open session (``session.closed``), withdraw each open
     request (``request.withdrawn``), then write ``state.changed`` (with
     ``state_reason``) and ``outcome.set``. A ``done_*`` outcome
     releases the dependents that the task gates, in this transaction.
-
-    An agent ticket that a person made does not close: it goes to its
-    owner as ``needs_review``, with the outcome in ``state.changed``
-    (:func:`_needs_review`).
     """
-    if _needs_review(write.task, outcome):
-        await _close_sessions(write, 'handed_off', actor)
-        await _hand_off(
-            write,
-            HandOff('person', write.task['owner'], note=reason),
-            actor,
-            review=outcome,
-        )
-        return
-    if _returns(write.task, outcome, actor):
-        await _return_to_owner(write, reason, actor)
-        return
     await _close_sessions(write, 'task_closed', actor)
     await _withdraw_requests(write, actor)
     await write.event(
@@ -5839,6 +6567,17 @@ CREATED_BY_NODE = 'created_by_node'
 CREATED_BY_WORKFLOW = 'created_by_workflow'
 
 
+def _origin_run_id(task: Row, *keys: str) -> uuid.UUID | None:
+    """Return the run id in the first of ``keys`` that the origin record
+    of ``task`` has, or ``None``."""
+    origin: Row = task.get('origin') or {}
+    value = next((origin[k] for k in keys if origin.get(k)), None)
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
 def created_by_workflow(task: dict[str, typing.Any]) -> str | None:
     """Return the id of the workflow whose ``create_ticket`` step made
     ``task``, or ``None``.
@@ -5886,24 +6625,29 @@ def _needs_review(task: Row, outcome: Outcome) -> bool:
 
 
 async def _hand_off(
-    write: _Write, to: HandOff, actor: Actor, *, review: Outcome | None = None
+    write: _Write,
+    to: HandOff,
+    actor: Actor,
+    *,
+    review: Outcome | None = None,
+    decide: bool = False,
 ) -> None:
     """Change the assignee kind; see :meth:`TicketStore.hand_off`.
 
-    With ``review``, the outcome of the agent, the ticket goes to the
-    person as ``needs_review`` instead of ``open``.
+    With ``review``, the outcome of the agent, or with ``decide``, the
+    ticket goes to the person as ``needs_review`` instead of ``open``.
     """
     task = write.task
     await _withdraw_requests(write, actor)
     status: Status
     if task['status'] == 'held':
         status = 'held'
-    elif review is not None:
-        status = 'needs_review'
-    elif to.assignee_kind == 'person':
-        status = 'open'
-    else:
+    elif to.assignee_kind == 'agent':
         status = 'queued'
+    elif review is not None or decide:
+        status = 'needs_review'
+    else:
+        status = 'open'
 
     await write.event(
         'handed_off',
@@ -5917,10 +6661,11 @@ async def _hand_off(
     )
     if status != task['status']:
         change: Row = {'from': task['status'], 'to': status}
-        if review is None:
-            change['reason'] = 'handed_off'
-        else:
-            change.update(reason='review_requested', outcome=review)
+        change['reason'] = (
+            'review_requested' if status == 'needs_review' else 'handed_off'
+        )
+        if review is not None:
+            change['outcome'] = review
         await write.event('state.changed', change, actor)
     # One write, so the checks of the assignee kind hold on the row.
     changes: Row = {
@@ -5937,6 +6682,566 @@ async def _hand_off(
     if review is not None:
         write.review = (review, to.note)
     await write.update(changes)
+
+
+# --- The process of an initiative (ADR 0039) ---------------------------
+
+
+def follows_process(origin_kind: str, origin: Row | None) -> bool:
+    """Whether a ticket with this origin follows the process of its
+    initiative. The internal work of another ticket, of a workflow step,
+    or of a swarm run does not: it ends where it started."""
+    return (
+        origin_kind not in (*CHILD_ORIGIN_KINDS, SWARM_RUN_ORIGIN)
+        and workflow_step_origin({'origin': origin}) is None
+    )
+
+
+def in_process(task: Row) -> bool:
+    """Whether the ticket follows a process, as it was read."""
+    return bool(_initiative(task).get('process')) and follows_process(
+        task['origin_kind'], task['origin']
+    )
+
+
+async def _process_of(
+    conn: Conn, initiative_id: uuid.UUID | None
+) -> Row | None:
+    """The ``stages`` and the ``roles`` of the process of an initiative.
+    They stay until the commit, also when there are no stages: an edit
+    that adds them waits, and then sees what this transaction did."""
+    if initiative_id is None:
+        return None
+    row = await _fetch_one(
+        conn,
+        'SELECT stages, roles,'  # noqa: S608
+        + _IN_FORCE
+        + ' AS in_force FROM tickets.initiatives WHERE id = %s FOR SHARE',
+        (initiative_id,),
+    )
+    return row if row and row['in_force'] else None
+
+
+async def _process(write: _Write) -> Row | None:
+    """The process that the ticket follows."""
+    task = write.task
+    if not follows_process(task['origin_kind'], task['origin']):
+        return None
+    return await _process_of(write.conn, task['initiative_id'])
+
+
+async def _at_gate(write: _Write) -> tuple[Row, int] | None:
+    """The process of a ticket that waits at a gate, and the place of
+    the gate."""
+    process = await _process(write)
+    if process is None:
+        return None
+    at = stages.gate_at(process['stages'], stages.current(write.task))
+    return None if at is None else (process, at)
+
+
+def _gate_of(process: Row, stage: str | None) -> Row | None:
+    """The approver of the gate ``stage`` and the person in its role, to
+    see if a change of the process changed who decides."""
+    at = stages.gate_at(process['stages'], stage)
+    if at is None:
+        return None
+    approver = process['stages'][at]['approver']
+    return {**approver, 'person': process['roles'].get(approver['role'])}
+
+
+def _approves(task: Row, process: Row, at: int, email: str | None) -> bool:
+    """Whether the person holds the role that approves the gate. Only
+    the initiative says who: a role of the ticket with the same name does
+    not count, because more people can change a ticket. The owner decides
+    for an approver agent that has no role, but only after that agent
+    passed the decision on."""
+    role = process['stages'][at]['approver']['role']
+    if role:
+        held = process['roles'].get(role)
+    else:
+        held = task['owner'] if task['assignee_kind'] == 'person' else None
+    return bool(held and email) and str(held).lower() == str(email).lower()
+
+
+async def _agent_nos(conn: Conn, task: Row, stage: str) -> int:
+    """How many times an agent said no at the gate ``stage``."""
+    cursor = await conn.execute(
+        'SELECT count(*) FROM tickets.events WHERE ticket_id = %s'
+        " AND type = 'stage.decided' AND actor_kind = 'agent'"
+        " AND payload->>'stage' = %s AND payload->>'decision' = 'no'",
+        (task['id'], stage),
+    )
+    row = await cursor.fetchone()
+    return int(row[0]) if row else 0
+
+
+async def _worked(conn: Conn, task: Row, agent_id: str) -> bool:
+    """Whether the agent did work of the ticket or of its descendants. A
+    session that approves a stage is not work."""
+    cursor = await conn.execute(
+        _DOWN  # noqa: S608
+        + ' SELECT EXISTS (SELECT 1 FROM tickets.sessions AS s'
+        ' JOIN down ON down.id = s.ticket_id'
+        ' WHERE s.agent_id = %s AND NOT s.approves)',
+        ([task['id']], agent_id),
+    )
+    row = await cursor.fetchone()
+    return bool(row and row[0])
+
+
+async def _agent(task: Row, agent_id: str) -> HandOff | None:
+    """The agent as an assignee. The lookup reads the graph, so it must
+    not run while the ticket is locked; see :func:`_retry_deadlock`."""
+    key = (task['organization_id'], agent_id)
+    found = _agents.get()
+    if found is None:
+        return await _resolve_agent(*key)
+    if key not in found:
+        raise _AgentUnknown(*key)
+    return found[key]
+
+
+async def _approver(
+    write: _Write, process: Row, at: int, *, person: bool
+) -> HandOff:
+    """Who decides the gate. ``person``: its agent passed the decision
+    on. An agent cannot approve its own work. The owner gets the ticket
+    when there is no role to pass it to. Nobody gets it when nobody holds
+    the role: the gate waits."""
+    task, approver = write.task, process['stages'][at]['approver']
+    if (
+        approver['agent']
+        and not person
+        and not await _worked(write.conn, task, approver['agent'])
+        and (to := await _agent(task, approver['agent']))
+    ):
+        return to
+    if approver['role']:
+        return HandOff('person', process['roles'].get(approver['role']))
+    return HandOff('person', owners.owner_person(task))
+
+
+async def _holder_of(
+    write: _Write, process: Row, at: int, actor: Actor
+) -> HandOff:
+    """Who holds a stage that is not a gate: its agent, the queue of its
+    team, or the first of its roles that a person has. Else the owner."""
+    task, holder = write.task, process['stages'][at]['holder']
+    if holder['agent'] and (to := await _agent(task, holder['agent'])):
+        return to
+    if holder['team']:
+        if task['team_id'] != holder['team']:
+            await write.event(
+                'team.changed',
+                {'from': task['team_id'], 'to': holder['team']},
+                actor,
+            )
+            await write.update({'team_id': holder['team']})
+        return HandOff('person')
+    roles: Row = {**process['roles'], **(task['roles'] or {})}
+    return HandOff(
+        'person',
+        next((roles[r] for r in holder['roles'] if roles.get(r)), None)
+        or owners.owner_person(task),
+    )
+
+
+async def _set_stage(write: _Write, stage: str | None, actor: Actor) -> None:
+    """Set the stage, with the event and the outbox row that
+    :meth:`TicketStore.set_fields_changed` writes for a custom field."""
+    old: Row = write.task['custom_fields'] or {}
+    if old.get(stages.FIELD) == stage:
+        return
+    new: Row = stages.split(old)[0]
+    if stage is not None:
+        new[stages.FIELD] = stage
+    await write.event('custom_fields.changed', {'from': old, 'to': new}, actor)
+    await write.update({'custom_fields': _jsonb(new)})
+    write.outbox |= await _write_fields_outbox(
+        write.conn, write.task, write.by_person, old, new
+    )
+
+
+async def _set_deciding(write: _Write, decides: bool) -> None:
+    """Make the agent of the ticket return a decision, or again the output
+    that the ticket asks for."""
+    task = write.task
+    if task['deciding'] == decides:
+        return
+    schema, kept = (
+        (stages.DECISION_SCHEMA, task['output_schema'])
+        if decides
+        else (task['work_schema'], None)
+    )
+    await write.update(
+        {
+            'deciding': decides,
+            'output_schema': _jsonb(schema),
+            'work_schema': _jsonb(kept),
+        }
+    )
+
+
+async def _enter(
+    write: _Write,
+    process: Row,
+    to: int,
+    actor: Actor,
+    note: str | None = None,
+    *,
+    person: bool = False,
+    skipped: set[int] | None = None,
+) -> None:
+    """Put the ticket in the stage ``to`` and hand it to who holds it. A
+    decision with no approver passes at once, and so does a fact that is
+    already true, unless the ticket goes ``back``. After the last stage,
+    the ticket closes as done, or goes to the first gate that a fact
+    skipped (``skipped``, by default those of the ticket). ``person``: see
+    :func:`_approver`.
+
+    While an agent works the ticket, only the stage changes: the end of
+    its session moves the ticket on."""
+    table, task = process['stages'], write.task
+    at = stages.index(table, stages.current(task))
+    back = to < stages.place(table, task)
+    while to < len(table) and (
+        stages.passes(table[to])
+        or (not back and stages.seen(table, to, task['facts'] or ()))
+    ):
+        to += 1
+    # A ticket that goes back reaches the later gates again.
+    left = sorted(
+        i
+        for i in (stages.skipped(table, task) if skipped is None else skipped)
+        if i < to or i == to == at
+    )
+    if to == len(table) and left:
+        to = left[0]
+    names = [table[i]['stage'] for i in left]
+    if names != (task['skipped_gates'] or []):
+        await write.update({'skipped_gates': _jsonb(names)})
+    await _set_stage(write, table[min(to, len(table) - 1)]['stage'], actor)
+    if write.task['control'] == 'cancel':
+        return  # The end of the session closes it.
+    working = await _session_open(write.conn, task['id'])
+    if to == len(table):
+        # A held ticket ends when it is released; see _sync_gate.
+        if write.task['status'] != 'held' and not working:
+            await _end(write, 'done_acted', note, actor)
+        return
+    if working:
+        return
+    gate = stages.is_gate(table[to])
+    holder = (
+        await _approver(write, process, to, person=person)
+        if gate
+        else await _holder_of(write, process, to, actor)
+    )
+    # The owner has nothing to do while the ticket waits for a fact.
+    waits = table[to]['exit'] == 'fact' and not any(
+        table[to]['holder'].values()
+    )
+    await _give(
+        write,
+        dataclasses.replace(holder, note=note, notify=not waits or bool(note)),
+        actor,
+        gate,
+    )
+
+
+async def _give(
+    write: _Write, to: HandOff, actor: Actor, decide: bool
+) -> None:
+    """Hand the ticket to the holder of a stage. ``decide``: it is a gate,
+    so an agent must return a decision."""
+    await _set_deciding(write, decide and to.assignee_kind == 'agent')
+    await _hand_off(write, to, actor, decide=decide)
+    if to.assignee_kind == 'agent':
+        # Each stage has the budget of its agent, and the cost of the
+        # ticket is for all the stages.
+        await write.update(
+            {
+                'budget': None
+                if to.budget is None
+                else write.task['cost_total'] + to.budget
+            }
+        )
+
+
+async def _to_approver(
+    write: _Write, process: Row, at: int, to: HandOff, actor: Actor
+) -> None:
+    """Hand a ticket at a gate to its approver, and to nobody else."""
+    if to.assignee_kind == 'person':
+        task = write.task
+        if actor.kind == 'agent':
+            # It passes the decision on.
+            task = {**task, 'assignee_kind': 'person'}
+        allowed = _approves(task, process, at, to.assignee)
+    else:
+        allowed = to.agent_id == process['stages'][at]['approver'][
+            'agent'
+        ] and not await _worked(write.conn, write.task, str(to.agent_id))
+    if not allowed:
+        raise stages.GateOpen('only the approver of the stage can have it')
+    await _give(write, to, actor, True)
+
+
+async def _start(
+    write: _Write, process: Row, stage: typing.Any, actor: Actor
+) -> None:
+    """Put a new ticket in ``stage``, or in the first one."""
+    if stage is None:
+        await _enter(write, process, 0, actor)
+    else:
+        await _request_move(write, process, stage, None, actor)
+
+
+def _place(process: Row, stage: typing.Any) -> int:
+    at = stages.index(process['stages'], stage)
+    if at < 0:
+        raise stages.StageUnknown(f'the process has no stage {stage!r}')
+    return at
+
+
+async def _check_idle(write: _Write) -> None:
+    """Raise when an agent works the ticket, or a cancel waits for it."""
+    if write.task['control'] == 'cancel':
+        raise CancelPending(write.task['short_id'])
+    if await _session_open(write.conn, write.task['id']):
+        raise SessionOpen(write.task['short_id'])
+    # A runner has the ticket, but did not open its session yet. After an
+    # agent gave the ticket to a person, its chain can still run.
+    if (
+        write.task['assignee_kind'] == 'agent'
+        and await _chain_state(write.conn, write.task) in PINNED_CHAIN_STATES
+    ):
+        raise ChainPinned(write.task['short_id'])
+
+
+async def _request_move(
+    write: _Write,
+    process: Row,
+    stage: typing.Any,
+    note: str | None,
+    actor: Actor,
+) -> bool:
+    """Move the ticket to ``stage`` for a caller, if the process permits
+    it. Return whether it moved."""
+    to = _place(process, stage)
+    at = stages.index(process['stages'], stages.current(write.task))
+    if at == to:
+        return False
+    stages.check_move(process['stages'], at, to, person=actor.kind == 'human')
+    await _check_idle(write)
+    await _enter(write, process, to, actor, note)
+    return True
+
+
+async def _commits(conn: Conn, task: Row) -> dict[str, str]:
+    """The newest commit of each pull request of the ticket, which an
+    approval covers. Empty after an error: the approval then covers no
+    commit, and Imbi refuses to deploy them."""
+    row = await _fetch_one(
+        conn,
+        'SELECT' + _PR_URLS + ' FROM tickets.tickets AS t WHERE t.id = %s',
+        (task['id'],),
+    )
+    urls: list[str] = row['pr_urls'] if row else []
+    if not urls or _commit_reader is None:
+        return {}
+    try:
+        # It keeps the ticket locked, so it must be short.
+        async with asyncio.timeout(5):
+            return await _commit_reader(urls)
+    except Exception:
+        LOGGER.exception('No commits for the approval of %s', task['short_id'])
+        return {}
+
+
+async def _decide(
+    write: _Write,
+    process: Row,
+    at: int,
+    decision: stages.Decision,
+    note: str | None,
+    actor: Actor,
+    *,
+    override: bool = False,
+) -> None:
+    """Record the decision of a gate, and move the ticket: on after a yes,
+    and after a no to the stage that the gate names, or to its end."""
+    stage = process['stages'][at]
+    await write.event(
+        'stage.decided',
+        {
+            'stage': stage['stage'],
+            'decision': decision,
+            'note': note,
+            'override': override,
+            'commits': (
+                await _commits(write.conn, write.task)
+                if decision == 'yes'
+                else {}
+            ),
+        },
+        actor,
+    )
+    await _set_deciding(write, False)
+    skipped = stages.skipped(process['stages'], write.task)
+    if decision == 'yes' and at in skipped:
+        # The work after it is already done, while its facts still hold.
+        table = process['stages']
+        known = write.task['facts'] or ()
+        end = next(
+            (
+                i
+                for i in range(at + 1, len(table))
+                if stages.fact_key(table[i])
+                and not stages.seen(table, i, known)
+            ),
+            len(table),
+        )
+        await _enter(write, process, end, actor, note, skipped=skipped - {at})
+    elif decision == 'yes':
+        await _enter(write, process, at + 1, actor, note)
+    elif stage['on_no']:
+        to = _place(process, stage['on_no'])
+        await _enter(write, process, to, actor, note)
+    else:
+        await _end(
+            write,
+            'cancelled_by_human'
+            if actor.kind == 'human'
+            else 'no_reason_to_run',
+            note or 'declined',
+            actor,
+        )
+
+
+async def _leave(
+    write: _Write,
+    process: Row,
+    outcome: Outcome,
+    reason: str | None,
+    actor: Actor,
+    output: Row | None,
+) -> bool:
+    """Move the ticket on when its holder ends the work. Return ``False``
+    when the ticket closes: it was the last stage.
+
+    An agent that failed stops the ticket: its owner gets it. When the
+    process changed the stage while the agent worked, that work does not
+    finish the new stage: the ticket goes to who holds it.
+
+    Raises:
+        stages.GateOpen: A person closes a ticket that waits for an
+            approver.
+        stages.StageRefused: A person closes a ticket that waits for a
+            fact.
+
+    """
+    table, task = process['stages'], write.task
+    at = stages.index(table, stages.current(task))
+    agent = task['agent_id']
+    if outcome in DONE_OUTCOMES and await _stage_changed(write, table):
+        await _close_sessions(write, 'handed_off', actor)
+        await _enter(write, process, max(at, 0), actor, reason)
+        return True
+    if stages.gate_at(table, stages.current(task)) is not None:
+        if agent is None:
+            raise stages.GateOpen(
+                f'stage {table[at]["stage"]!r} waits for its approver'
+            )
+        await _close_sessions(write, 'handed_off', actor)
+        decides = str(agent) == table[at]['approver']['agent']
+        decision = (output or {}).get('decision')
+        note = (output or {}).get('reason') or reason
+        if (
+            decides
+            and outcome in DONE_OUTCOMES
+            and decision in ('yes', 'no')
+            and not await _worked(write.conn, task, str(agent))
+            and not (
+                decision == 'no'
+                and await _agent_nos(write.conn, task, table[at]['stage'])
+                >= MAX_AGENT_NOS
+            )
+        ):
+            await _decide(write, process, at, decision, note, actor)
+        else:
+            # It asks for a person, or it failed. An agent that worked
+            # when the ticket got here is not the approver.
+            await _enter(write, process, at, actor, note, person=decides)
+        return True
+    if outcome not in DONE_OUTCOMES:
+        if agent is None:
+            return False
+        await _to_review(write, outcome, reason, actor)
+        return True
+    if at >= 0 and (fact := stages.fact_key(table[at])):
+        if agent is not None:
+            # The next round of the facts moves it, when the fact is true.
+            await _close_sessions(write, 'handed_off', actor)
+            known = {*(task['facts'] or ())} - {fact}
+            await write.update({'facts': _jsonb(sorted(known))})
+            owner = owners.owner_person(task)
+            to = HandOff('person', owner, note=reason, notify=False)
+            await _give(write, to, actor, False)
+            return True
+        if fact not in (task['facts'] or ()):
+            raise stages.StageRefused(
+                f'stage {table[at]["stage"]!r} waits for {fact}'
+            )
+    if at == len(table) - 1 and not stages.skipped(table, task):
+        return False
+    await _close_sessions(write, 'handed_off', actor)
+    await _enter(write, process, at + 1, actor, reason)
+    return True
+
+
+async def _stage_changed(write: _Write, table: list[Row]) -> bool:
+    """Whether the ticket has an open session, and each one opened for
+    different work; see :func:`_for_stage`."""
+    cursor = await write.conn.execute(
+        'SELECT stage, approves FROM tickets.sessions'
+        ' WHERE ticket_id = %s AND closed_at IS NULL',
+        (write.task['id'],),
+    )
+    opened = await cursor.fetchall()
+    return bool(opened) and not any(
+        _for_stage(write.task, table, *session) for session in opened
+    )
+
+
+def _for_stage(
+    task: Row, table: list[Row], stage: str | None, approves: bool
+) -> bool:
+    """Whether a session that opened in ``stage`` is for the stage that
+    the ticket has now. An edit of the process can also make a gate of a
+    stage of work, or the reverse, with the same name."""
+    now = stages.current(task)
+    gate = stages.gate_at(table, now) is not None
+    return stage == now and approves == gate
+
+
+async def _hand_over(write: _Write, session: Row, actor: Actor) -> bool:
+    """After the last session of a ticket closed with no outcome, hand it
+    to who holds its stage when the process changed that stage while the
+    agent worked. Return ``False`` when it did not. A pause stays."""
+    process = await _process(write)
+    if process is None or _for_stage(
+        write.task, process['stages'], session['stage'], session['approves']
+    ):
+        return False
+    paused = write.task['control'] == 'pause'
+    at = stages.index(process['stages'], stages.current(write.task))
+    await _enter(write, process, max(at, 0), actor)
+    if paused and write.task['status'] == 'queued':
+        await write.update({'control': 'pause'})
+        await _set_status(write, 'paused', 'session_closed', actor)
+    return True
 
 
 async def _close_sessions(write: _Write, reason: str, actor: Actor) -> None:
@@ -6198,21 +7503,39 @@ async def _move(
     initiative_id: uuid.UUID | None,
     key: str | None,
     actor: Actor,
-) -> list[tuple[Row, list[Row]]]:
-    """Give the tasks and their descendants the initiative. Return each
-    task that changed, with its events, to publish after the commit. The
+    *,
+    skip_gates: bool,
+) -> list[_Write]:
+    """Give the tasks and their descendants the initiative. Return the
+    write of each task that changed, to publish after the commit. The
     caller has the lock of :func:`_lock_trees`. A task whose log is
     archived is sealed and gets no event.
 
-    The number of statements does not depend on the number of tasks: the
-    lock stops new child tickets in the organization."""
+    An open ticket that joins a process keeps its stage when the process
+    has it, else it starts at the first one. A closed ticket does so when
+    it reopens. ``skip_gates``: the caller is
+    a person who can change the process, so the tickets can go around its
+    gates.
+
+    Except for the tickets that start, the number of statements does not
+    depend on the number of tasks: the lock stops new child tickets in the
+    organization.
+
+    Raises:
+        stages.GateOpen: A ticket would leave its process before a gate,
+            and not ``skip_gates``.
+
+    """
     cursor = await conn.execute(_MOVING, (task_ids, initiative_id))
     before: dict[uuid.UUID, str | None] = dict(await cursor.fetchall())
     if not before:
         return []
+    if not skip_gates:
+        await _check_leave(conn, list(before))
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(
             'UPDATE tickets.tickets AS t SET initiative_id = %s,'  # noqa: S608
+            ' facts = NULL, skipped_gates = NULL,'
             ' last_seq = last_seq'
             ' + CASE WHEN log_archived_at IS NULL THEN 1 ELSE 0 END,'
             ' updated_at = NOW() WHERE id = ANY(%s) RETURNING t.*, '
@@ -6242,7 +7565,86 @@ async def _move(
             ),
         )
         events = {e['ticket_id']: [e] for e in await cursor.fetchall()}
-    return [(t, events.get(t['id'], [])) for t in tasks]
+    moved = [
+        _Write(
+            conn, t, events.get(t['id'], []), by_person=actor.kind == 'human'
+        )
+        for t in tasks
+    ]
+    process = await _process_of(conn, initiative_id)
+    if process is None:
+        for write in moved:
+            await _set_deciding(write, False)
+        return moved
+    table = process['stages']
+    for write in moved:
+        was = stages.current(write.task)
+        write.task = task = await _fetch_task(conn, write.task['id'])
+        if stages.current(task) != was:
+            continue  # The end of one before it released it, and moved it.
+        if not follows_process(task['origin_kind'], task['origin']):
+            continue
+        at = stages.index(table, stages.current(task))
+        if at < 0 or (not skip_gates and stages.gate_between(table, 0, at)):
+            at = -1
+        elif table[at]['exit'] != 'decision':
+            await _set_deciding(write, False)
+            continue
+        if task['status'] != 'closed':
+            await _enter(write, process, max(at, 0), actor)
+        elif at < 0 and task['log_archived_at'] is None:
+            # A reopen then starts it at the first stage.
+            await _set_stage(write, None, actor)
+        write.task = await _fetch_task(conn, task['id'])
+    return moved
+
+
+async def _publish_moved(moved: list[_Write]) -> None:
+    """Publish the writes of :func:`_move`. Most of them have only the
+    event of the move, so these go together."""
+    await log.publish_many(
+        [(w.task, w.events) for w in moved if len(w.events) < 2]
+    )
+    for write in moved:
+        if len(write.events) > 1:
+            await _publish(write)
+
+
+async def _check_leave(conn: Conn, task_ids: list[uuid.UUID]) -> None:
+    """Raise :class:`stages.GateOpen` when one of the tickets has a gate
+    of its process before it. A ticket that is done has none."""
+    async with conn.cursor(row_factory=rows.dict_row) as cursor:
+        await cursor.execute(
+            'SELECT initiative_id, origin_kind, origin, custom_fields,'
+            ' skipped_gates FROM tickets.tickets WHERE id = ANY(%s)'
+            ' AND NOT coalesce(outcome = ANY(%s), false)',
+            (task_ids, list(DONE_OUTCOMES)),
+        )
+        tasks = await cursor.fetchall()
+        await cursor.execute(
+            'SELECT id, stages, record_only FROM tickets.initiatives'
+            ' WHERE id = ANY(%s)'
+            # A change of the process waits for the move.
+            ' ORDER BY id FOR SHARE',
+            (list({t['initiative_id'] for t in tasks}),),
+        )
+        tables = {
+            i['id']: i['stages']
+            for i in await cursor.fetchall()
+            if not i['record_only']
+        }
+        for task in tasks:
+            table = tables.get(task['initiative_id'], [])
+            at = min(
+                [
+                    stages.index(table, stages.current(task)),
+                    *stages.skipped(table, task),
+                ]
+            )
+            if follows_process(task['origin_kind'], task['origin']) and (
+                gate := stages.gate_between(table, at, len(table))
+            ):
+                raise stages.GateOpen(f'stage {gate!r} has no approval yet')
 
 
 async def _lock_parent(conn: Conn, task: NewTask) -> Row | None:
@@ -6703,28 +8105,6 @@ async def _session_open(
     )
     row = await cursor.fetchone()
     return bool(row and row[0])
-
-
-async def _next_short_id(
-    conn: psycopg.AsyncConnection[typing.Any], organization_id: str
-) -> str:
-    """Take the next ``T-<n>`` of the organization.
-
-    The row lock holds until the transaction ends, so a rollback returns
-    the number.
-    """
-    cursor = await conn.execute(
-        'INSERT INTO tickets.ticket_id_sequences'
-        ' (organization_id, last_value) VALUES (%s, 1)'
-        ' ON CONFLICT (organization_id) DO UPDATE'
-        ' SET last_value = ticket_id_sequences.last_value + 1'
-        ' RETURNING last_value',
-        (organization_id,),
-    )
-    row = await cursor.fetchone()
-    if row is None:  # pragma: no cover - RETURNING always yields a row
-        raise RuntimeError('task id sequence returned no row')
-    return f'T-{row[0]}'
 
 
 #: An escaped backslash (kept) or a JSON ``\u0000`` escape.

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { Power } from 'lucide-react'
@@ -19,6 +19,7 @@ import { useTableFacets } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { formatCount } from '@/lib/formatCount'
 import { formatDateTime } from '@/lib/formatDate'
 import { buildDiffPatch } from '@/lib/json-patch'
@@ -61,7 +62,7 @@ export function ServiceAccountManagement() {
     slug: selectedAccountSlug,
     viewMode,
   } = useAdminNav()
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('service-accounts')
   // The Admin page renders an organization section only with a
   // selected organization.

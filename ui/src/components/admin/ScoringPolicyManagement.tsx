@@ -34,6 +34,7 @@ import {
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useClipboard } from '@/hooks/useClipboard'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { buildDiffPatch } from '@/lib/json-patch'
 import type {
   AttributeScoringPolicy,
@@ -82,7 +83,7 @@ export function ScoringPolicyManagement() {
     slug: selectedSlug,
     viewMode,
   } = useAdminNav()
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('scoring-policies')
   const [rescoreResult, setRescoreResult] = useState<null | number>(null)
   const [importDialogOpen, setImportDialogOpen] = useState(false)

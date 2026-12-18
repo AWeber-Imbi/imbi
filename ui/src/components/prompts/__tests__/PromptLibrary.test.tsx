@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fireEvent, render, screen } from '@/test/utils'
+import { act, fireEvent, render, screen, waitFor } from '@/test/utils'
 
 import { prompt, version } from './fixtures'
 
@@ -147,6 +147,59 @@ describe('PromptLibrary', () => {
       await screen.findByRole('link', { name: 'Versions' }),
     ).toHaveAttribute('aria-current', 'page')
     expect(await screen.findByText('mender/core@2')).toBeInTheDocument()
+  })
+
+  it('keeps the version in the tabs of the prompt, not on the way back', async () => {
+    await renderLibrary('/admin/prompts?prompt=mender/core&version=1')
+    expect(
+      await screen.findByRole('link', { name: 'Versions' }),
+    ).toHaveAttribute(
+      'href',
+      '/admin/prompts?version=1&prompt=mender%2Fcore&tab=versions',
+    )
+    expect(screen.getByRole('link', { name: 'Prompts' })).toHaveAttribute(
+      'href',
+      '/admin/prompts',
+    )
+  })
+
+  it.each([
+    ['selects the saved version', false],
+    ['leaves the URL alone when a save ends on another page', true],
+  ])('%s', async (_name, leave) => {
+    const endpoints = await import('@/api/endpoints')
+    let finish: (v: ReturnType<typeof version>) => void = () => {}
+    vi.mocked(endpoints.createPromptVersion)
+      .mockReset()
+      .mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      )
+    await renderLibrary(
+      '/admin/prompts?prompt=mender/core&tab=versions&version=1',
+    )
+    fireEvent.change(await screen.findByLabelText('Temperature'), {
+      target: { value: '0.5' },
+    })
+    fireEvent.change(screen.getByLabelText('Change summary'), {
+      target: { value: 'Cooler' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save version' }))
+    await waitFor(() =>
+      expect(endpoints.createPromptVersion).toHaveBeenCalled(),
+    )
+    if (leave) {
+      fireEvent.click(screen.getByRole('link', { name: 'Prompts' }))
+      await screen.findByText('imbi-assistant/system')
+    }
+    await act(async () => finish(version(3)))
+    const shown = () => new URLSearchParams(window.location.search)
+    if (!leave) await waitFor(() => expect(shown().get('version')).toBe('3'))
+    // The list is read again after the save; then the save is complete.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(shown().get('version')).toBe(leave ? null : '3')
+    expect(shown().get('prompt')).toBe(leave ? null : 'mender/core')
   })
 
   it('filters by the namespace picked', async () => {

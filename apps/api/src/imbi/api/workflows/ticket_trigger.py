@@ -190,6 +190,14 @@ def _same(value: typing.Any, wanted: typing.Any) -> bool:
     )
 
 
+def _in_initiative(binding: store.Row, task: store.Row) -> bool:
+    """Return whether the ticket is in one of the ``initiatives`` of
+    ``binding``, as it was read."""
+    keys: list[str] = binding['params'].get('initiatives') or []
+    initiative: store.Row = task.get('initiative') or {}
+    return not keys or initiative.get('key') in [k.upper() for k in keys]
+
+
 def _field_match(
     binding: store.Row, row: store.Row
 ) -> dict[str, typing.Any] | None:
@@ -401,10 +409,14 @@ class TaskTrigger:
             await self._tasks.comments_started([c['id'] for c in comments])
             await self._tasks.field_changes_started([f['id'] for f in fields])
             return
-        bindings = await self._definitions.active_bindings(
-            task['organization_id'],
-            [KIND, COMMENT_KIND, FIELDS_KIND, LABELS_KIND],
-        )
+        bindings = [
+            b
+            for b in await self._definitions.active_bindings(
+                task['organization_id'],
+                [KIND, COMMENT_KIND, FIELDS_KIND, LABELS_KIND],
+            )
+            if _in_initiative(b, task)
+        ]
         chain = _Chain(depth, lineage)
         started: list[uuid.UUID] = []
         for change in changes:

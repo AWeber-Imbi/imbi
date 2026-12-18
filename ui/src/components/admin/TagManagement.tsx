@@ -31,6 +31,7 @@ import { sortHeader, useSort } from '@/components/ui/sortable'
 import { Textarea } from '@/components/ui/textarea'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
 import { plural } from '@/lib/plural'
@@ -68,7 +69,7 @@ export function TagManagement() {
   const canWrite = useHasPermission('tag:write', orgSlug)
   const canDelete = useHasPermission('tag:delete', orgSlug)
   const queryClient = useQueryClient()
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [editing, setEditing] = useState<null | Tag>(null)
   const [merging, setMerging] = useState<null | Tag>(null)
 

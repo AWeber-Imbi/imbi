@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode } from 'react'
 
 import { Link } from 'react-router-dom'
 
@@ -23,6 +23,7 @@ import {
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
+import { useUrlSearch } from '@/hooks/useUrlParam'
 import { formatRelativeDate } from '@/lib/formatDate'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
@@ -71,7 +72,7 @@ const STATE_VARIANT: Record<HarnessRunner['state'], BadgeProps['variant']> = {
 export function AgentRunners() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('settings-runners')
   const pools = useQuery({
     enabled: !!orgSlug,
@@ -217,6 +218,7 @@ function PoolCard({
           : [r.image_version ?? ''],
     runners,
     hidden,
+    `${pool.name}.`,
   )
   const q = search.trim().toLowerCase()
   const shown = runners.filter(
@@ -227,7 +229,7 @@ function PoolCard({
         .toLowerCase()
         .includes(q),
   )
-  const sort = useSort(shown, SORT)
+  const sort = useSort(shown, SORT, undefined, `${pool.name}.`)
   const header = (key: SortKey, label: string, control?: ReactNode) =>
     sortHeader(sort, key, label, control)
   const columns: AdminTableColumn<HarnessRunner>[] = [

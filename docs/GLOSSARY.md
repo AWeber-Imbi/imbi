@@ -294,7 +294,7 @@ The agent or person currently working a ticket.
 Giving a ticket to another assignee: from an agent to a person, from a person to an agent, or from one person to another.
 
 **Ticket Owner**:
-The person accountable for a ticket. They answer its requests, and it appears on their Waiting on Me list. The ticket owner can be someone other than the assignee.
+The person accountable for a ticket, or the service account of the agent when no person started the workflow run that made it. A person answers the requests of their ticket, and it appears on their Waiting on Me list; the team answers the requests of a ticket that an agent owns. The ticket owner can be someone other than the assignee.
 
 **Ticket Role**:
 A named role on a ticket, such as product owner, held by one person in the organization.
@@ -346,6 +346,9 @@ The first ticket in the order of work that a person can start. Home shows it whe
 **Initiative**:
 A named body of work in an organization that tickets belong to. Its level decides how much capacity its tickets get, and it does no work itself.
 _Avoid_: epic, program
+
+**Key**:
+The short name of an initiative or a team, such as `CSLEAD`. It is the prefix of the ids of its new tickets.
 
 **Level**:
 The priority of an initiative: Low, Medium or High. Each level has a weight.

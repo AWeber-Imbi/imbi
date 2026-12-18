@@ -30,9 +30,11 @@ import { headerWithFilter } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useExpandedKeys } from '@/hooks/useExpandedKeys'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { formatCount } from '@/lib/formatCount'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
+import { toggled } from '@/lib/utils'
 import type { ProblemPackageRow } from '@/types'
 
 import {
@@ -45,6 +47,8 @@ import {
   summarize,
 } from './problem-packages'
 
+const FACET_NAMES = Object.keys(EMPTY_FACETS) as FacetKey[]
+
 export function ProblemPackagesReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
@@ -53,7 +57,14 @@ export function ProblemPackagesReport() {
     user?.is_admin === true ||
     (user?.permissions ?? []).includes('component:write')
 
-  const [facets, setFacets] = useState<Facets>(EMPTY_FACETS)
+  const [params, patch] = useUrlPatch()
+  const facets = useMemo(
+    () =>
+      Object.fromEntries(
+        FACET_NAMES.map((f) => [f, new Set(params.getAll(f))]),
+      ) as Facets,
+    [params],
+  )
   const [notesFor, setNotesFor] = useState<null | ProblemPackageRow>(null)
   const governance = useComponentGovernance(orgSlug)
 
@@ -68,12 +79,7 @@ export function ProblemPackagesReport() {
   const stats = useMemo(() => summarize(filtered), [filtered])
 
   const toggle = (facet: FacetKey) => (slug: string) =>
-    setFacets((prev) => {
-      const next = new Set(prev[facet])
-      if (next.has(slug)) next.delete(slug)
-      else next.add(slug)
-      return { ...prev, [facet]: next }
-    })
+    patch({ [facet]: toggled(facets[facet], slug) })
 
   if (isLoading) return <Sk className="h-96 w-full" />
   if (isError) {
@@ -107,7 +113,9 @@ export function ProblemPackagesReport() {
           facets={facets}
           filteredCount={filtered.length}
           onExport={() => exportCsv(filtered)}
-          onReset={() => setFacets(EMPTY_FACETS)}
+          onReset={() =>
+            patch(Object.fromEntries(FACET_NAMES.map((f) => [f, null])))
+          }
           rows={rows}
           toggle={toggle}
           totalCount={rows.length}

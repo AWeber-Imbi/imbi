@@ -1386,6 +1386,7 @@ export type Initiative = Schemas['Initiative']
 export type InitiativeEvent = Schemas['InitiativeEvent']
 
 export type InitiativeNumbers = Schemas['InitiativeNumbers']
+export type InitiativeStage = Schemas['InitiativeStage']
 
 export type InitiativeWrite = Schemas['InitiativeWrite']
 
@@ -1477,6 +1478,8 @@ export type MCPServerTestResult = Schemas['MCPServerTestResult']
 export type MCPServerUpdate = Schemas['MCPServerUpdate']
 
 export type MemberInvite = Schemas['MemberInvite']
+
+export type MergeCheck = Schemas['MergeCheck']
 
 export type MfaSetup = Schemas['MFASetupResponse']
 
@@ -1901,6 +1904,8 @@ export interface TeamCreate {
   slug: string
 }
 
+export type TeamKey = Schemas['TeamKey']
+
 // `TeamMember` has no generated counterpart.
 export interface TeamMember {
   avatar_url?: null | string
@@ -1932,6 +1937,8 @@ export type TicketCounts = Schemas['AgentTaskCounts']
 
 export type TicketCreate = Schemas['AgentTaskCreate']
 
+export type TicketDecision = Schemas['TicketDecision']
+
 export type TicketDetail = Schemas['AgentTaskDetail']
 
 export type TicketEvent = Schemas['AgentTaskEventResponse']
@@ -1948,6 +1955,8 @@ export type TicketLink = Schemas['TicketLink']
 export type TicketLinkSet = Schemas['TicketLinkSet']
 
 export type TicketListItem = Schemas['AgentTaskListItem']
+
+export type TicketOverride = Schemas['TicketOverride']
 
 export type TicketPosition = Schemas['AgentTaskPosition']
 

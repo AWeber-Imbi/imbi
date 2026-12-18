@@ -37,7 +37,6 @@ export function DocumentTabs({
       onValueChange={(v) => {
         if (v === 'feed' || v === 'index') {
           onListTab(v)
-          if (activeId) select(null)
         } else {
           select(v)
         }

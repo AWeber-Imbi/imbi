@@ -342,6 +342,7 @@ status starts no run.
 | `states` | Start a run only for a change to one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`, `closed`. `created` is the creation of a ticket | None (every change) |
 | `outcomes` | Start a run for a close, or for a ticket that goes to its owner as `needs_review`, only when the agent ended with one of these outcomes. A change to another status ignores this parameter | None (any outcome) |
 | `types` | Start a run only for tickets of one of these types: `bug`, `task`, `feature` | None (every type) |
+| `initiatives` | Start a run only for a ticket in one of these initiatives (keys, for example `["CSLEAD"]`) | None (every ticket) |
 
 A new ticket matches `created` and also its first status (usually
 `queued`).
@@ -437,6 +438,7 @@ the system start no run. The trigger has no agent filter; use the
 | Parameter | What to enter | Default |
 |---|---|---|
 | `states` | Start a run only for a comment on a ticket in one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`. Leave out `running` when the agent of a running ticket should read the comment itself | None (any status) |
+| `initiatives` | Start a run only for a ticket in one of these initiatives (keys, for example `["CSLEAD"]`) | None (every ticket) |
 
 Runs that comments start stop at the same five levels as `Ticket state
 changed` runs. Only people's comments start runs, so they do not count
@@ -482,6 +484,7 @@ changed](#ticket-labels-changed).
 |---|---|---|
 | `fields` | Start a run only when one of these custom fields changed, for example `["stage"]` | None (any custom field) |
 | `to_values` | Start a run only when one of those fields changed to one of these values, for example `["implementing"]`. `null` matches a field that was cleared. A value matches by type: `"3"` does not match `3`, and `true` does not match `1`. The editor takes text values; send numbers, `true`, `false`, and `null` in the workflow JSON | None (any value) |
+| `initiatives` | Start a run only for a ticket in one of these initiatives (keys, for example `["CSLEAD"]`) | None (every ticket) |
 
 One write starts one run of each trigger that it matches, also when it
 changes several fields. A ticket made with custom fields counts as a
@@ -564,6 +567,7 @@ the labels as they were, or only changes their order, starts no run.
 |---|---|---|
 | `added` | Start a run when one of these labels was added, for example `["ticket-flow"]` | None |
 | `removed` | Start a run when one of these labels was removed | None |
+| `initiatives` | Start a run only for a ticket in one of these initiatives (keys, for example `["CSLEAD"]`) | None (every ticket) |
 
 With both empty, any label added or removed starts a run. With either
 set, a run starts when a label of `added` was added or a label of
@@ -656,9 +660,10 @@ runs, unless its dedupe key makes the second a duplicate.
 
 Each pull request has `url`, `number`, `title`, `branch` (the head
 branch), `author` and `merged_by` (GitHub logins), and `ticket_keys`.
-The `ticket_keys` of a pull request are each `T-<n>` in its title or
+The `ticket_keys` of a pull request are each ticket id in its title or
 its branch (any case, written upper case), and the tickets that link
-the pull request, with their ancestors. Imbi does not read the
+the pull request, with their ancestors. Imbi ignores text such as `ABC-12`
+that is not a ticket of the organization. Imbi does not read the
 description of the pull request.
 
 Imbi does not store the parents of a commit, so the pull requests are the
@@ -1434,7 +1439,7 @@ give an agent context in `hand_off.note` instead.
 | Parameter | What to enter |
 |---|---|
 | `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
-| `stage` | The new delivery stage, the `stage` custom field. A Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid` |
+| `stage` | The new delivery stage, the `stage` custom field. In an initiative with a [process](tickets.md#the-process-of-an-initiative), the process says which stages there are. Otherwise, a Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid`. In a process, the step can only report that the work of a stage is finished: it moves the ticket to the next stage, and never past a gate. Otherwise it takes the `Stage refused` port and changes nothing. If the step reopened the ticket before that, the ticket stays open and the step returns `stage_refused` in `error` |
 | `stage_from` | Make the step's changes only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage. When the current stage is not in the list, the step changes nothing (no fields, comment, reopen, or hand-off) and takes the `Stage refused` port. It guards the whole step, also a step that sets no `stage` |
 | `custom_fields` | Other custom fields to set, as `{field: value}`, such as `{"design": "{{ analysis.result.design }}"}`. A Ticket blueprint that matches the ticket must declare each field, or the step fails with `custom_fields_invalid`. `null` clears a field. Set the stage with `stage`, not here. |
 | `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
@@ -1454,7 +1459,7 @@ give an agent context in `hand_off.note` instead.
 | `email` | A person of the organization |
 | `github_login` | A GitHub login. Imbi finds the person through the GitHub identity that they connected to the organization. A login of nobody, or of a person who left the organization, is skipped |
 | `agent_id` | An agent of the organization, as a literal id. Only a person ticket can go to an agent, and the owner of the ticket must be able to make agent tickets |
-| `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches |
+| `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches. When the service account of an agent is the owner, the ticket is unassigned |
 | `fallback_unassigned` | `true` leaves the ticket unassigned when nothing else matches and `fallback_owner` is `false`. Defaults to `false` |
 | `note` | Why, for the new assignee |
 | `notify` | `false` sends no [handoff message](tickets.md#handoff-messages-in-slack) in Slack, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
@@ -1477,7 +1482,8 @@ The step takes the `Nobody` port when `hand_off` matches no one: no role
 has a person, no other field names someone, and `fallback_owner` and
 `fallback_unassigned` are `false`. The other changes are still made. It takes the `Not found` port
 when the organization has no such ticket, and `Stage refused` when
-`stage_from` does not allow the current stage. Otherwise it takes
+`stage_from` does not allow the current stage, or the process of the
+initiative does not allow the new one. Otherwise it takes
 `Updated`, also when nothing changed.
 
 Errors:
@@ -1490,6 +1496,8 @@ Errors:
 | `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
 | `initiative_closed` | The ticket cannot reopen: its initiative is done or cancelled |
 | `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
+| `gate_open` | The ticket waits for the approver of its stage |
+| `stage_refused` | The process did not allow the stage, after the step made a different change |
 | `roles_changed` | The roles of the ticket changed while the step ran. Start the run again |
 | `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, (before a reopen with no `hand_off`) the assignee changed, or (for a `fallback_owner` or `agent_id` hand-off, or a reopen that keeps an agent) the owner changed. Start the run again |
 | `not_closed` | Someone else reopened the ticket while the step ran |
@@ -1511,7 +1519,7 @@ A workflow with this step needs `ticket:manage` to activate, and
 **Output:** `task_id`, `stage`, `status` (the status after the step), `custom_fields`, `assignee`, `assignee_kind`, `roles`,
 `labels`, `changed` (`true` when the step changed the ticket),
 `handed_off` (`null` without `hand_off`, `false` when nobody matched),
-`stage_refused` (`true` when `stage_from` did not allow the current stage),
+`stage_refused` (`true` when `stage_from` did not allow the current stage, or the process did not allow the new one),
 `status_refused` (`true` when the ticket refused `status`),
 and `error` (`null` unless the step failed after a change).
 
@@ -1553,7 +1561,7 @@ outlives the run.
 | `priority` | `low`, `normal`, `high`, or `urgent` | `normal` |
 | `labels` | Labels of the ticket. Imbi normalizes them | None |
 | `due_date` | `YYYY-MM-DD`, or one plain reference | None |
-| `owner` | The email of the person accountable for the ticket, or one plain reference. A member of the organization | The person who would own the task of an [Agent task](#agent-task) step of the run |
+| `owner` | The email of the person accountable for the ticket, or one plain reference. A member of the organization | With `agent_id`, the owner of the task of an [Agent task](#agent-task) step of the run, which can be the service account of the agent. Else the same person, or the person who activated the workflow |
 | `project` | A project of the organization: a literal id or slug, or one plain reference | None |
 | `initiative` | The key of the initiative that the ticket joins, such as `CSL`, or one plain reference. The step takes **Failed** when the initiative is done or cancelled | None |
 | `roles` | People in named roles, as `{role: email}`. Each person must be in the organization | None |
@@ -1573,8 +1581,11 @@ in the depth of its chain. A ticket made with `custom_fields` starts
 - The run does not cancel or close it when it ends, and the workflow
   sweep does not cancel it.
 - An agent that ends an agent ticket of this step hands it back to its
-  owner as `needs_review`, as for a ticket that a person makes. See
-  [Tickets](tickets.md).
+  owner as `needs_review`, as for a ticket that a person makes. When the
+  service account of the agent is the owner, the ticket goes to nobody,
+  and the bot tells the team in Slack. See
+  [Tickets that an agent owns](tickets.md#tickets-that-an-agent-owns).
+- The ticket page has a link to the run that made the ticket.
 - Its history shows the workflow service account as the actor that made
   it.
 
@@ -1853,8 +1864,13 @@ The person who started a manual run owns the task. For a webhook run, the
 Imbi user who caused the delivery owns the task, for example the author of a
 GitHub pull request. The gateway finds that user with the webhook's user
 subject selector and an identity connection. When there is no such person, or
-that person cannot make agent tasks, the person who activated the workflow owns
-the task. The activator always owns the task of a scheduled run.
+that person cannot make agent tasks, the service account of the agent owns the
+task. The service account also owns the task of a scheduled run. When the
+service account is not active or has no `ticket:create`, the person who
+activated the workflow owns the task.
+
+When the service account owns a ticket, no person has it. See
+[Tickets that an agent owns](tickets.md#tickets-that-an-agent-owns).
 
 When a ticket trigger started the run, the owner of that ticket owns the
 task, so the agent's requests, and its hand-offs back to its owner, go to the

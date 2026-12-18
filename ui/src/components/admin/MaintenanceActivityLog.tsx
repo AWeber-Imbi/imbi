@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
 import { useMaintenanceLog } from '@/hooks/useMaintenanceLog'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 
 // The operation filter's value for every operation; a Select item
@@ -115,10 +116,10 @@ export function MaintenanceActivityLog({
 }: {
   operations: MaintenanceOperation[]
 }) {
-  const [disposition, setDisposition] = useState<'' | MaintenanceDisposition>(
-    '',
-  )
-  const [slug, setSlug] = useState('')
+  const [disposition, setDisposition] = useUrlParam<
+    '' | MaintenanceDisposition
+  >('outcome', '', ['', ...DISPOSITIONS])
+  const [slug, setSlug] = useUrlParam('operation', '')
   const filters = {
     disposition: disposition ? [disposition] : undefined,
     slug: slug || undefined,

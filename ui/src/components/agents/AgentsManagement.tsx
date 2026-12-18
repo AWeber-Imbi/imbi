@@ -98,7 +98,7 @@ export function AgentsManagement() {
         agent={agent}
         documentAction={documents ? item : undefined}
         documentId={documents ? tab : undefined}
-        initialTab={documents ? 'documents' : undefined}
+        onDocuments={documents}
       />
     )
   }

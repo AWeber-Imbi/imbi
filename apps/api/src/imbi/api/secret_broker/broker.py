@@ -22,8 +22,9 @@ Rules that this module keeps:
 - Each audit event commits with its operation, in the outbox
   (:mod:`.audit`). A create, a materialization, and a release also
   write a :data:`TASK_EVENT_TYPE` event on the task (ADR 0020), with
-  the reference, the purpose, and the result. No event holds material
-  or a handle.
+  the reference, the purpose, and the result. A model key step writes
+  one only when it is denied or fails. No event holds material or a
+  handle.
 """
 
 import asyncio
@@ -915,6 +916,10 @@ async def _write(
     await audit.write(conn, [event])
     action = _TASK_ACTIONS.get(event_type)
     if action is None:
+        return []
+    # A runner renews the model key every few minutes, also while the task
+    # waits for a person. Only a refusal or a failure is news on the task.
+    if row.get('reference') == model_key.REFERENCE and result == 'succeeded':
         return []
     written = await task_store.append_event(
         conn,

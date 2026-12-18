@@ -5,6 +5,7 @@ import {
   Bot,
   ChevronRight,
   CircleDot,
+  FolderKanban,
   ListFilter,
   type LucideIcon,
   SlidersHorizontal,
@@ -78,6 +79,7 @@ type ListKey =
   | 'initiative'
   | 'label'
   | 'owner'
+  | 'project'
   | 'state'
   | 'team'
 
@@ -153,6 +155,7 @@ export function TaskFilterBar({
   onChange,
   onLabelSearch,
   owners,
+  projects,
   search,
   teams = [],
 }: {
@@ -170,6 +173,8 @@ export function TaskFilterBar({
   /** The text typed in the menu, to look up more labels. */
   onLabelSearch?: (text: string) => void
   owners: string[]
+  /** The projects to offer; without them there is no Project filter. */
+  projects?: { id: string; slug: string }[]
   search: ReactNode
   /** The teams of the org. */
   teams?: { name: string; slug: string }[]
@@ -238,6 +243,16 @@ export function TaskFilterBar({
       label: 'Team',
       options: teams.map((t) => ({ label: t.name, value: t.slug })),
     },
+    ...(projects
+      ? [
+          {
+            icon: FolderKanban,
+            key: 'project' as const,
+            label: 'Project',
+            options: projects.map((p) => ({ label: p.slug, value: p.id })),
+          },
+        ]
+      : []),
     ...customFields.map((f) => ({
       icon: SlidersHorizontal,
       key: `field:${f.name}` as const,
@@ -479,7 +494,13 @@ export function TaskFilterBar({
           ))}
           <Button
             className="text-tertiary h-7 px-1.5 text-xs"
-            onClick={() => onChange(NO_FILTERS)}
+            onClick={() =>
+              onChange({
+                ...NO_FILTERS,
+                byRun: filters.byRun,
+                q: filters.q,
+              })
+            }
             size="sm"
             variant="ghost"
           >
@@ -497,6 +518,7 @@ const LISTS = {
   initiative: 'initiatives',
   label: 'labels',
   owner: 'owners',
+  project: 'projects',
   state: 'states',
   team: 'teams',
 } as const satisfies Record<ListKey, keyof TaskFilters>

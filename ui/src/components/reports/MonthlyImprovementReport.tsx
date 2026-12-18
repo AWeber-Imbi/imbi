@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 
@@ -29,6 +29,7 @@ import {
   useTableFacets,
 } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { Team } from '@/types'
 
 import { ScorePill } from './ScorePill'
@@ -64,6 +65,10 @@ const ACCESSORS = {
   score: (r: TeamRow) => r.current_avg_score,
 }
 
+/** The `month` search param of a month: `2026-12`. */
+const monthKey = (m: MonthOption) =>
+  `${m.year}-${String(m.month).padStart(2, '0')}`
+
 export function MonthlyImprovementReport() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
@@ -83,7 +88,9 @@ export function MonthlyImprovementReport() {
     return opts
   }, [])
 
-  const [selected, setSelected] = useState<MonthOption>(monthOptions[0])
+  const [month, setMonth] = useUrlParam('month', monthKey(monthOptions[0]))
+  const selected =
+    monthOptions.find((m) => monthKey(m) === month) ?? monthOptions[0]
 
   const {
     data: rawRows,
@@ -168,19 +175,13 @@ export function MonthlyImprovementReport() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex items-center gap-3">
-        <Select
-          onValueChange={(v) => {
-            const opt = monthOptions[Number(v)]
-            if (opt) setSelected(opt)
-          }}
-          value={String(monthOptions.indexOf(selected))}
-        >
+        <Select onValueChange={setMonth} value={monthKey(selected)}>
           <SelectTrigger aria-label="Month" className="h-8 w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {monthOptions.map((opt, i) => (
-              <SelectItem key={`${opt.year}-${opt.month}`} value={String(i)}>
+            {monthOptions.map((opt) => (
+              <SelectItem key={monthKey(opt)} value={monthKey(opt)}>
                 {opt.label}
               </SelectItem>
             ))}
