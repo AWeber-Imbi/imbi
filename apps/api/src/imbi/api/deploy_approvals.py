@@ -26,6 +26,12 @@ MATCH (e:Environment {{slug: {environment}}})
 RETURN e.approval_team AS team, e.approval_team_since AS since
 """
 
+_TEAM_EXISTS: typing.LiteralString = """
+MATCH (t:Team {{slug: {team}}})
+      -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+RETURN t.slug AS slug
+"""
+
 _MEMBER: typing.LiteralString = """
 MATCH (:User {{email: {email}}})-[:MEMBER_OF]->(t:Team {{slug: {team}}})
       -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
@@ -52,6 +58,15 @@ class Team(typing.NamedTuple):
 
     slug: str
     since: datetime.datetime
+
+
+async def team_exists(db: graph.Graph, org_slug: str, team: str) -> bool:
+    """Whether ``team`` is a team of the organization."""
+    return bool(
+        await db.execute(
+            _TEAM_EXISTS, {'team': team, 'org_slug': org_slug}, ['slug']
+        )
+    )
 
 
 async def team_of(

@@ -36,6 +36,14 @@ def _environment_relationships(
     }
 
 
+async def _assert_team(db: graph.Pool, org_slug: str, team: str) -> None:
+    """The Approval Team must be a team of the organization."""
+    if not await deploy_approvals.team_exists(db, org_slug, team):
+        raise fastapi.HTTPException(
+            status_code=400, detail=f'No team {team!r} in this organization'
+        )
+
+
 def _person_sets_approval(auth: permissions.AuthContext) -> None:
     """Only a person can change who approves each deploy (J24)."""
     if auth.user is None or auth.user.is_service_account:
@@ -79,6 +87,7 @@ async def create_environment(
     payload.pop('approval_team_since', None)  # Only Imbi sets it.
     if payload.get('approval_team'):
         _person_sets_approval(auth)
+        await _assert_team(db, org_slug, payload['approval_team'])
         payload['approval_team_since'] = datetime.datetime.now(datetime.UTC)
 
     dynamic_model = await blueprints.get_model(
@@ -443,6 +452,8 @@ async def patch_environment(
         existing.get('approval_team') and patched.get('slug', slug) != slug
     ):
         _person_sets_approval(auth)
+        if patched.get('approval_team'):
+            await _assert_team(db, org_slug, patched['approval_team'])
         patched['approval_team_since'] = datetime.datetime.now(
             datetime.UTC
         ).isoformat()

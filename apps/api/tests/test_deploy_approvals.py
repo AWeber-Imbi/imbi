@@ -25,7 +25,9 @@ class DeployApprovalTestCase(ProcessTestCase):
             ' name: {slug},'
             " approval_team: 'ops'}})-[:BELONGS_TO]->(o)"
             " CREATE (:Team {{id: 'ops', slug: 'ops', name: 'Ops'}})"
-            '-[:BELONGS_TO]->(o) RETURN o.id AS id',
+            '-[:BELONGS_TO]->(o)'
+            " CREATE (:Team {{id: 'security', slug: 'security',"
+            " name: 'Security'}})-[:BELONGS_TO]->(o) RETURN o.id AS id",
             {'org': self.org, 'slug': 'production'},
             ['id'],
         )
@@ -166,6 +168,15 @@ class DeployApprovalTestCase(ProcessTestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIsNone(await self.check())
+
+    async def test_the_team_must_exist(self) -> None:
+        response = await self.client.patch(
+            f'/organizations/{self.org}/environments/production',
+            json=[
+                {'op': 'replace', 'path': '/approval_team', 'value': 'nobody'}
+            ],
+        )
+        self.assertEqual(response.status_code, 400, response.text)
 
     async def test_a_team_set_again_needs_a_new_approval(self) -> None:
         self.assertEqual(await self.approve(), 201)
