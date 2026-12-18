@@ -862,8 +862,10 @@ An initiative can also use a document that belongs to a project, to the
 organization, or to another initiative. Link it with **Link a document**
 on the **Documents** tab, or with **Link to an initiative** on the
 document. The document then shows in both places, and each initiative
-it is linked to shows as a chip on it. **Delete** on a linked document
-only removes the link; the document stays where it belongs.
+it is linked to shows as a chip on it. On the initiative's **Documents**
+tab, **Delete** on a linked document only removes the link; the document
+stays where it belongs. On the **Documents** tab of the project (or other
+owner), **Delete** deletes the document, also when an initiative links it.
 
 - `PUT /organizations/{org}/initiatives/{key}/documents/{document_id}`
   makes the link, and `DELETE` on the same path removes it. Both need

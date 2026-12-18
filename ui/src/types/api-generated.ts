@@ -7249,7 +7249,8 @@ export interface paths {
          *     document stays where it is, and can link to more than one initiative.
          *
          *     Raises:
-         *         404: No such initiative or document in the organization.
+         *         404: No such initiative or document in the organization, or the
+         *             document belongs to the initiative already.
          */
         put: operations["link_initiative_document_api_organizations__org_slug__initiatives__key__documents__document_id__put"];
         post?: never;

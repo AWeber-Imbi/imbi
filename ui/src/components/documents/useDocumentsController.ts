@@ -253,6 +253,10 @@ export function useDocumentsController(
       qc.setQueryData<Document[]>(documentsKey, (prev) =>
         prev ? prev.filter((n) => n.id !== removed.id) : [],
       )
+      // The document can show in other lists too, such as the link picker.
+      qc.invalidateQueries({
+        predicate: (q) => String(q.queryKey[0]).endsWith('Documents'),
+      })
       qc.invalidateQueries({ queryKey: documentsKey })
       toast.success(
         scope.unlinks?.(removed) ? 'Document unlinked' : 'Document deleted',

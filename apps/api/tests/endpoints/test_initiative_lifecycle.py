@@ -370,6 +370,9 @@ class DocumentTests(LifecycleTestCase):
         link = self.path(f'LEADS/documents/{doc}')
         self.assertEqual((await self.client.put(link)).status_code, 204)
         self.assertEqual((await self.client.put(link)).status_code, 204)
+        # The document belongs to SEARCH: a link to it there is no link.
+        own = await self.client.put(self.path(f'SEARCH/documents/{doc}'))
+        self.assertEqual(own.status_code, 404, own.text)
         for key in ('LEADS', 'SEARCH'):
             response = await self.client.get(self.path(f'{key}/documents/'))
             (found,) = response.json()['data']

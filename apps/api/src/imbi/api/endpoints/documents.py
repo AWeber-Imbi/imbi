@@ -610,6 +610,7 @@ _LINK: typing.LiteralString = """
 MATCH (o:Organization {{slug: {org_slug}}})
 MATCH (i:Initiative {{key: {key}}})-[:BELONGS_TO]->(o)
 MATCH (n:Document {{id: {document_id}}})-[:BELONGS_TO]->(o)
+WHERE NOT EXISTS((n)-[:ATTACHED_TO]->(i))
 MERGE (n)-[:LINKED_TO]->(i)
 RETURN n.id AS id
 """
@@ -638,7 +639,8 @@ async def link_initiative_document(
     document stays where it is, and can link to more than one initiative.
 
     Raises:
-        404: No such initiative or document in the organization.
+        404: No such initiative or document in the organization, or the
+            document belongs to the initiative already.
 
     """
     found = await db.execute(
@@ -649,7 +651,11 @@ async def link_initiative_document(
     if not found:
         raise fastapi.HTTPException(
             status_code=404,
-            detail=f'No document {document_id!r} or initiative {key!r}',
+            detail=(
+                f'No document {document_id!r} to link to {key!r}: one of'
+                ' them is not in the organization, or the document'
+                ' belongs to the initiative already'
+            ),
         )
 
 
@@ -983,6 +989,8 @@ async def list_initiative_documents(
         org_slug=org_slug,
         principal=auth.principal_name,
         initiative_key=key,
+        # A linked document can be one of an agent.
+        include_agents=True,
         tag_slug=tag,
         limit=limit,
         cursor=cursor,
