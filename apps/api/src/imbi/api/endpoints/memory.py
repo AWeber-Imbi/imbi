@@ -214,14 +214,6 @@ def _author(auth: permissions.AuthContext, path: str) -> memory.Author:
     )
 
 
-def _index(folder: str, found: list[dict[str, typing.Any]]) -> str:
-    return files.index(
-        folder,
-        ((row['path'], row['meta'], row['trust']) for row in found),
-        memory.now(),
-    )
-
-
 def _not_found(path: str) -> fastapi.HTTPException:
     return fastapi.HTTPException(
         status_code=404, detail=f'No memory file {path!r}'
@@ -239,7 +231,7 @@ async def list_memory(
     with _http_errors():
         folder = _readable(auth, files.check_folder(folder))
         found = await memory.listing(db, org_id, [folder])
-    return {'index': _index(folder, found), 'files': found}
+    return {'index': memory.index(folder, found), 'files': found}
 
 
 @memory_router.get('/file', response_model=MemoryFileDetail)
@@ -444,18 +436,16 @@ def _bundle(org_slug: str, found: list[dict[str, typing.Any]]) -> bytes:
     """Return the files as a zip file, with an index in each folder."""
     folders: dict[str, list[dict[str, typing.Any]]] = {}
     for row in found:
-        parts = row['path'].split('/')
-        depth = 2 if parts[0] in files.SUBJECTS else 1
-        folders.setdefault('/'.join(parts[:depth]) + '/', []).append(row)
+        folders.setdefault(files.subject_of(row['path']), []).append(row)
     body = io.BytesIO()
     with zipfile.ZipFile(body, 'w', zipfile.ZIP_DEFLATED) as bundle:
         bundle.writestr(
             'index.md',
             f'---\nokf_version: "{files.OKF_VERSION}"\n'
-            f'title: Memory of {org_slug}\n---\n\n' + _index('', found),
+            f'title: Memory of {org_slug}\n---\n\n' + memory.index('', found),
         )
         for name, group in folders.items():
-            bundle.writestr(f'{name}index.md', _index(name, group))
+            bundle.writestr(f'{name}index.md', memory.index(name, group))
         for row in found:
             bundle.writestr(
                 row['path'],

@@ -124,16 +124,22 @@ RETURN DISTINCT t.id AS id
 """
 
 
+async def owner_ids(
+    db: graph.Graph, org_id: str, project_ids: list[str]
+) -> list[str]:
+    """Return the ids of the teams that own the projects."""
+    if not project_ids:
+        return []
+    records = await db.execute(
+        _OWNERS_QUERY, {'org_id': org_id, 'ids': project_ids}, ['id']
+    )
+    return [str(graph.parse_agtype(r['id'])) for r in records]
+
+
 async def only_owner(
     db: graph.Graph, org_id: str, project_ids: list[str]
 ) -> str | None:
     """Return the id of the team that owns all the projects, or ``None``
     when more than one team owns them."""
-    if not project_ids:
-        return None
-    records = await db.execute(
-        _OWNERS_QUERY, {'org_id': org_id, 'ids': project_ids}, ['id']
-    )
-    if len(records) != 1:
-        return None
-    return str(graph.parse_agtype(records[0]['id']))
+    owners = await owner_ids(db, org_id, project_ids)
+    return owners[0] if len(owners) == 1 else None

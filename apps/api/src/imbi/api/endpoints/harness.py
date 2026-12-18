@@ -46,6 +46,7 @@ from imbi.api import (
     agent_tools,
     harness,
     initiatives,
+    memory,
     secret_broker,
     tickets,
 )
@@ -60,6 +61,8 @@ from imbi.api.harness import auth as harness_auth
 from imbi.api.harness import egress as harness_egress
 from imbi.api.harness import platform, tokens
 from imbi.api.harness import store as harness_store
+from imbi.api.memory import commands as memory_commands
+from imbi.api.memory import session as memory_session
 from imbi.api.middleware import rate_limit
 from imbi.api.secret_broker import broker, providers
 from imbi.api.secret_broker import store as secret_store
@@ -2222,6 +2225,112 @@ async def read_harness_ticket_history(
     ]
     entries.sort(key=lambda entry: entry.at)
     return cut_history(entries, MAX_HISTORY_BYTES)
+
+
+class TicketMemory(pydantic.BaseModel):
+    """The agent memory for the start of a session (ADR 0036)."""
+
+    #: The definition of the agent turns memory on.
+    enabled: bool = False
+    #: How to use the ``memory`` tool, from Imbi.
+    guide: str = ''
+    #: The memory block. It is data: people, agents, and workflows wrote
+    #: it, and it can have text from outside Imbi.
+    text: str = ''
+
+
+async def _memory_session(
+    db: graph.Graph,
+    store: tickets.TicketStore,
+    task: dict[str, typing.Any],
+) -> memory_session.Session | None:
+    """Return what the agent of a ticket can do with memory, or ``None``
+    when its definition does not turn memory on."""
+    bundle = await _bundle(db, task)
+    settings = agent_settings(bundle.snapshot.get('settings')).memory
+    if not settings.enabled:
+        return None
+    root = await store.chain_root(task) or task
+    # Not _OUTSIDE_ORIGINS: the ticket of a child run, or of a run that a
+    # ticket started, can have webhook text with another origin kind.
+    outside = root['origin_kind'] not in memory_session.INSIDE_ORIGINS
+    return await memory_session.start(
+        db,
+        task['organization_id'],
+        settings,
+        memory.Author(
+            bundle.agent_slug or bundle.agent_id,
+            'external' if outside else 'agent',
+            {
+                'kind': 'agent',
+                'agent': bundle.agent_slug,
+                'ticket': task['short_id'],
+            },
+        ),
+        agent_id=bundle.agent_id,
+        people=frozenset(
+            {task['owner'], *ticket_store.effective_roles(task).values()}
+        ),
+        project_ids=[p['project_id'] for p in task['projects']],
+        team_id=task['team_id'],
+        speaker=None if outside else await store.speaker(task),
+    )
+
+
+@harness_router.get('/tickets/{short_id}/memory', response_model=TicketMemory)
+async def read_harness_ticket_memory(
+    short_id: str,
+    caller: harness_auth.AgentCaller,
+    db: graph.Pool,
+    store: tickets.Store,
+) -> TicketMemory:
+    """Return the memory block for a new session of a ticket of the
+    chain: the index of each folder about its people, projects, and
+    teams, and the preferences of each person. A block that is too large
+    loses its longest indexes first, and the guide names them.
+
+    Raises:
+        401: Not a current agent token.
+        403: Another chain or another agent.
+        404: No such ticket.
+
+    """
+    task = await _chain_task(caller, short_id, db, store)
+    session = await _memory_session(db, store, task)
+    if session is None:
+        return TicketMemory()
+    guide, text = await memory_session.block(db, session)
+    return TicketMemory(enabled=True, guide=guide, text=text)
+
+
+@harness_router.post(
+    '/tickets/{short_id}/memory', response_model=memory_commands.Result
+)
+async def run_harness_memory_command(
+    short_id: str,
+    data: memory_commands.Command,
+    caller: harness_auth.AgentCaller,
+    db: graph.Pool,
+    store: tickets.Store,
+) -> memory_commands.Result:
+    """Run a command of the ``memory`` tool of an agent. A command that
+    is refused gives ``error`` with what to change.
+
+    Raises:
+        401: Not a current agent token.
+        403: Another chain or another agent.
+        404: No such ticket.
+        409: ``task_closed``, or ``memory_off``: the definition of the
+            agent does not turn memory on.
+
+    """
+    task = await _chain_task(caller, short_id, db, store)
+    if task['status'] == 'closed':
+        raise _conflict('task_closed', f'Task {task["short_id"]} is closed')
+    session = await _memory_session(db, store, task)
+    if session is None:
+        raise _conflict('memory_off', 'The agent does not use memory')
+    return await memory_commands.run(db, session.access, data)
 
 
 @harness_router.post(

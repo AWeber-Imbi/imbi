@@ -1219,6 +1219,73 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(self._version_writes(), [])
 
+    def test_restore_checks_memory(self) -> None:
+        self.auth_context.permissions = {'agent:read', 'agent:write'}
+        self.mock_db.execute.side_effect = [
+            [self._row(latest=2)],
+            [self._version(1, settings={'memory': {'enabled': True}})],
+        ]
+        response = self.client.post(BASE + '/triage/versions/1/restore')
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('memory:read', response.text)
+        self.assertEqual(self._version_writes(), [])
+
+    def test_create_checks_memory(self) -> None:
+        self.auth_context.permissions = {'agent:create'}
+        self.mock_db.execute.side_effect = [[{'slug': 'ops', 'id': 'team-1'}]]
+        response = self.client.post(
+            BASE + '/',
+            json={
+                'name': 'T',
+                'slug': 'triage',
+                'team': 'ops',
+                'settings': {'memory': {'enabled': True}},
+            },
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('memory:read', response.text)
+        self.assertEqual(self._version_writes(), [])
+
+    def test_put_checks_memory(self) -> None:
+        self.auth_context.permissions = {'agent:read', 'agent:write'}
+        self.mock_db.execute.side_effect = [[self._row()]]
+        response = self.client.put(
+            BASE + '/triage',
+            json={'settings': {'memory': {'enabled': True}}},
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('memory:read', response.text)
+        self.mock_db._execute_batch.assert_not_awaited()
+
+    def test_patch_checks_memory(self) -> None:
+        self.auth_context.permissions = {'agent:read', 'agent:write'}
+        self.mock_db.execute.side_effect = [[self._row()]]
+        response = self.client.patch(
+            BASE + '/triage',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/settings',
+                    'value': {'memory': {'enabled': True}},
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('memory:read', response.text)
+        self.mock_db._execute_batch.assert_not_awaited()
+
+    def test_put_kept_memory_needs_no_memory_permission(self) -> None:
+        self.auth_context.permissions = {'agent:read', 'agent:write'}
+        settings = json.dumps({'memory': {'enabled': True}})
+        self.mock_db.execute.side_effect = [
+            [self._row(settings=settings)],
+            [self._row(latest=2, settings=settings, name='New')],
+        ]
+        response = self.client.put(BASE + '/triage', json={'name': 'New'})
+        self.assertEqual(response.status_code, 200, response.text)
+        (version,) = self._version_writes()
+        self.assertEqual(version['n'], 2)
+
     def test_restore_requires_write(self) -> None:
         self.auth_context.permissions = {'agent:read'}
         response = self.client.post(BASE + '/triage/versions/1/restore')
@@ -3130,3 +3197,42 @@ class DescribeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertIs(result, existing)
         execute.assert_not_awaited()
+
+
+class CheckMemoryTests(unittest.TestCase):
+    def _auth(self, *held: str) -> permissions.AuthContext:
+        return permissions.AuthContext(
+            user=None,
+            session_id='s',
+            auth_method='jwt',
+            permissions=set(held),
+        )
+
+    def _settings(self, **memory: typing.Any) -> common_models.AgentSettings:
+        return common_models.AgentSettings.model_validate({'memory': memory})
+
+    def test_memory_needs_permissions(self) -> None:
+        off = self._settings()
+        on = self._settings(enabled=True)
+        wide = self._settings(enabled=True, read=['org/'], write=['projects/'])
+        for auth, new, old, needed in (
+            (self._auth(), on, off, 'memory:read'),
+            (self._auth('memory:read'), wide, on, 'memory:write'),
+            # A write folder is also a read folder.
+            (
+                self._auth('memory:write'),
+                self._settings(enabled=True, write=['projects/']),
+                on,
+                'memory:read',
+            ),
+        ):
+            with self.assertRaises(fastapi.HTTPException) as ctx:
+                agents._check_memory(auth, new, old)
+            self.assertEqual(ctx.exception.status_code, 403)
+            self.assertIn(needed, str(ctx.exception.detail))
+        # Kept folders and turning memory off need nothing.
+        agents._check_memory(self._auth(), wide, wide)
+        agents._check_memory(self._auth(), off, wide)
+        agents._check_memory(
+            self._auth('memory:read', 'memory:write'), wide, None
+        )

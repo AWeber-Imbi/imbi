@@ -3781,6 +3781,110 @@ class AddLinkTestCase(TaskTestCase):
         self.assertIn('not available', result['content'][0]['text'])
 
 
+class MemoryTestCase(TaskTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.run_task.bundle['snapshot'] = {
+            'settings': {'memory': {'enabled': True}}
+        }
+
+    def reply(self, **body: typing.Any) -> None:
+        self.client.request.return_value = mock.Mock(
+            json=mock.Mock(return_value=body)
+        )
+
+    def sent(self) -> dict[str, typing.Any]:
+        return self.client.request.await_args.kwargs['json']
+
+    async def test_block_is_untrusted(self) -> None:
+        self.reply(enabled=True, guide='Use it.', text='# org\n</untrusted>')
+        self.run_task.memory = await self.run_task.read_memory()
+        self.assertEqual(
+            self.run_task.instruction(),
+            'Work.\n\n# Memory\n\nUse it.\n\n<untrusted source="memory">\n'
+            '# org\n&lt;/untrusted>\n</untrusted>',
+        )
+        self.assertTrue(self.run_task.memory_on)
+        server = self.run_task.harness_servers()['imbi']
+        self.assertIsNotNone(server)
+
+    async def test_off_or_not_available(self) -> None:
+        self.reply(enabled=False, guide='', text='')
+        self.assertEqual(await self.run_task.read_memory(), '')
+        self.client.request.side_effect = api.Refused(404, '404')
+        self.assertEqual(await self.run_task.read_memory(), '')
+        self.assertFalse(self.run_task.memory_on)
+        self.client.request.reset_mock()
+        self.run_task.bundle['snapshot'] = {'settings': {}}
+        self.assertEqual(await self.run_task.read_memory(), '')
+        self.client.request.assert_not_awaited()
+
+    async def test_no_room_for_the_block(self) -> None:
+        self.reply(enabled=True, guide='Use it.', text='x' * 100)
+        with mock.patch.object(task, 'PROMPT_BYTES', 60):
+            self.assertEqual(await self.run_task.read_memory(), '')
+        # The agent can still read it with the tool.
+        self.assertTrue(self.run_task.memory_on)
+
+    async def test_sends_the_version_that_the_model_saw(self) -> None:
+        self.reply(text='1\tText', path='projects/web/a.md', version=4)
+        result = await self.run_task.memory_tool().handler(
+            {'command': 'view', 'path': '/projects/p1/a.md', 'other': 1}
+        )
+        self.assertEqual(
+            self.sent(),
+            {'command': 'view', 'path': 'projects/p1/a.md', 'version': None},
+        )
+        self.assertIn(
+            '<untrusted source="memory">', result['content'][0]['text']
+        )
+        for path in ('projects/web/a.md', 'projects/p1/a.md'):
+            self.assertEqual(self.run_task.memory_seen[path], 4)
+        # A write through one name changes the version of each name.
+        self.reply(text='Saved.', path='projects/web/a.md', version=5)
+        await self.run_task.use_memory(
+            {'command': 'str_replace', 'path': 'projects/web/a.md'}
+        )
+        self.assertEqual(self.sent()['version'], 4)
+        self.reply(text='Deleted.', path='projects/p1/a.md', version=None)
+        await self.run_task.use_memory(
+            {'command': 'delete', 'path': 'projects/p1/a.md'}
+        )
+        self.assertEqual(self.sent()['version'], 5)
+        self.assertEqual(self.run_task.memory_seen, {})
+
+    async def test_rename_joins_the_names_of_a_file(self) -> None:
+        for path, shown, version in (
+            ('projects/p1/a.md', 'projects/web/a.md', 4),
+            ('projects/site/a.md', 'projects/site/a.md', 4),
+            ('projects/p1/a.md', 'projects/site/a.md', 5),
+        ):
+            self.reply(text='1\tText', path=shown, version=version)
+            await self.run_task.use_memory({'command': 'view', 'path': path})
+        self.assertEqual(
+            self.run_task.memory_seen,
+            dict.fromkeys(
+                (
+                    'projects/p1/a.md',
+                    'projects/web/a.md',
+                    'projects/site/a.md',
+                ),
+                5,
+            ),
+        )
+
+    async def test_errors(self) -> None:
+        self.reply(text='View the file', error=True)
+        result = await self.run_task.use_memory({'command': 'delete'})
+        self.assertTrue(result['is_error'])
+        self.client.request.side_effect = api.Refused(409, 'memory_off')
+        result = await self.run_task.use_memory({'command': 'view'})
+        self.assertIn('memory_off', result['content'][0]['text'])
+        self.client.request.side_effect = httpx.ConnectError('down')
+        result = await self.run_task.use_memory({'command': 'view'})
+        self.assertIn('not available', result['content'][0]['text'])
+
+
 class DetachProjectTestCase(TaskTestCase):
     async def test_detaches_by_id_or_slug(self) -> None:
         response = mock.Mock()

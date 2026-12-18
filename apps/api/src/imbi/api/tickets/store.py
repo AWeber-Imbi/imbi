@@ -4373,6 +4373,45 @@ class TicketStore:
             )
             return await cursor.fetchall()
 
+    async def speaker(self, task: Row) -> str | None:
+        """Return the person whose words the agent of ``task`` has now:
+        who commented, reopened, handed off, or resolved a request last,
+        else who made the ticket.
+
+        ``None`` when that is not a person. A workflow writes the
+        description of its tickets, also when a person started the run.
+        """
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            # By seq, not by time: the time of an event is the start of
+            # its transaction, which is not the order of the ticket.
+            await cursor.execute(
+                'SELECT actor_kind, actor_id'
+                ' FROM tickets.events WHERE ticket_id = %(id)s'
+                " AND ((type = 'turn' AND actor_kind <> 'agent')"
+                " OR type IN ('handed_off', 'reopened', 'request.resolved'))"
+                ' ORDER BY seq DESC LIMIT 1',
+                {'id': task['id']},
+            )
+            last = await cursor.fetchone()
+        if last:
+            return last['actor_id'] if last['actor_kind'] == 'human' else None
+        if (
+            task['origin_kind'] != 'human'
+            # The turns are in ClickHouse: nobody knows here who was last.
+            # A first archive keeps archived_seq null.
+            or task['archived_seq']
+            or task['log_archived_at'] is not None
+            or workflow_step_origin(task)
+            or created_by_workflow(task)
+        ):
+            return None
+        origin: Row = task['origin'] or {}
+        user: str | None = origin.get('user')
+        return user
+
     async def history(
         self, task: Row, max_seq: int | None = None
     ) -> tuple[list[Row], list[Row]]:

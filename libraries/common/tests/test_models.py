@@ -691,10 +691,19 @@ class AgentModelTestCase(unittest.TestCase):
             ('response_sla', '0h'),
             ('response_sla', '4 h'),
             ('response_sla', ''),
+            ('memory', {'read': ['agents/other/']}),
+            ('memory', {'write': ['projects']}),
+            ('memory', {'write': ['org/../people/']}),
         ):
             with self.subTest(field=field, value=value):
                 with self.assertRaises(pydantic.ValidationError):
                     models.AgentSettings.model_validate({field: value})
+
+    def test_memory_folders(self) -> None:
+        folders = ['projects/', 'people/a@b.example/', 'org/hosts.md']
+        memory = models.AgentMemory(read=folders)
+        self.assertEqual(memory.read, folders)
+        self.assertFalse(models.AgentSettings().memory.enabled)
 
     def test_response_sla_is_a_duration(self) -> None:
         for value in ('30m', '4h', '1d', '2w', '1h30m'):

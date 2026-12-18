@@ -384,6 +384,40 @@ An empty field means no limit.
 | Egress destinations | The internal hosts that the pod of the agent's chains may reach, in addition to the global ones. Only the destinations of the agent's organization are listed. See [Egress allowlists](../deployment/agent-runners.md#egress-allowlists). A host name destination works only for HTTPS clients that use the egress proxy, and the DNS owner of each name controls where it goes: see [Host name destinations](../deployment/agent-runners.md#host-name-destinations) |
 | Human response SLA | A duration such as `4h`, `1d`, `2w` or `1h30m` (units `s`, `m`, `h`, `d`, `w`). Empty is no SLA. When a request of the agent is still open after it, the slackbot posts the request to a team Slack channel. See [Slack](../slackbot/index.md#answer-a-ticket-that-needs-input) |
 
+### Memory
+
+An agent can keep what it learns between tickets. Memory is off until
+you turn it on for the agent. The editor has no controls for it yet. Set
+`memory` in the settings with the API:
+
+| Field | What it does |
+|---|---|
+| `enabled` | Gives the agent the `memory` tool, and a memory block at the start of each session |
+| `read` | More folders that the agent can read, such as `projects/` or `people/` |
+| `write` | Folders that the agent can write to, such as `projects/billing-api/`. It can read them too |
+
+To turn memory on or to add a `read` folder, you need `memory:read`. To
+add a `write` folder, you need `memory:read` and `memory:write`.
+
+At the start of a session, the agent gets the index of the folders about
+the owner and the people in the roles of the ticket, its projects and
+their teams, the organization, and the agent itself. It also gets the
+`preferences.md` of each of these people. The block has at most 32 KiB.
+
+The agent can always write to its own folder, `agents/<agent>/`. It can
+write to the `preferences.md` of a person only when that person was the
+last to comment on, reopen, or hand off the ticket, or to answer a request.
+When nobody did this, it is the person who made the ticket. After the log
+of the ticket is archived, the agent cannot write to any `preferences.md`.
+
+A person or a schedule must have started the chain of the ticket, that is,
+the first ticket of the chain. A ticket that another ticket started is in
+the chain of that ticket. On every other chain, such as one from a webhook
+or a Slack message, the agent cannot write preferences, and each line that
+it writes is marked as text from outside Imbi. The agent also cannot write
+preferences when the last to speak on the ticket, or its maker, is not a
+person, such as a workflow or a schedule.
+
 ### Narrowing fields
 
 The agent settings also have `permission_mode`, `sandbox`, `denied_tools`,
