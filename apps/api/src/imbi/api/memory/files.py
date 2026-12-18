@@ -178,10 +178,12 @@ class _NoAliases(yaml.SafeLoader):
 
 
 def _pairs(value: typing.Any) -> typing.Any:
-    """Return the value with each mapping as a list of key and value
-    pairs. JSON cannot use a key such as a date."""
+    """Return the value with each mapping as a list of mappings with one
+    key each. JSON cannot use a key such as a date, and two keys can
+    have the same text. The JSON keeps ``"key": value``, which the
+    credential scan finds."""
     if isinstance(value, dict):
-        return [[_pairs(k), _pairs(v)] for k, v in value.items()]  # pyright: ignore[reportUnknownVariableType]
+        return [{str(k): _pairs(v)} for k, v in value.items()]  # pyright: ignore[reportUnknownVariableType]
     if isinstance(value, list):
         return [_pairs(v) for v in value]  # pyright: ignore[reportUnknownVariableType]
     return value

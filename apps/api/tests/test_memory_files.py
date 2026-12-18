@@ -113,6 +113,7 @@ class ParseTests(unittest.TestCase):
             '---\ntype: A\ndescription: B\nx:\n  2026-12-17: "\\x67hp_'
             + 'A' * 36
             + '"\n---\n',
+            '---\ntype: A\ndescription: B\n"\\x70assword": hunter2\n---\n',
         ):
             with self.subTest(text=text), self.assertRaises(files.Invalid):
                 files.parse(text)
