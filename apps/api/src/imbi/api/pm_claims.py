@@ -7,6 +7,7 @@ for the claim, and Imbi marks it done. A claim with no result in
 """
 
 import datetime
+import re
 import typing
 import uuid
 
@@ -56,6 +57,31 @@ _CLAIM_PASS: typing.LiteralString = (
     ' RETURNING pass_claim'
 )
 
+# ponytail: bounded facts for a wake, and no diff of a spec. Page the
+# tickets, or send a diff, when these limits cut real work.
+#: The most open tickets of the initiative that a wake gives.
+MAX_TICKETS = 100
+#: The most characters of the text of a changed document that a wake
+#: gives.
+MAX_DOCUMENT_TEXT = 8000
+
+#: A reason of :func:`initiatives.wake_for_document`: the document id.
+_CHANGED = re.compile(r'document\.changed (\S+) v\d+')
+
+# The spec of a ticket of the PM agent is a line of its description.
+_OPEN_TICKETS: typing.LiteralString = (
+    'SELECT short_id, title, status,'
+    ' coalesce(assignee, agent_id) AS assignee,'
+    " substring(description FROM 'Spec: [^\\n]*') AS spec"
+    ' FROM tickets.tickets WHERE organization_id = %s'
+    " AND initiative_id = %s AND status <> 'closed'"
+    ' ORDER BY created_at, id LIMIT %s'
+)
+
+_CONTENT: typing.LiteralString = (
+    'MATCH (d:Document {{id: {id}}}) RETURN d.content AS content'
+)
+
 # The reasons that came after the claim stay, due again later.
 _WAKE_DONE: typing.LiteralString = (
     'UPDATE tickets.initiative_wakes'
@@ -99,7 +125,8 @@ async def claim(db: graph.Graph, org_id: str) -> Row | None:
             'kind': 'wake',
             'initiative': {
                 **{k: wake[k] for k in ('key', 'name', 'guidance', 'notes')},
-                'documents': await initiatives.documents(db, wake['id']),
+                'documents': await _documents(db, wake),
+                'tickets': await _open_tickets(db, org_id, wake['id']),
             },
             'reasons': wake['claimed'],
             'initiatives': [],
@@ -117,6 +144,41 @@ async def claim(db: graph.Graph, org_id: str) -> Row | None:
             if i['status'] == 'active'
         ],
     }
+
+
+async def _documents(db: graph.Graph, wake: Row) -> list[Row]:
+    """The documents of the initiative. A document that a reason of the
+    wake names as changed also has its text."""
+    found = await initiatives.documents(db, wake['id'])
+    changed = {
+        match[1]
+        for reason in wake['claimed']
+        if (match := _CHANGED.match(reason))
+    }
+    for document in found:
+        if document['id'] in changed:
+            records = await db.execute(
+                _CONTENT, {'id': document['id']}, ['content']
+            )
+            content = (
+                graph.parse_agtype(records[0]['content']) if records else None
+            )
+            document['text'] = str(content or '')[:MAX_DOCUMENT_TEXT]
+    return found
+
+
+async def _open_tickets(
+    db: graph.Graph, org_id: str, initiative_id: uuid.UUID
+) -> list[Row]:
+    """The open tickets of the initiative, oldest first."""
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(
+            _OPEN_TICKETS, (org_id, initiative_id, MAX_TICKETS)
+        )
+        return await cursor.fetchall()
 
 
 class Done(typing.NamedTuple):

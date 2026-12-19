@@ -8,7 +8,11 @@ for one unit of work:
 - `kind`: `wake` when an initiative changed, or `pass` for the daily
   look at all the active initiatives.
 - `initiative`: for a wake, the initiative: its key, name, guidance,
-  notes, and documents. Each document has an id, a title, and a version.
+  notes, documents, and open tickets. Each document has an id, a title,
+  and a version. A document that a `document.changed` reason names also
+  has its text, cut to 8,000 characters. Each open ticket has its id,
+  title, status, assignee, and the spec line that it serves, if it has
+  one. Imbi gives at most 100 open tickets, the oldest first.
 - `reasons`: for a wake, the changes since the last wake.
 - `initiatives`: for a pass, each active initiative with its level, its
   target date, and the number of its tickets and open tickets.
@@ -41,13 +45,19 @@ Imbi applies these kinds of action. It refuses all other kinds.
   `medium`, or `high`. Imbi does not change the level. A person reads
   the recommendation.
 
-A reason `document.changed` tells you that a spec has a new version.
-Propose the difference: the tickets to add, to change, and to close.
+A reason `document.changed <id> v<version> <title>` tells you that a
+spec has a new version. Compare the text of the document with the open
+tickets that serve it. Propose the difference: the tickets to add, to
+change, and to close. When a fact that you need is not there, such as
+text past the cut, propose nothing for it.
 
-When a ticket serves a spec, give the id of the document, its version,
-and the part that the ticket serves. Name a part the same way each time:
-Imbi makes one ticket for the same part of the same version. Only a wake
-can propose actions. A pass returns an empty list.
+For `create_ticket` and `create_analysis_ticket`, when the ticket serves
+a spec, give the id of the document, its version, and the part that the
+ticket serves. Name a part the same way each time: Imbi makes one ticket
+for the same part of the same version. A `change_ticket`,
+`close_ticket`, or `rank_ticket` action gives only `ticket`, `reason`,
+and the fields of that action. Only a wake can propose actions. A pass
+returns an empty list.
 
 - Propose an action only when the facts support it. An empty list is a
   correct answer.

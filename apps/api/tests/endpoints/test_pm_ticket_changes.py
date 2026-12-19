@@ -5,6 +5,7 @@ slice 3.3), against the live Postgres that ``root:services`` boots."""
 import typing
 
 from apps.api.tests.endpoints import test_pm_proposals
+from imbi.api.auth import permissions
 
 Row = dict[str, typing.Any]
 
@@ -101,7 +102,12 @@ class ChangeTests(PMTicketChangeTestCase):
         )
         self.assertEqual(proposal['actions'][0]['state'], 'applied')
         self.assertEqual(
-            proposal['actions'][0]['changes']['rank']['to'], 'first'
+            proposal['actions'][0]['changes']['rank'],
+            {
+                'from': None,
+                'to': await self.column(second, 'backlog_rank'),
+                'after': None,
+            },
         )
         self.assertEqual(await self.column(second, 'rank_placed_by'), 'agent')
         # A person places the first ticket. The PM agent cannot move it.
@@ -122,6 +128,99 @@ class ChangeTests(PMTicketChangeTestCase):
         self.assertEqual(action['state'], 'failed')
         self.assertIn('person placed', action['reason'])
         self.assertEqual(await self.column(first, 'backlog_rank'), rank)
+
+    async def test_a_padded_after_resolves(self) -> None:
+        first = (await self.ticket(initiative='LEADS'))['short_id']
+        second = (await self.ticket(initiative='LEADS'))['short_id']
+        proposal = await self.propose(
+            {
+                'action': 'rank_ticket',
+                'ticket': second,
+                'after': f'  {first.lower()} ',
+                'reason': 'After the first.',
+            },
+            {
+                'action': 'rank_ticket',
+                'ticket': second,
+                'after': '   ',
+                'reason': 'First.',
+            },
+            {
+                'action': 'rank_ticket',
+                'ticket': first,
+                'after': 5,
+                'reason': 'Not a short id.',
+            },
+        )
+        actions = proposal['actions']
+        self.assertEqual(
+            [a['state'] for a in actions], ['applied', 'applied', 'refused']
+        )
+        self.assertEqual(actions[0]['changes']['rank']['after'], first)
+        self.assertIsNone(actions[1]['changes']['rank']['after'])
+
+    async def test_blank_text_is_refused(self) -> None:
+        short_id = await self.person_ticket()
+        proposal = await self.propose(
+            {
+                'action': 'change_ticket',
+                'ticket': short_id,
+                'title': '   ',
+                'reason': 'Rename.',
+            },
+            {
+                'action': 'change_ticket',
+                'ticket': short_id,
+                'description': 'New text.',
+                'reason': 'Explain.',
+            },
+        )
+        actions = proposal['actions']
+        self.assertEqual(actions[0]['state'], 'refused')
+        self.assertIn('blank', actions[0]['reason'])
+        # An omitted title is no change.
+        self.assertEqual(actions[1]['state'], 'applied', actions[1])
+        self.assertEqual(list(actions[1]['changes']), ['description'])
+        self.assertEqual(await self.column(short_id, 'title'), 'Old title')
+
+    async def test_a_second_action_sees_the_first(self) -> None:
+        short_id = await self.person_ticket()
+        change = {
+            'action': 'change_ticket',
+            'ticket': short_id,
+            'title': 'New title',
+            'reason': 'Rename.',
+        }
+        proposal = await self.propose(
+            change, change | {'title': 'Newer title'}, change
+        )
+        self.assertEqual(
+            [a['changes'] for a in proposal['actions']],
+            [
+                {'title': {'from': 'Old title', 'to': 'New title'}},
+                {'title': {'from': 'New title', 'to': 'Newer title'}},
+                {'title': {'from': 'Newer title', 'to': 'New title'}},
+            ],
+        )
+
+    async def test_close_an_agent_ticket_with_a_session(self) -> None:
+        made = await self.ticket(initiative='LEADS')
+        await self.open_session(made['id'])
+        proposal = await self.propose(
+            {
+                'action': 'close_ticket',
+                'ticket': made['short_id'],
+                'reason': 'The spec drops it.',
+            }
+        )
+        action = proposal['actions'][0]
+        self.assertEqual(action['state'], 'applied', action)
+        # A cancel waits for the runner: the ticket is not closed yet.
+        self.assertEqual(
+            action['changes'], {'control': {'from': 'run', 'to': 'cancel'}}
+        )
+        status = await self.column(made['short_id'], 'status')
+        self.assertEqual(status, 'running')
 
     async def test_recommend_level_changes_nothing(self) -> None:
         await self.turn(propose_only=True)
@@ -286,12 +385,46 @@ class DocumentWakeTests(PMTicketChangeTestCase):
         return f'/organizations/{self.org}/documents/{document}'
 
     async def test_a_new_version_of_a_spec_wakes_the_pm_agent(self) -> None:
+        url = await self.spec()
         response = await self.client.patch(
-            await self.spec(),
+            url,
             json=[{'op': 'replace', 'path': '/content', 'value': 'More.'}],
         )
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(await self.wakes(), [['document.changed Spec v2']])
+        document = url.rsplit('/', 1)[1]
+        self.assertEqual(
+            await self.wakes(), [[f'document.changed {document} v2 Spec']]
+        )
+        # The claim of the wake has the text of the spec and the open
+        # tickets of the initiative.
+        open_ticket = await self.person_ticket()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.initiative_wakes SET due_at = now()'
+                " - interval '1 minute' WHERE organization_id = %s",
+                (self.org,),
+            )
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.robot
+        try:
+            claim = (await self.client.post(f'{self.pm()}/claims')).json()
+        finally:
+            overrides[permissions.get_current_user] = self.person
+        initiative = claim['initiative']
+        self.assertEqual(
+            initiative['documents'],
+            [{'id': document, 'title': 'Spec', 'version': 2, 'text': 'More.'}],
+        )
+        self.assertIn(
+            {
+                'short_id': open_ticket,
+                'title': 'Old title',
+                'status': 'open',
+                'assignee': None,
+                'spec': None,
+            },
+            initiative['tickets'],
+        )
 
     async def test_a_change_of_the_tags_only_does_not_wake(self) -> None:
         url = await self.spec()

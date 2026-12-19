@@ -1291,10 +1291,14 @@ async def apply_document_update(
 
     if text_changed:
         # A new version of a spec wakes the PM agent of its initiatives.
-        # A change of the tags only does not.
-        await initiatives.wake_for_document(
-            db, org_slug, existing, title, new_version
-        )
+        # A change of the tags only does not. The wake is best-effort:
+        # a failure must not stop the history and the search index.
+        try:
+            await initiatives.wake_for_document(
+                db, org_slug, existing, title, new_version
+            )
+        except Exception:
+            LOGGER.exception('Cannot wake the PM agent for %s', document_id)
     if content_changed:
         # Snapshot capture is best-effort and independent of the
         # response, so run it after the response instead of adding

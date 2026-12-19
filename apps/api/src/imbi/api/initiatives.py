@@ -182,7 +182,7 @@ async def wake_for_document(
     if not found:  # pragma: no cover - the document is in the org
         return
     org_id = str(graph.parse_agtype(found[0]['id']))
-    reason = f'document.changed {_title(title)} v{version}'
+    reason = f'document.changed {document["id"]} v{version} {_title(title)}'
     async with db.pool.connection() as conn:
         cursor = await conn.execute(
             'SELECT id FROM tickets.initiatives'

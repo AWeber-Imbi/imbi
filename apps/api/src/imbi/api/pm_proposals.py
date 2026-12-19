@@ -153,6 +153,13 @@ class TicketChange(_TicketAction):
         ),
     ] = []
 
+    @pydantic.field_validator('title', 'description')
+    @classmethod
+    def _text(cls, value: str | None) -> str | None:
+        """A sent text is not blank, as in the ticket route. None: no
+        change."""
+        return None if value is None else tickets_api.not_blank(value)
+
     @pydantic.model_validator(mode='after')
     def _some(self) -> typing.Self:
         if not (
@@ -181,7 +188,10 @@ class TicketRank(_TicketAction):
     @pydantic.field_validator('after', mode='before')
     @classmethod
     def _blank(cls, value: object) -> object:
-        return value or None
+        """A blank short id means first. Other types fail."""
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 class LevelRecommendation(pydantic.BaseModel):
@@ -510,18 +520,8 @@ async def apply(
         for action in [_ACTIONS.validate_python(item['action'])]
         if isinstance(action, NewTicket | _TicketAction)
     }
-    # The check again: a decision can come after the initiative starts
-    # to wait, or after a ticket moves to another initiative.
-    # ponytail: no lock between this check and the writes; a ticket
-    # that moves in that window is changed. Lock the rows if it matters.
     async with db.pool.connection() as conn:
         initiative = await _initiative(conn, org_id, proposal['initiative_id'])
-        named = await _in_initiative(
-            conn,
-            org_id,
-            proposal['initiative_id'],
-            set[str]().union(*map(_tickets_named, pending.values())),
-        )
     if initiative is None:  # pragma: no cover - the rows go with it
         return proposal
     made: dict[int, str] = {}
@@ -529,7 +529,20 @@ async def apply(
         item = actions[index]
         if index in cleared:
             item['state'] = 'cleared'
-        elif reason := _refusal(action, initiative, named):
+            proposal = await _save(db, org_id, proposal, actions)
+            continue
+        # The check again, with the tickets as they are now: a decision
+        # can come after the initiative starts to wait, or after a
+        # ticket moves to another initiative, and an earlier action can
+        # change a ticket of a later one.
+        # ponytail: no lock between this check and the writes; a ticket
+        # that moves in that window is changed. Lock the rows if it
+        # matters.
+        async with db.pool.connection() as conn:
+            named = await _in_initiative(
+                conn, org_id, proposal['initiative_id'], _tickets_named(action)
+            )
+        if reason := _refusal(action, initiative, named):
             item.update(state='refused', reason=reason)
         else:
             try:
@@ -735,16 +748,23 @@ async def _on_ticket(
     actor = _actor(proposal)
     with _failures(short_id):
         if isinstance(action, TicketRank):
-            await _rank(store, task, action.after, actor)
-            changes['rank'] = {
-                'from': task['backlog_rank'],
-                'to': f'after {action.after}' if action.after else 'first',
-            }
+            ranked = await _rank(store, task, action.after, actor)
+            if ranked['backlog_rank'] != task['backlog_rank']:
+                changes['rank'] = {
+                    'from': task['backlog_rank'],
+                    'to': ranked['backlog_rank'],
+                    'after': action.after,
+                }
         elif isinstance(action, TicketChange):
             await _change(db, store, org_slug, task, action, actor, changes)
         else:
             await _close(store, task, action.reason, actor)
-            changes['status'] = {'from': task['status'], 'to': 'closed'}
+            closed = await store.get(task['organization_id'], short_id)
+            # An agent ticket with an open session gets a cancel, and
+            # closes when its runner stops.
+            for field in ('status', 'control'):
+                if closed and closed[field] != task[field]:
+                    changes[field] = {'from': task[field], 'to': closed[field]}
 
 
 async def _rank(
@@ -752,11 +772,11 @@ async def _rank(
     task: Row,
     after: str | None,
     actor: tickets.Actor,
-) -> None:
+) -> Row:
     """Rank the ticket, with the message of the rank route when ``after``
-    is not in the backlog."""
+    is not in the backlog. Return the ranked ticket."""
     try:
-        await store.rank(
+        return await store.rank(
             task['organization_id'], task['short_id'], after, actor
         )
     except tickets.TaskNotFound as e:

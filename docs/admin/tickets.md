@@ -900,13 +900,18 @@ itself.
   initiative: a ticket is created, closed, handed off, or given to another
   assignee; a reply that is not from an agent; an answered request; a
   ticket moves into or out of the initiative; a change to the
-  initiative; and a new version of a document that is attached or linked
-  to the initiative (`document.changed <title> v<version>`). An initiative that is not active does not wake it. The first
+  initiative; and a change to the text (the title or the content) of a
+  document that is attached or linked to the initiative
+  (`document.changed <id> v<version> <title>`). A change to the tags of
+  a document only does not wake it. An initiative that is not active
+  does not wake it. The first
   change makes a wake due in 5 minutes. More changes before then only add
   their reason, up to 50.
 - **Claims:** imbi-pm calls `POST /organizations/{org}/pm-agent/claims`
-  and gets the oldest due wake, with the reasons, the guidance, and the
-  notes. With no due wake, once in 24 hours, it gets the daily pass: all
+  and gets the oldest due wake, with the reasons, the guidance, the
+  notes, the documents, and at most 100 open tickets. A document that a
+  `document.changed` reason names also has its text, cut to 8,000
+  characters. With no due wake, once in 24 hours, it gets the daily pass: all
   the active initiatives. It then calls
   `POST /organizations/{org}/pm-agent/claims/{id}/done`. Changes after the
   claim stay for the next wake. A claim that is not done in 10 minutes
