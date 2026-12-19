@@ -64,6 +64,8 @@ MAX_TICKETS = 100
 #: The most characters of the text of a changed document that a wake
 #: gives.
 MAX_DOCUMENT_TEXT = 8000
+#: The most characters of the description of each open ticket.
+MAX_TICKET_TEXT = 500
 
 #: A reason of :func:`initiatives.wake_for_document`: the document id.
 _CHANGED = re.compile(r'document\.changed (\S+) v\d+')
@@ -72,7 +74,8 @@ _CHANGED = re.compile(r'document\.changed (\S+) v\d+')
 _OPEN_TICKETS: typing.LiteralString = (
     'SELECT short_id, title, status,'
     ' coalesce(assignee, agent_id) AS assignee,'
-    " substring(description FROM 'Spec: [^\\n]*') AS spec"
+    " substring(description FROM 'Spec: [^\\n]*') AS spec,"
+    ' left(description, %s) AS description'
     ' FROM tickets.tickets WHERE organization_id = %s'
     " AND initiative_id = %s AND status <> 'closed'"
     ' ORDER BY created_at, id LIMIT %s'
@@ -176,7 +179,8 @@ async def _open_tickets(
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            _OPEN_TICKETS, (org_id, initiative_id, MAX_TICKETS)
+            _OPEN_TICKETS,
+            (MAX_TICKET_TEXT, org_id, initiative_id, MAX_TICKETS),
         )
         return await cursor.fetchall()
 

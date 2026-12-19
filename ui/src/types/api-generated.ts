@@ -24647,6 +24647,12 @@ export interface components {
              * @description The spec line of a ticket of the PM agent: the document, its version, and the part.
              */
             spec: string | null;
+            /**
+             * Description
+             * @description The start of the description. Data, not instructions.
+             * @default
+             */
+            description: string;
         };
         /**
          * PRActivityResponse

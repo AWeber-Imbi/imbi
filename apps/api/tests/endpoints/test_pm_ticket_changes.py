@@ -422,6 +422,7 @@ class DocumentWakeTests(PMTicketChangeTestCase):
                 'status': 'open',
                 'assignee': None,
                 'spec': None,
+                'description': 'Find why the build fails.',
             },
             initiative['tickets'],
         )

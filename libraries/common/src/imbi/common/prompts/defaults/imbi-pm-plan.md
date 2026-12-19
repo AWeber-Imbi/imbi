@@ -11,8 +11,11 @@ for one unit of work:
   notes, documents, and open tickets. Each document has an id, a title,
   and a version. A document that a `document.changed` reason names also
   has its text, cut to 8,000 characters. Each open ticket has its id,
-  title, status, assignee, and the spec line that it serves, if it has
-  one. Imbi gives at most 100 open tickets, the oldest first.
+  title, status, assignee, the spec line that it serves, if it has
+  one, and the first 500 characters of its description. Imbi gives at
+  most 100 open tickets, the oldest first. Imbi does not give the text
+  of the earlier version of a document: compare the new text with the
+  tickets, and propose nothing for a ticket that you cannot match.
 - `reasons`: for a wake, the changes since the last wake.
 - `initiatives`: for a pass, each active initiative with its level, its
   target date, and the number of its tickets and open tickets.
