@@ -66,6 +66,8 @@ MAX_TICKETS = 100
 MAX_DOCUMENT_TEXT = 8000
 #: The most characters of the description of each open ticket.
 MAX_TICKET_TEXT = 500
+#: The most characters of the spec line of each open ticket.
+MAX_SPEC = 200
 
 #: A reason of :func:`initiatives.wake_for_document`: the document id.
 _CHANGED = re.compile(r'document\.changed (\S+) v\d+')
@@ -74,7 +76,7 @@ _CHANGED = re.compile(r'document\.changed (\S+) v\d+')
 _OPEN_TICKETS: typing.LiteralString = (
     'SELECT short_id, title, status,'
     ' coalesce(assignee, agent_id) AS assignee,'
-    " substring(description FROM 'Spec: [^\\n]*') AS spec,"
+    " left(substring(description FROM 'Spec: [^\\n]*'), %s) AS spec,"
     ' left(description, %s) AS description'
     ' FROM tickets.tickets WHERE organization_id = %s'
     " AND initiative_id = %s AND status <> 'closed'"
@@ -180,7 +182,7 @@ async def _open_tickets(
     ):
         await cursor.execute(
             _OPEN_TICKETS,
-            (MAX_TICKET_TEXT, org_id, initiative_id, MAX_TICKETS),
+            (MAX_SPEC, MAX_TICKET_TEXT, org_id, initiative_id, MAX_TICKETS),
         )
         return await cursor.fetchall()
 

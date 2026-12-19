@@ -183,6 +183,28 @@ class ChangeTests(PMTicketChangeTestCase):
         self.assertEqual(list(actions[1]['changes']), ['description'])
         self.assertEqual(await self.column(short_id, 'title'), 'Old title')
 
+    async def test_a_long_description_is_not_replaced(self) -> None:
+        short_id = await self.person_ticket()
+        long_text = 'x' * 600
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET description = %s'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (long_text, self.org, short_id),
+            )
+        proposal = await self.propose(
+            {
+                'action': 'change_ticket',
+                'ticket': short_id,
+                'description': 'New text.',
+                'reason': 'Explain.',
+            },
+        )
+        action = proposal['actions'][0]
+        self.assertEqual(action['state'], 'refused')
+        self.assertIn('only the start', action['reason'])
+        self.assertEqual(await self.column(short_id, 'description'), long_text)
+
     async def test_a_second_action_sees_the_first(self) -> None:
         short_id = await self.person_ticket()
         change = {

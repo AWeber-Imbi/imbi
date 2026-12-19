@@ -270,6 +270,14 @@ def _refusal(
         assignee = getattr(new, 'assignee', None) or ''
         # A new agent assignee starts agent work.
         starts_work = bool(assignee) and '@' not in assignee
+    if (
+        isinstance(new, TicketChange)
+        and new.description is not None
+        and len(named[new.ticket]['description'] or '')
+        > pm_claims.MAX_TICKET_TEXT
+    ):
+        # The PM agent saw only the start: a new text would lose the rest.
+        return 'The PM agent saw only the start of the description'
     if analysis and '@' in assignee:
         return 'An analysis ticket goes to an agent'
     if analysis and _split(getattr(new, 'projects', '')):
