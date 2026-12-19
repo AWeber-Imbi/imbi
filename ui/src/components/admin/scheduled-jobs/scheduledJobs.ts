@@ -162,8 +162,11 @@ export function nextRunLabel(
 }
 
 // The next run on one line: "Mon 9:30 AM (in 3d)", or "—".
-export function nextRunText(iso: null | string | undefined): string {
-  const next = nextRunLabel(iso)
+export function nextRunText(
+  iso: null | string | undefined,
+  now: number = Date.now(),
+): string {
+  const next = nextRunLabel(iso, now)
   return next ? `${next.when} (${next.until})` : '—'
 }
 
@@ -234,8 +237,15 @@ export function triggerDays(trigger: Trigger): null | number[] {
     }
     case 'date':
       return null
-    case 'interval':
-      return trigger.days ? null : ALL_DAYS
+    case 'interval': {
+      // The scheduler adds the parts into one duration: 48 hours is not daily.
+      const seconds =
+        (trigger.days ?? 0) * 86_400 +
+        (trigger.hours ?? 0) * 3600 +
+        (trigger.minutes ?? 0) * 60 +
+        (trigger.seconds ?? 0)
+      return seconds > 0 && seconds <= 86_400 ? ALL_DAYS : null
+    }
   }
 }
 
@@ -344,13 +354,19 @@ function cronField(
     const match = /^(?:\*|([a-z0-9]+)(?:-([a-z0-9]+))?)(?:\/(\d+))?$/.exec(part)
     if (!match) return null
     const [, from, to, step] = match
-    const start = from === undefined ? min : value(from)
-    const end =
+    let start = from === undefined ? min : value(from)
+    let end =
       to !== undefined
         ? value(to)
         : from === undefined || step !== undefined
           ? max
           : start
+    // croniter reads a range whose ends are equal, "mon-mon" or "1-1/3",
+    // as the whole field.
+    if (to !== undefined && start === end && start >= min && end <= max) {
+      start = min
+      end = max
+    }
     const by = step === undefined ? 1 : Number(step)
     if (!(start >= min && end <= max && start <= end && by > 0)) return null
     for (let v = start; v <= end; v += by) values.add(v)
@@ -399,7 +415,7 @@ function cronTimes({
   if (allHours && minutes.length === 60) {
     return { repeat: true, text: 'Every minute' }
   }
-  const minuteStep = /^\*\/(\d+)$/.exec(rawMinute)
+  const minuteStep = evenStep(rawMinute, 60)
   if (allHours && minuteStep) {
     return { repeat: true, text: `Every ${minuteStep[1]} minutes` }
   }
@@ -414,7 +430,7 @@ function cronTimes({
           : `Hourly at ${past}`,
     }
   }
-  const hourStep = /^\*\/(\d+)$/.exec(rawHour)
+  const hourStep = evenStep(rawHour, 24)
   if (hourStep && minutes.length === 1) {
     const text = `Every ${hourStep[1]} hours`
     return { repeat: true, text: minutes[0] ? `${text} at ${past}` : text }
@@ -453,6 +469,15 @@ const FULL_DAYS = [
 ]
 
 const last = <T>(items: T[]): T => items[items.length - 1]
+
+// The step of a "*/n" field when it divides the field evenly, so the runs
+// are exactly n apart: croniter restarts a step at each hour or day, which
+// makes "*/7" minutes run at :56 and then :00, and "*/90" run hourly.
+function evenStep(field: string, size: number): null | RegExpExecArray {
+  const match = /^\*\/(\d+)$/.exec(field)
+  const n = match ? Number(match[1]) : 0
+  return n > 1 && n < size && size % n === 0 ? match : null
+}
 
 // "a", "a and b", "a, b and c".
 function list(items: string[]): string {

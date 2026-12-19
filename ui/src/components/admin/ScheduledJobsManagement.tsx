@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode } from 'react'
 
 import {
   useMutation,
@@ -54,6 +54,7 @@ import {
   triggerSummary,
 } from './scheduled-jobs/scheduledJobs'
 import { RecentRuns, StatePill } from './scheduled-jobs/StatePill'
+import { useMinuteClock } from './scheduled-jobs/useMinuteClock'
 
 type Filter = 'all' | 'failing' | 'paused' | 'system'
 
@@ -65,19 +66,8 @@ const FILTERS: [Filter, string][] = [
 ]
 
 const RECENT_RUNS = 8
-const MINUTE_MS = 60_000
 
 type SortKey = 'calls' | 'enabled' | 'job' | 'last' | 'next'
-
-// The time now, ticking each minute so "in 3h" stays true on an open page.
-function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), MINUTE_MS)
-    return () => clearInterval(timer)
-  }, [])
-  return now
-}
 
 const FACET_KEYS = ['calls', 'enabled', 'kind', 'last', 'schedule'] as const
 type FacetKey = (typeof FACET_KEYS)[number]

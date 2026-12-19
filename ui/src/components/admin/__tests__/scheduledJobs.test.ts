@@ -88,6 +88,16 @@ describe('triggerSummary', () => {
     ],
     [{ expression: '0 6 * 1-3 *', kind: 'cron' }, 'Daily at 6 AM in Jan–Mar'],
     [{ expression: '0 6 * * * 0', kind: 'cron' }, 'Daily at 6 AM'],
+    // croniter reads an equal range as the whole field.
+    [{ expression: '0 9 * * mon-mon', kind: 'cron' }, 'Daily at 9 AM'],
+    [
+      { expression: '0 0 1 1-1/3 *', kind: 'cron' },
+      'Monthly on the 1st at 12 AM in Jan, Apr, Jul and Oct',
+    ],
+    // A step that does not divide the field restarts each hour or day.
+    [{ expression: '*/90 * * * *', kind: 'cron' }, 'Hourly'],
+    [{ expression: '0 */25 * * *', kind: 'cron' }, 'Daily at 12 AM'],
+    [{ expression: '*/7 * * * *', kind: 'cron' }, '*/7 * * * *'],
     // Not worded: shown as written.
     [{ expression: '0 6 1 * 1', kind: 'cron' }, '0 6 1 * 1'],
     [{ expression: '0 6 L * *', kind: 'cron' }, '0 6 L * *'],
@@ -125,6 +135,9 @@ describe('triggerDays', () => {
     [{ expression: '0 9 L * *', kind: 'cron' }, null],
     [{ hours: 6, kind: 'interval' }, [0, 1, 2, 3, 4, 5, 6]],
     [{ days: 2, kind: 'interval' }, null],
+    [{ hours: 48, kind: 'interval' }, null],
+    [{ days: 1, kind: 'interval' }, [0, 1, 2, 3, 4, 5, 6]],
+    [{ hours: 0, kind: 'interval' }, null],
     [{ at_time: '09:00', days: 1, kind: 'calendar' }, [0, 1, 2, 3, 4, 5, 6]],
     [{ at_time: '09:00', kind: 'calendar', weeks: 1 }, null],
     [{ kind: 'date', run_at: '2026-11-14T09:00:00Z' }, null],
