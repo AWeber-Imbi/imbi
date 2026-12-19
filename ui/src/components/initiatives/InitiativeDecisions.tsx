@@ -79,25 +79,32 @@ export function InitiativeDecisions({
 }) {
   const [params, patch] = useUrlPatch()
   const status = STATUSES.find((s) => s === params.get('status'))
-  const { data, error, fetchNextPage, hasNextPage, isFetchingNextPage } =
-    useInfiniteQuery({
-      getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor,
-      initialPageParam: undefined as string | undefined,
-      queryFn: ({ pageParam, signal }) =>
-        listInitiativeProposals(
-          orgSlug,
-          initiative.key,
-          { cursor: pageParam, status },
-          signal,
-        ),
-      queryKey: queryKeys.initiatives(
+  const {
+    data,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+  } = useInfiniteQuery({
+    getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      listInitiativeProposals(
         orgSlug,
         initiative.key,
-        'proposals',
-        status ?? 'all',
+        { cursor: pageParam, status },
+        signal,
       ),
-    })
-  if (error)
+    queryKey: queryKeys.initiatives(
+      orgSlug,
+      initiative.key,
+      'proposals',
+      status ?? 'all',
+    ),
+  })
+  // A failed next page keeps the loaded proposals.
+  if (error && !data)
     return <ErrorBanner error={error} title="Failed to load the proposals" />
   const proposals = data?.pages.flatMap((p) => p.proposals) ?? []
   const search = params.toString() ? `?${params}` : ''
@@ -156,15 +163,21 @@ export function InitiativeDecisions({
         )
       })}
       {hasNextPage && (
-        <Button
-          className="self-start"
-          disabled={isFetchingNextPage}
-          onClick={() => void fetchNextPage()}
-          size="sm"
-          variant="outline"
-        >
-          {isFetchingNextPage ? 'Loading…' : 'Load more'}
-        </Button>
+        <div className="flex items-center gap-3">
+          <Button
+            disabled={isFetchingNextPage}
+            onClick={() => void fetchNextPage()}
+            size="sm"
+            variant="outline"
+          >
+            {isFetchingNextPage ? 'Loading…' : 'Load more'}
+          </Button>
+          {isFetchNextPageError && (
+            <span className="text-danger text-xs" role="alert">
+              {extractApiErrorDetail(error)}
+            </span>
+          )}
+        </div>
       )}
     </div>
   )
@@ -179,6 +192,7 @@ function ActionBody({
 }) {
   // A pending change names its ticket only in what the PM agent sent.
   const ticket = made || text(sent.ticket)
+  const kind = text(sent.action)
   const spec = [
     text(sent.document),
     sent.version ? `v${text(sent.version)}` : '',
@@ -190,7 +204,8 @@ function ActionBody({
     <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-primary font-medium">
-          {labelOf(text(sent.action))}
+          {/* A malformed action is refused, and can have no kind. */}
+          {kind ? labelOf(kind) : 'Unknown action'}
         </span>
         <StatusBadge status={ACTION_KIND[state]}>
           {state === 'recommended' ? 'Recommendation' : labelOf(state)}
@@ -349,7 +364,7 @@ function Decision({ proposal: p }: { proposal: InitiativeProposal }) {
           {p.decided_at && <RelativeTime value={p.decided_at} />}
         </span>
       ) : (
-        <span>Applied at once: no approver</span>
+        <span>Applied at once</span>
       )}
     </div>
   )

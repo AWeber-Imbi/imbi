@@ -129,10 +129,14 @@ function PMLimits({
   orgSlug: string
 }) {
   const canProcess = useHasPermission('initiative:process', orgSlug)
-  // No remount after a save: the page refreshes `initiative`, so the
-  // draft equals it again, and the other card keeps its edits.
-  const before = limitsOf(initiative)
+  // The values that the draft started from: a refetch does not change
+  // them, so the patch has only the fields that the person changed. No
+  // remount after a save, so the other card keeps its edits.
+  const [before, setBefore] = useState(() => limitsOf(initiative))
   const [draft, setDraft] = useState(before)
+  const invalid =
+    !/^(\d+(\.\d+)?)?$/.test(draft.spending_cap.trim()) ||
+    !/^\d*$/.test(draft.ticket_limit.trim())
   const id = useId()
   const save = useInitiativeMutation(orgSlug, (operations: PatchOperation[]) =>
     patchInitiative(orgSlug, initiative.key, operations),
@@ -199,11 +203,19 @@ function PMLimits({
           </label>
         ))}
       </div>
+      {invalid && (
+        <p className="text-danger text-xs" role="alert">
+          The cap is a number of dollars, and the limit a whole number. Leave a
+          field blank for none.
+        </p>
+      )}
       {canProcess && (
         <Button
           className="self-end"
-          disabled={!operations.length || save.isPending}
-          onClick={() => save.mutate(operations)}
+          disabled={!operations.length || invalid || save.isPending}
+          onClick={() =>
+            save.mutate(operations, { onSuccess: () => setBefore(draft) })
+          }
           type="button"
         >
           {save.isPending ? 'Saving…' : 'Save PM agent'}

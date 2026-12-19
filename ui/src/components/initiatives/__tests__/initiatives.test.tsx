@@ -252,6 +252,40 @@ describe('InitiativeSettings', () => {
       ]),
     )
   })
+
+  it('sends only the PM fields that the person changed', async () => {
+    held.permissions.add('initiative:process')
+    vi.mocked(patchInitiative).mockResolvedValue(initiative())
+    const { rerender } = render(
+      <InitiativeSettings initiative={initiative()} orgSlug="acme" />,
+    )
+    // A refetch brings a change by a different person.
+    rerender(
+      <InitiativeSettings
+        initiative={initiative({ slack_channel: 'C0123456789' })}
+        orgSlug="acme"
+      />,
+    )
+    fireEvent.change(screen.getByLabelText(/^Spending cap/), {
+      target: { value: '5' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
+        { op: 'replace', path: '/spending_cap', value: '5' },
+      ]),
+    )
+  })
+
+  it('refuses a limit that is not a whole number', () => {
+    held.permissions.add('initiative:process')
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    fireEvent.change(screen.getByLabelText(/^Ticket limit/), {
+      target: { value: 'abc' },
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number')
+    expect(screen.getByRole('button', { name: 'Save PM agent' })).toBeDisabled()
+  })
 })
 
 describe('StatusActions', () => {

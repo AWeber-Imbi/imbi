@@ -118,4 +118,42 @@ describe('InitiativeDecisions', () => {
     expect(screen.getByText('New title')).toBeInTheDocument()
     expect(screen.getByText('1 action')).toBeInTheDocument()
   })
+
+  it('shows a malformed refused action as unknown', async () => {
+    vi.mocked(listInitiativeProposals).mockResolvedValue({
+      proposals: [
+        {
+          ...proposal,
+          actions: [
+            {
+              action: {},
+              reason: 'Not an action of the PM agent.',
+              state: 'refused',
+              ticket: null,
+            },
+          ],
+          may_decide: false,
+          status: 'applied',
+        },
+      ],
+    })
+    show()
+    expect(await screen.findByText('Unknown action')).toBeInTheDocument()
+    expect(
+      screen.getByText('Not an action of the PM agent.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Applied at once')).toBeInTheDocument()
+  })
+
+  it('keeps the loaded proposals when the next page fails', async () => {
+    vi.mocked(listInitiativeProposals)
+      .mockResolvedValueOnce({ nextCursor: 'c2', proposals: [proposal] })
+      .mockRejectedValueOnce(new Error('Gateway timeout'))
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Gateway timeout',
+    )
+    expect(screen.getByText('Plan the leads work')).toBeInTheDocument()
+  })
 })

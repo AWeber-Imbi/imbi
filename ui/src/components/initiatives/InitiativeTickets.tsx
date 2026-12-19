@@ -62,7 +62,9 @@ export function InitiativeTickets({
         </SegmentedControl>
         <span className="text-tertiary mr-auto text-sm">
           {hidden
-            ? 'Analysis by the PM agent; they open only from here'
+            ? (data?.length ?? 0) >= LIMIT
+              ? `Analysis by the PM agent. Showing the newest ${LIMIT}`
+              : 'Analysis by the PM agent; they open only from here'
             : open > LIMIT
               ? `The first ${LIMIT} of ${open} open`
               : `${open} open`}
