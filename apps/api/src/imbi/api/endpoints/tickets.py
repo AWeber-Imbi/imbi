@@ -2431,6 +2431,12 @@ async def _ticket_filters(
     involved: bool = False,
     handed_off: bool = False,
     swarm_runs: bool = False,
+    hidden: typing.Annotated[
+        bool,
+        fastapi.Query(
+            description='Only the hidden tickets of the PM agent (ADR 0040).'
+        ),
+    ] = False,
     q: str | None = None,
 ) -> _Filters:
     """Read the filters that the routes on the ticket list share."""
@@ -2461,6 +2467,7 @@ async def _ticket_filters(
             'project_ids': project_id,
             'custom_fields': custom,
             'swarm_runs': swarm_runs,
+            'hidden': hidden,
         },
         agents,
         projects,

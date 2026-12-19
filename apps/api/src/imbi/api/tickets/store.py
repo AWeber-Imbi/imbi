@@ -1519,6 +1519,7 @@ def _search_filters(
     worked_by: list[str] | None = None,
     initiatives: list[str] | None = None,
     project_ids: list[str] | None = None,
+    hidden: bool = False,
 ) -> tuple[list[sql.Composable], list[typing.Any]]:
     """The ``WHERE`` conditions of :meth:`Store.search` and their
     parameters. The tickets of swarm runs are left out unless
@@ -1531,14 +1532,16 @@ def _search_filters(
     assigned to or worked in a ticket session, so a ticket that an
     agent handed off stays in that agent's history. ``initiatives``
     are keys. ``project_ids`` matches the tickets associated with
-    one of these projects.
+    one of these projects. ``hidden`` finds only the hidden tickets
+    instead of only the others.
     """
-    # The tickets of the PM agent open only from a direct link.
+    # The tickets of the PM agent open only from a direct link, or with
+    # ``hidden``.
     conditions: list[sql.Composable] = [
         sql.SQL('organization_id = %s'),
-        sql.SQL('NOT hidden'),
+        sql.SQL('hidden = %s'),
     ]
-    params: list[typing.Any] = [organization_id]
+    params: list[typing.Any] = [organization_id, hidden]
     if not swarm_runs:
         conditions.append(sql.SQL('origin_kind <> %s'))
         params.append(SWARM_RUN_ORIGIN)
@@ -2106,6 +2109,7 @@ class TicketStore:
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
         project_ids: list[str] | None = None,
+        hidden: bool = False,
         child_run_subjects: bool = False,
     ) -> list[Row]:
         """Return tasks in the organization, newest first.
@@ -2146,6 +2150,7 @@ class TicketStore:
             worked_by,
             initiatives,
             project_ids,
+            hidden,
         )
         if group_by == 'run':
             return await self._search_units(
@@ -2218,6 +2223,7 @@ class TicketStore:
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
         project_ids: list[str] | None = None,
+        hidden: bool = False,
     ) -> tuple[str, int] | None:
         """Return the inbox group of the task ``short_id`` and its index
         in that group, in the order of :meth:`search` with the same
@@ -2242,6 +2248,7 @@ class TicketStore:
             worked_by,
             initiatives,
             project_ids,
+            hidden,
         )
         if group_by == 'run':
             return await self._unit_position(
@@ -2296,6 +2303,7 @@ class TicketStore:
         worked_by: list[str] | None = None,
         initiatives: list[str] | None = None,
         project_ids: list[str] | None = None,
+        hidden: bool = False,
     ) -> dict[str, int]:
         """Return the number of tasks in each inbox group that
         :meth:`search` with the same filters finds. A group with no
@@ -2321,6 +2329,7 @@ class TicketStore:
             worked_by,
             initiatives,
             project_ids,
+            hidden,
         )
         if group_by == 'run':
             return await self._count_units(conditions, params)

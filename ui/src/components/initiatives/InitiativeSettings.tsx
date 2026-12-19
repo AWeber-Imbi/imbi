@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 
 import { useNavigate } from 'react-router-dom'
 
@@ -9,6 +9,8 @@ import {
 } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { buildDiffPatch } from '@/lib/json-patch'
 import type { Initiative, PatchOperation } from '@/types'
@@ -64,6 +66,12 @@ export function InitiativeSettings({
         />
       </Card>
       <WaitsOn initiative={initiative} orgSlug={orgSlug} />
+      <PMLimits
+        initiative={saved}
+        key={saved.updated_at}
+        onSaved={setSaved}
+        orgSlug={orgSlug}
+      />
     </div>
   )
 }
@@ -104,6 +112,107 @@ function WaitsOn({
         placeholder="Add an initiative"
         value={value}
       />
+    </Card>
+  )
+}
+
+const limitsOf = (i: Initiative) => ({
+  propose_only: i.propose_only,
+  slack_channel: i.slack_channel ?? '',
+  spending_cap: i.spending_cap ?? '',
+  ticket_limit: i.ticket_limit?.toString() ?? '',
+})
+
+/** The limits on the PM agent for the initiative (ADR 0040). They need
+ * `initiative:process`, as the process does. */
+function PMLimits({
+  initiative,
+  onSaved,
+  orgSlug,
+}: {
+  initiative: Initiative
+  onSaved: (next: Initiative) => void
+  orgSlug: string
+}) {
+  const canProcess = useHasPermission('initiative:process', orgSlug)
+  const [before] = useState(() => limitsOf(initiative))
+  const [draft, setDraft] = useState(before)
+  const id = useId()
+  const save = useInitiativeMutation(orgSlug, (operations: PatchOperation[]) =>
+    patchInitiative(orgSlug, initiative.key, operations),
+  )
+  // A blank field is null: no cap, the limit of the org, no digest.
+  const value = (d: typeof draft) => ({
+    propose_only: d.propose_only,
+    slack_channel: d.slack_channel.trim() || null,
+    spending_cap: d.spending_cap.trim() || null,
+    ticket_limit: d.ticket_limit.trim() ? Number(d.ticket_limit) : null,
+  })
+  const operations = buildDiffPatch(value(before), value(draft))
+  const disabled = !canProcess || save.isPending
+  const fields = [
+    ['spending_cap', 'Spending cap (USD)', 'No cap', 'Agent and PM cost.'],
+    [
+      'ticket_limit',
+      'Ticket limit',
+      'The limit of the org',
+      'Open tickets that the PM agent made.',
+    ],
+    [
+      'slack_channel',
+      'Slack channel ID',
+      'No digest',
+      'Gets the daily digest, such as C0123456789.',
+    ],
+  ] as const
+  return (
+    <Card className="flex flex-col gap-4 p-5">
+      <div>
+        <h2 className="text-primary text-sm font-medium">PM agent</h2>
+        <p className="text-tertiary text-[12.5px]">
+          {canProcess
+            ? 'Limits on the PM agent for this initiative.'
+            : 'Needs initiative:process.'}
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        <Switch
+          checked={draft.propose_only}
+          disabled={disabled}
+          id={id}
+          onCheckedChange={(on) => setDraft({ ...draft, propose_only: on })}
+        />
+        <label className="text-primary text-sm" htmlFor={id}>
+          Propose only: each proposal waits for a person
+        </label>
+      </div>
+      <div className="grid grid-cols-3 gap-3">
+        {fields.map(([field, label, placeholder, hint]) => (
+          <label className="flex flex-col gap-1.5" key={field}>
+            <span className="text-secondary text-[13px] font-medium">
+              {label}
+            </span>
+            <Input
+              disabled={disabled}
+              inputMode={field === 'slack_channel' ? undefined : 'decimal'}
+              onChange={(e) => setDraft({ ...draft, [field]: e.target.value })}
+              placeholder={placeholder}
+              value={draft[field]}
+            />
+            <span className="text-tertiary text-[12.5px]">{hint}</span>
+          </label>
+        ))}
+      </div>
+      {canProcess && (
+        <Button
+          className="self-end"
+          disabled={!operations.length || save.isPending}
+          onClick={() => save.mutate(operations, { onSuccess: onSaved })}
+          type="button"
+        >
+          {save.isPending ? 'Saving…' : 'Save PM agent'}
+        </Button>
+      )}
     </Card>
   )
 }

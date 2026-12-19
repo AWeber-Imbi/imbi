@@ -5,6 +5,7 @@ import {
   initiativePath,
   useInitiative,
 } from '@/components/initiatives/initiativeData'
+import { InitiativeDecisions } from '@/components/initiatives/InitiativeDecisions'
 import { InitiativeDocuments } from '@/components/initiatives/InitiativeDocuments'
 import { InitiativeNumbers } from '@/components/initiatives/InitiativeNumbers'
 import { InitiativeOverview } from '@/components/initiatives/InitiativeOverview'
@@ -23,6 +24,7 @@ const TABS = [
   ['board', 'Board'],
   ['process', 'Process'],
   ['documents', 'Documents'],
+  ['decisions', 'Decisions'],
   ['numbers', 'Numbers'],
   ['settings', 'Settings'],
 ] as const
@@ -101,6 +103,13 @@ export function InitiativePage() {
               initialAction={subAction}
               initialDocumentId={subId}
               initiativeKey={initiative.key}
+              orgSlug={orgSlug}
+            />
+          )}
+          {tab === 'decisions' && (
+            <InitiativeDecisions
+              initiative={initiative}
+              open={subId}
               orgSlug={orgSlug}
             />
           )}

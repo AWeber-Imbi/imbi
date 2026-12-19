@@ -134,6 +134,10 @@ class HiddenTests(PMAgentTestCase):
         # A direct link opens it.
         response = await self.client.get(self.url(short_id))
         self.assertEqual(response.status_code, 200, response.text)
+        # The hidden filter lists only the hidden tickets.
+        await self.ticket(initiative='LEADS')
+        hidden = await self.get('', hidden='true', initiative='LEADS')
+        self.assertEqual([t['short_id'] for t in hidden], [short_id])
 
     async def test_a_hidden_child_is_not_listed(self) -> None:
         parent = await self.ticket()

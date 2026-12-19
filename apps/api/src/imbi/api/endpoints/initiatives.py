@@ -1511,9 +1511,11 @@ async def list_initiative_proposals(
     _: ReadAuth,
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
+    status: typing.Literal['pending', 'applied', 'rejected'] | None = None,
 ) -> list[InitiativeProposal]:
     """Return the proposals of the PM agent for the initiative, newest
-    first: its decision log. The ``Link`` header has the next page.
+    first: its decision log. ``status`` keeps the proposals with that
+    status. The ``Link`` header has the next page.
 
     Raises:
         400: The cursor is not valid.
@@ -1522,7 +1524,7 @@ async def list_initiative_proposals(
     """
     row = await _initiative(db, org_id, key)
     found = await pm_proposals.list_for(
-        db, org_id, row['id'], limit + 1, decode_uuid_cursor(cursor)
+        db, org_id, row['id'], limit + 1, decode_uuid_cursor(cursor), status
     )
     page = found[:limit]
     following = (

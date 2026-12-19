@@ -11163,7 +11163,8 @@ export interface paths {
         /**
          * List Initiative Proposals
          * @description Return the proposals of the PM agent for the initiative, newest
-         *     first: its decision log. The ``Link`` header has the next page.
+         *     first: its decision log. ``status`` keeps the proposals with that
+         *     status. The ``Link`` header has the next page.
          *
          *     Raises:
          *         400: The cursor is not valid.
@@ -47152,6 +47153,8 @@ export interface operations {
                 involved?: boolean;
                 handed_off?: boolean;
                 swarm_runs?: boolean;
+                /** @description Only the hidden tickets of the PM agent (ADR 0040). */
+                hidden?: boolean;
                 q?: string | null;
             };
             header?: never;
@@ -47253,6 +47256,8 @@ export interface operations {
                 involved?: boolean;
                 handed_off?: boolean;
                 swarm_runs?: boolean;
+                /** @description Only the hidden tickets of the PM agent (ADR 0040). */
+                hidden?: boolean;
                 q?: string | null;
             };
             header?: never;
@@ -47308,6 +47313,8 @@ export interface operations {
                 involved?: boolean;
                 handed_off?: boolean;
                 swarm_runs?: boolean;
+                /** @description Only the hidden tickets of the PM agent (ADR 0040). */
+                hidden?: boolean;
                 q?: string | null;
             };
             header?: never;
@@ -47359,6 +47366,8 @@ export interface operations {
                 involved?: boolean;
                 handed_off?: boolean;
                 swarm_runs?: boolean;
+                /** @description Only the hidden tickets of the PM agent (ADR 0040). */
+                hidden?: boolean;
                 q?: string | null;
             };
             header?: never;
@@ -51162,6 +51171,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string | null;
+                status?: ("pending" | "applied" | "rejected") | null;
             };
             header?: never;
             path: {

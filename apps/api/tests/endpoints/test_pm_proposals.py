@@ -272,6 +272,23 @@ class ApprovalTests(PMProposalTestCase):
         response = await self.decide(proposal, 'accept')
         self.assertEqual(response.status_code, 409, response.text)
 
+    async def test_list_by_status(self) -> None:
+        await self.turn(propose_only=True)
+        rejected = await self.propose(_ticket())
+        await self.decide(rejected, 'reject')
+        pending = await self.propose(_ticket())
+
+        async def ids(status: str) -> list[str]:
+            response = await self.client.get(
+                self.path('LEADS/proposals'), params={'status': status}
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            return [p['id'] for p in response.json()]
+
+        self.assertEqual(await ids('pending'), [pending['id']])
+        self.assertEqual(await ids('rejected'), [rejected['id']])
+        self.assertEqual(await ids('applied'), [])
+
     async def test_only_the_person_in_the_role_decides(self) -> None:
         response = await self.patch('LEADS', approval={'role': 'lead'})
         self.assertEqual(response.status_code, 200, response.text)
