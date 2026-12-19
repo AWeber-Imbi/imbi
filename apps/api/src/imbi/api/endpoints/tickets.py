@@ -366,11 +366,17 @@ class TicketUpdate(pydantic.BaseModel):
         that is not sent stays. The text keeps its whitespace."""
         if value is None:
             raise ValueError('must be a string')
-        if not value.strip():
-            raise ValueError('must not be blank')
-        if '\x00' in value:
-            raise ValueError('must not contain NUL characters')
-        return value
+        return not_blank(value)
+
+
+def not_blank(value: str) -> str:
+    """Refuse a blank ticket text, or one with NUL characters. The text
+    keeps its whitespace."""
+    if not value.strip():
+        raise ValueError('must not be blank')
+    if '\x00' in value:
+        raise ValueError('must not contain NUL characters')
+    return value
 
 
 class TicketRank(pydantic.BaseModel):

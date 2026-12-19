@@ -161,8 +161,7 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     is optional: without it, the wakes of the PM agent wait, and nothing
     else changes. After you deploy imbi-api, run `imbi-api setup-prompts`.
     It adds the `imbi-pm/plan` prompt. Then create the service account of
-    imbi-pm and deploy it: see [PM Agent Service](../pm/index.md). This
-    release only logs the proposals of the PM agent.
+    imbi-pm and deploy it: see [PM Agent Service](../pm/index.md).
 
 ## 2.87.0
 

@@ -131,12 +131,16 @@ RETURN own + linked AS documents
 """
 
 
+def _title(title: str) -> str:
+    """A title is text that a person wrote: it gets one line, no
+    backticks, and at most 120 characters, so it cannot add its own
+    instructions to a prompt."""
+    return ' '.join(title.split()).replace('`', "'")[:120]
+
+
 def _line(document: dict[str, str]) -> str:
-    """One line of the documents list. A title is text that a person
-    wrote: it gets one line, no backticks, and at most 120 characters, so
-    it cannot add its own instructions to the prompt."""
-    title = ' '.join(document['title'].split()).replace('`', "'")[:120]
-    return f'- {title} (`{document["id"]}`)'
+    """One line of the documents list."""
+    return f'- {_title(document["title"])} (`{document["id"]}`)'
 
 
 async def documents(
@@ -148,6 +152,45 @@ async def documents(
         _DOCUMENTS, {'id': str(initiative_id)}, ['documents']
     )
     return graph.parse_agtype(found[0]['documents']) if found else []
+
+
+_ORG_ID: typing.LiteralString = (
+    'MATCH (o:Organization {{slug: {slug}}}) RETURN o.id AS id'
+)
+
+
+async def wake_for_document(
+    db: graph.Graph, org_slug: str, document: Row, title: str, version: int
+) -> None:
+    """Wake the PM agent for each initiative that ``document`` is
+    attached or linked to: a new version of a spec (plan 3.3).
+    ``document`` is the document before the change, as
+    ``fetch_document`` returns it.
+
+    ponytail: the wake commits after the graph write of the version, not
+    with it. A crash between the two loses one wake; the daily pass
+    still sees the initiative.
+    """
+    linked: list[typing.Any] = document.get('initiatives') or []
+    keys = [str(i.key) for i in linked]
+    attached: Row = document.get('attached_to') or {}
+    if attached.get('kind') == 'initiative':
+        keys.append(str(attached['id']))
+    if not keys:
+        return
+    found = await db.execute(_ORG_ID, {'slug': org_slug}, ['id'])
+    if not found:  # pragma: no cover - the document is in the org
+        return
+    org_id = str(graph.parse_agtype(found[0]['id']))
+    reason = f'document.changed {document["id"]} v{version} {_title(title)}'
+    async with db.pool.connection() as conn:
+        cursor = await conn.execute(
+            'SELECT id FROM tickets.initiatives'
+            ' WHERE organization_id = %s AND key = ANY(%s)',
+            (org_id, keys),
+        )
+        for (initiative_id,) in await cursor.fetchall():
+            await wakes.wake(conn, org_id, initiative_id, reason)
 
 
 async def _documents(db: graph.Graph, task: Row) -> str:
