@@ -47,6 +47,31 @@ class CapTests(test_pm_proposals.PMProposalTestCase):
         )
         self.assertEqual(person['state'], 'applied', person)
 
+    async def test_the_process_can_make_a_new_ticket_agent_work(
+        self,
+    ) -> None:
+        response = await self.patch(
+            'LEADS',
+            spending_cap='1',
+            stages=[
+                {
+                    'stage': 'build',
+                    'exit': 'finished',
+                    'holder': {'agent': 'triage'},
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.propose(
+            {'action': 'recommend_level', 'level': 'high', 'reason': 'Late.'},
+            cost='1.5',
+        )
+        # No assignee: the first stage hands the ticket to its agent.
+        proposal = await self.propose(_ticket(part='Routed'))
+        self.assertEqual(
+            proposal['actions'][0]['reason'], pm_proposals.CAP_REACHED
+        )
+
     async def test_only_a_person_with_process_sets_the_cap(self) -> None:
         self.permissions -= {'initiative:process'}
         response = await self.patch('LEADS', spending_cap='10')
@@ -146,7 +171,17 @@ class DigestTests(test_pm_proposals.PMProposalTestCase):
             assignee=self.member,
             agent_slug=None,
         )
+        # LEADS has a ready agent ticket and no start; SEARCH has one.
+        await self.ticket(initiative='LEADS')
+        search = await self.ticket(initiative='SEARCH')
         async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO tickets.starts (ticket_id, organization_id,'
+                " pool, initiative_id) SELECT %s, %s, 'agents', id"
+                ' FROM tickets.initiatives'
+                " WHERE organization_id = %s AND key = 'SEARCH'",
+                (search['id'], self.org, self.org),
+            )
             await conn.execute(
                 "UPDATE tickets.tickets SET status = 'blocked'"
                 ' WHERE organization_id = %s AND short_id = %s',
@@ -162,12 +197,13 @@ class DigestTests(test_pm_proposals.PMProposalTestCase):
         self.assertIsInstance(post, slack_messages.PostRequest)
         self.assertEqual(post.channel, 'C0123456789')
         self.assertIn('*Status of LEADS: ', post.text)
-        self.assertIn('Progress: 0 of 1 tickets are closed.', post.text)
+        self.assertIn('Progress: 0 of 2 tickets are closed.', post.text)
         self.assertIn(
             f'- {blocked["short_id"]} \\[Approve\\]\\(https://example.com\\)'
             f': blocked, on {self.member}',
             post.text,
         )
+        self.assertIn('- Agents: 0%, due ', post.text)
         self.assertIn('Flags: none.', post.text)
         self.assertIn('Agent cost: $0.00', post.text)
         # The next pass is due in 24 hours.

@@ -987,7 +987,9 @@ itself.
   default. At the cap, `cap_reached` is true, the initiative page shows
   **Cap reached** next to its health, and Imbi refuses each action that
   makes or starts agent work: a ticket for an agent, an analysis ticket,
-  or a change to an agent assignee. Work for people still applies.
+  or a change to an agent assignee. A new ticket is agent work too when
+  an agent holds or approves a stage of the process of the initiative.
+  Other work for people still applies.
 - **Ticket limit (PRD H7):** the PM agent can have at most `ticket_limit`
   open tickets in an initiative, with its analysis tickets. With no limit
   on the initiative, the limit of the organization applies:

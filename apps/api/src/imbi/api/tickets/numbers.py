@@ -57,10 +57,14 @@ async def starts_by_day(
 
 
 async def starts_by_initiative(
-    conn: typing.Any, organization_id: str, days: int
+    conn: typing.Any,
+    organization_id: str,
+    days: int,
+    initiative_ids: abc.Iterable[uuid.UUID],
 ) -> dict[uuid.UUID, dict[str, list[Row]]]:
-    """:func:`starts_by_day` for each initiative with a start, in one
-    read."""
+    """:func:`starts_by_day` for each of ``initiative_ids``, in one
+    read. An initiative with no start gets the days of the pools with
+    0 starts."""
     totals: dict[str, dict[typing.Any, int]] = {}
     starts: dict[uuid.UUID, dict[tuple[str, typing.Any], int]] = {}
     for row in await _all(
@@ -86,7 +90,8 @@ async def starts_by_initiative(
             ]
             for pool, days_of in sorted(totals.items())
         }
-        for initiative, got in starts.items()
+        for initiative in initiative_ids
+        for got in [starts.get(initiative, {})]
     }
 
 

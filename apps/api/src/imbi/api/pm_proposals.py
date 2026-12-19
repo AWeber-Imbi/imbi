@@ -282,8 +282,11 @@ def _refusal(
     ):
         # The PM agent saw only the start: a new text would lose the rest.
         return 'The PM agent saw only the start of the description'
-    # An agent assignee, or an analysis ticket, starts agent work.
-    agent_work = bool(assignee) and '@' not in assignee
+    # An agent assignee, or an analysis ticket, starts agent work. So
+    # does a new ticket that the process can route to an agent.
+    agent_work = (bool(assignee) and '@' not in assignee) or (
+        isinstance(new, NewTicket) and initiative['agent_process']
+    )
     if analysis and '@' in assignee:
         return 'An analysis ticket goes to an agent'
     if analysis and _split(getattr(new, 'projects', '')):
@@ -316,6 +319,10 @@ _INITIATIVE: typing.LiteralString = (
     ' i.spending_cap, i.pm_cost, (SELECT coalesce(sum(t.cost_total), 0)'
     ' FROM tickets.tickets AS t WHERE t.organization_id = i.organization_id'
     ' AND t.initiative_id = i.id) AS cost_total,'
+    # A stage of the process that an agent holds or approves.
+    ' NOT i.record_only AND EXISTS (SELECT 1 FROM'
+    " jsonb_array_elements(i.stages) AS s WHERE s->'holder'->>'agent'"
+    " IS NOT NULL OR s->'approver'->>'agent' IS NOT NULL) AS agent_process,"
     ' coalesce(i.ticket_limit, p.ticket_limit, %s) - (SELECT count(*)'
     ' FROM tickets.tickets AS t WHERE t.organization_id = i.organization_id'
     " AND t.initiative_id = i.id AND t.status <> 'closed'"

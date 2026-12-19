@@ -70,7 +70,7 @@ def _usd(value: decimal.Decimal) -> str:
 def build(initiative: Initiative, data: OrgData) -> str:
     """Return the digest of the initiative, as Slack Markdown."""
     pools = numbers.shares(
-        data.starts.get(initiative.id, {}),
+        data.starts[initiative.id],
         data.backlog,
         order.lane_key(initiative.id),
     )
@@ -127,7 +127,9 @@ async def _org_data(
     db: graph.Graph, org_id: str, initiatives: list[Initiative]
 ) -> OrgData:
     async with db.pool.connection() as conn:
-        starts = await numbers.starts_by_initiative(conn, org_id, DAYS)
+        starts = await numbers.starts_by_initiative(
+            conn, org_id, DAYS, [i.id for i in initiatives]
+        )
         backlog = await order.Backlog.read(conn, org_id)
         cursor = await conn.execute(
             _BLOCKED, (org_id, [i.id for i in initiatives], BLOCKED_LIMIT)
