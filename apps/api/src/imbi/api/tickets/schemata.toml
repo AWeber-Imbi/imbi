@@ -1189,6 +1189,16 @@ notes = "TEXT NOT NULL DEFAULT ''"
 # Each proposal of the PM agent for the initiative waits for a person
 # (PRD H4). The organization has the same setting on `pm_agents`.
 propose_only = "BOOLEAN NOT NULL DEFAULT FALSE"
+# The cap on the agent cost of the initiative in US dollars (PRD H6):
+# the cost of its tickets and `pm_cost`. NULL: no cap.
+spending_cap = "NUMERIC(14, 6)"
+# The model cost of the PM agent for the initiative: each wake claim.
+pm_cost = "NUMERIC(14, 6) NOT NULL DEFAULT 0"
+# The most open tickets of the PM agent for the initiative (PRD H7).
+# NULL: the `ticket_limit` of `pm_agents`.
+ticket_limit = "INTEGER"
+# The Slack channel ID of the status digest (PRD I4). NULL: no digest.
+slack_channel = "TEXT"
 created_by = "TEXT NOT NULL"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
@@ -1345,6 +1355,9 @@ pass_claimed_at = "TIMESTAMP WITH TIME ZONE"
 # Each proposal of the PM agent waits for a person (PRD H4). On for a
 # new organization.
 propose_only = "BOOLEAN NOT NULL DEFAULT TRUE"
+# The most open tickets of the PM agent for each initiative (PRD H7),
+# when the initiative has no limit of its own.
+ticket_limit = "INTEGER NOT NULL DEFAULT 20"
 
 [tables.primary_key]
 columns = ["organization_id"]

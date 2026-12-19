@@ -567,10 +567,12 @@ async def _event(
 
 async def pm_agent(db: graph.Graph, org_id: str) -> Row | None:
     """Return the PM agent row of the organization: ``enabled``,
-    ``paused``, and ``propose_only``. None: it was never set."""
+    ``paused``, ``propose_only``, and ``ticket_limit``. None: it was
+    never set."""
     found = await _all(
         db,
-        'SELECT enabled, paused, propose_only FROM tickets.pm_agents'
+        'SELECT enabled, paused, propose_only, ticket_limit'
+        ' FROM tickets.pm_agents'
         ' WHERE organization_id = %s',
         (org_id,),
     )
@@ -583,36 +585,48 @@ async def set_pm_agent(
     enabled: bool,
     paused: bool,
     propose_only: bool | None,
+    ticket_limit: int | None,
     by: str,
-) -> bool:
+) -> Row:
     """Turn the PM agent of the organization on or off, and set its
-    pause and propose only. ``propose_only`` of ``None`` keeps the
-    stored value (on for a new row). Return the stored propose only.
+    pause, propose only, and ticket limit. ``None`` keeps the stored
+    value (the default for a new row). Return the stored propose only
+    and ticket limit.
 
     Raises:
         relational.OrganizationDeleted: The organization is gone.
 
     """
-    async with db.pool.connection() as conn, conn.transaction():
+    async with (
+        db.pool.connection() as conn,
+        conn.transaction(),
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
         await relational.lock_organization_shared(conn, org_id)
-        cursor = await conn.execute(
-            'INSERT INTO tickets.pm_agents'
-            ' (organization_id, enabled, paused, propose_only, updated_by)'
+        await cursor.execute(
+            'INSERT INTO tickets.pm_agents (organization_id, enabled,'
+            ' paused, propose_only, ticket_limit, updated_by)'
             ' VALUES (%(org)s, %(enabled)s, %(paused)s,'
-            ' COALESCE(%(propose_only)s, TRUE), %(by)s)'
+            ' COALESCE(%(propose_only)s, TRUE),'
+            ' COALESCE(%(ticket_limit)s, 20), %(by)s)'
             ' ON CONFLICT (organization_id)'
             ' DO UPDATE SET enabled = excluded.enabled,'
             ' paused = excluded.paused, propose_only ='
             ' COALESCE(%(propose_only)s, tickets.pm_agents.propose_only),'
+            ' ticket_limit ='
+            ' COALESCE(%(ticket_limit)s, tickets.pm_agents.ticket_limit),'
             ' updated_by = excluded.updated_by, updated_at = now()'
-            ' RETURNING propose_only',
+            ' RETURNING propose_only, ticket_limit',
             {
                 'org': org_id,
                 'enabled': enabled,
                 'paused': paused,
                 'propose_only': propose_only,
+                'ticket_limit': ticket_limit,
                 'by': by,
             },
         )
         row = await cursor.fetchone()
-    return bool(row and row[0])
+    if row is None:  # pragma: no cover - an upsert returns its row
+        raise relational.OrganizationDeleted(org_id)
+    return row

@@ -71,6 +71,12 @@ class _Failed(Exception):
 #: Why Imbi refuses a ``create_ticket`` action, at record and at apply.
 WAITS_ON = 'The initiative waits on another initiative'
 
+#: Why Imbi refuses agent work at the spending cap (PRD H6).
+CAP_REACHED = 'The initiative is at its spending cap'
+
+#: Why Imbi refuses a ticket over the ticket limit (PRD H7).
+LIMIT_REACHED = 'The PM agent has its limit of open tickets here'
+
 
 def _split(value: str) -> list[str]:
     return [part for part in (p.strip() for p in value.split(',')) if part]
@@ -253,7 +259,8 @@ def _refusal(
 ) -> str | None:
     """Why Imbi refuses the parsed action, or None. ``named`` maps the
     short ids of the tickets of the initiative that the actions name to
-    their rows."""
+    their rows. A new ticket that is not refused takes one place of
+    ``initiative['room']``, so the next one sees the limit."""
     if isinstance(new, LevelRecommendation):
         return None
     for short_id in _tickets_named(new):
@@ -263,13 +270,10 @@ def _refusal(
         analysis = new.action == 'create_analysis_ticket'
         # With no assignee, the ticket goes to a team of people.
         assignee = new.assignee or '@'
-        starts_work = not analysis
     else:
         origin = named[new.ticket]['origin_kind']
         analysis = origin == ticket_store.PM_ANALYSIS_ORIGIN
         assignee = getattr(new, 'assignee', None) or ''
-        # A new agent assignee starts agent work.
-        starts_work = bool(assignee) and '@' not in assignee
     if (
         isinstance(new, TicketChange)
         and new.description is not None
@@ -278,6 +282,8 @@ def _refusal(
     ):
         # The PM agent saw only the start: a new text would lose the rest.
         return 'The PM agent saw only the start of the description'
+    # An agent assignee, or an analysis ticket, starts agent work.
+    agent_work = bool(assignee) and '@' not in assignee
     if analysis and '@' in assignee:
         return 'An analysis ticket goes to an agent'
     if analysis and _split(getattr(new, 'projects', '')):
@@ -285,8 +291,15 @@ def _refusal(
         # the runner clones no repository and the agent gets no grant
         # that is scoped to a project.
         return 'An analysis ticket has no projects: it only reads'
-    if starts_work and initiative['waits_on']:
+    implements = new.action == 'create_ticket'
+    if (implements or agent_work) and initiative['waits_on']:
         return WAITS_ON
+    if agent_work and initiative['cap_reached']:
+        return CAP_REACHED
+    if isinstance(new, NewTicket):
+        if initiative['room'] <= 0:
+            return LIMIT_REACHED
+        initiative['room'] -= 1
     return None
 
 
@@ -295,7 +308,16 @@ _INITIATIVE: typing.LiteralString = (
     ' i.propose_only OR coalesce(p.propose_only, TRUE) AS propose_only,'
     ' EXISTS (SELECT 1 FROM tickets.initiative_dependencies AS d'
     ' JOIN tickets.initiatives AS o ON o.id = d.depends_on_id'
-    " WHERE d.initiative_id = i.id AND o.status = 'active') AS waits_on"
+    " WHERE d.initiative_id = i.id AND o.status = 'active') AS waits_on,"
+    ' coalesce(i.spending_cap <= i.pm_cost + (SELECT'
+    ' coalesce(sum(t.cost_total), 0) FROM tickets.tickets AS t'
+    ' WHERE t.organization_id = i.organization_id'
+    ' AND t.initiative_id = i.id), FALSE) AS cap_reached,'
+    # 20: the default of ``pm_agents.ticket_limit``.
+    ' coalesce(i.ticket_limit, p.ticket_limit, 20) - (SELECT count(*)'
+    ' FROM tickets.tickets AS t WHERE t.organization_id = i.organization_id'
+    " AND t.initiative_id = i.id AND t.status <> 'closed'"
+    " AND t.origin_kind IN ('pm_agent', 'pm_analysis')) AS room"
     ' FROM tickets.initiatives AS i LEFT JOIN tickets.pm_agents AS p'
     ' ON p.organization_id = i.organization_id'
     ' WHERE i.organization_id = %s AND i.id = %s'
@@ -361,9 +383,10 @@ async def record(
     actions: list[Row],
     cost_usd: decimal.Decimal | None,
     by: str,
-) -> Row | None:
-    """Mark the claim done, and store its actions as a proposal, in one
-    transaction. Return the proposal. None: no actions.
+) -> tuple[pm_claims.Done, Row | None]:
+    """Mark the claim done, add its cost to the initiative, and store its
+    actions as a proposal, in one transaction. Return the claim and the
+    proposal; no proposal when there are no actions.
 
     Raises:
         ClaimNotOpen: The organization has no such open claim.
@@ -374,8 +397,15 @@ async def record(
         done = await pm_claims.done(conn, org_id, claim_id)
         if done is None:
             raise ClaimNotOpen(str(claim_id))
+        if done.initiative_id is not None and cost_usd:
+            # ponytail: the cost of the daily pass goes to no initiative.
+            await conn.execute(
+                'UPDATE tickets.initiatives SET pm_cost = pm_cost + %s'
+                ' WHERE organization_id = %s AND id = %s',
+                (cost_usd, org_id, done.initiative_id),
+            )
         if not actions:
-            return None
+            return done, None
         initiative = await _initiative(conn, org_id, done.initiative_id)
         parsed = [_parse(action, initiative) for action in actions]
         named = await _in_initiative(
@@ -423,7 +453,7 @@ async def record(
                     status,
                 ),
             )
-            return await cursor.fetchone()
+            return done, await cursor.fetchone()
 
 
 async def list_for(

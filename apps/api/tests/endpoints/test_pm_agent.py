@@ -28,17 +28,29 @@ class PMAgentTestCase(test_ticket_initiatives.TicketInitiativeTestCase):
 class SettingTests(PMAgentTestCase):
     async def test_round_trip(self) -> None:
         # Propose only starts on (PRD H4).
-        off = {'enabled': False, 'paused': False, 'propose_only': True}
+        off = {
+            'enabled': False,
+            'paused': False,
+            'propose_only': True,
+            'ticket_limit': 20,
+        }
         response = await self.client.get(self.pm())
         self.assertEqual(response.json(), off)
-        body = {'enabled': True, 'paused': True, 'propose_only': False}
+        body = {
+            'enabled': True,
+            'paused': True,
+            'propose_only': False,
+            'ticket_limit': 5,
+        }
         response = await self.client.put(self.pm(), json=body)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual((await self.client.get(self.pm())).json(), body)
         # A request without propose only keeps the stored value.
         response = await self.client.put(self.pm(), json={})
         self.assertEqual(
-            response.json(), {**off, 'propose_only': False}, response.text
+            response.json(),
+            {**off, 'propose_only': False, 'ticket_limit': 5},
+            response.text,
         )
         await self.client.put(self.pm(), json=off)
         response = await self.client.get(self.pm())

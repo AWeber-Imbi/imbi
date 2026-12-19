@@ -56,6 +56,32 @@ async def starts_by_day(
     return found
 
 
+def shares(
+    by_day: dict[str, list[Row]], backlog: order.Backlog, lane: str
+) -> list[Row]:
+    """For each pool where the initiative started work or has a due
+    share: its ``starts`` in the days of ``by_day``
+    (:func:`starts_by_day`), its ``actual_share`` of the starts of the
+    pool, its ``due_share`` now, and ``by_day``."""
+    found: list[Row] = []
+    for pool in sorted({*by_day, *backlog.pools}):
+        days = by_day.get(pool, [])
+        starts = sum(day['starts'] for day in days)
+        total = sum(day['total'] for day in days)
+        due = backlog.due(pool).get(lane)
+        if starts or due is not None:
+            found.append(
+                {
+                    'pool': pool,
+                    'starts': starts,
+                    'actual_share': starts / total if total else None,
+                    'due_share': due,
+                    'by_day': days,
+                }
+            )
+    return found
+
+
 async def done_by_day(
     conn: typing.Any,
     organization_id: str,

@@ -11428,8 +11428,9 @@ export interface paths {
          *     Raises:
          *         403: The caller is not a person with ``initiative:weights``. The
          *             PM agent and its pause are limits on agents (ADR 0040). A
-         *             change of propose only also needs ``initiative:process``:
-         *             off, no person sees a proposal before Imbi applies it.
+         *             change of propose only or of the ticket limit also needs
+         *             ``initiative:process``: off, no person sees a proposal
+         *             before Imbi applies it.
          */
         put: operations["set_pm_agent_api_organizations__org_slug__pm_agent_put"];
         post?: never;
@@ -11477,7 +11478,9 @@ export interface paths {
          * @description Mark a claim of the PM agent done, with its proposal. Imbi refuses
          *     and records each action that the PM agent cannot take. It applies
          *     the others at once when the initiative has no approver and propose
-         *     only is off. Else the proposal waits for a person.
+         *     only is off. Else the proposal waits for a person. After the daily
+         *     pass, Imbi posts the status digest of each initiative to its Slack
+         *     channel (PRD I4).
          *
          *     Raises:
          *         403: The caller does not have ``initiative:plan``.
@@ -21864,6 +21867,21 @@ export interface components {
              */
             propose_only: boolean;
             /**
+             * Spending Cap
+             * @description The cap on the agent cost in US dollars, with the cost of the PM agent. At the cap, Imbi refuses the agent work that the PM agent proposes. ``null``: no cap.
+             */
+            spending_cap?: string | null;
+            /**
+             * Ticket Limit
+             * @description The most open tickets that the PM agent made for the initiative. ``null``: the limit of the PM agent of the org.
+             */
+            ticket_limit?: number | null;
+            /**
+             * Slack Channel
+             * @description The Slack channel ID, such as C0123456789, of the daily status digest. Invite the Imbi bot to it. ``null``: no digest.
+             */
+            slack_channel?: string | null;
+            /**
              * Id
              * Format: uuid
              */
@@ -21879,6 +21897,11 @@ export interface components {
             open_tickets: number;
             /** Cost Total */
             cost_total: string;
+            /**
+             * Pm Cost
+             * @default 0
+             */
+            pm_cost: string;
             /** Depends On */
             depends_on: components["schemas"]["InitiativeRef"][];
             /** Created By */
@@ -21901,6 +21924,13 @@ export interface components {
              *     initiative is a stream or is not active.
              */
             readonly health: ("on_track" | "at_risk") | null;
+            /**
+             * Cap Reached
+             * @description The agent cost and the cost of the PM agent are at the
+             *     spending cap: Imbi refuses the agent work that the PM agent
+             *     proposes (PRD H6).
+             */
+            readonly cap_reached: boolean;
         };
         /**
          * InitiativeApproval
@@ -22225,6 +22255,21 @@ export interface components {
              * @default false
              */
             propose_only: boolean;
+            /**
+             * Spending Cap
+             * @description The cap on the agent cost in US dollars, with the cost of the PM agent. At the cap, Imbi refuses the agent work that the PM agent proposes. ``null``: no cap.
+             */
+            spending_cap?: number | string | null;
+            /**
+             * Ticket Limit
+             * @description The most open tickets that the PM agent made for the initiative. ``null``: the limit of the PM agent of the org.
+             */
+            ticket_limit?: number | null;
+            /**
+             * Slack Channel
+             * @description The Slack channel ID, such as C0123456789, of the daily status digest. Invite the Imbi bot to it. ``null``: no digest.
+             */
+            slack_channel?: string | null;
         };
         /**
          * InstalledPluginResponse
@@ -24499,6 +24544,12 @@ export interface components {
              * @default true
              */
             propose_only: boolean;
+            /**
+             * Ticket Limit
+             * @description The most open tickets that the PM agent made for an initiative with no limit of its own.
+             * @default 20
+             */
+            ticket_limit: number;
         };
         /**
          * PMClaim
