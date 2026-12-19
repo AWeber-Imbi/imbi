@@ -3,8 +3,13 @@ import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { getPmAgent, setPmAgent } from '@/api/endpoints'
+import {
+  isTicketLimit,
+  PROPOSE_ONLY,
+} from '@/components/initiatives/initiativeData'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -39,9 +44,16 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
   const queryClient = useQueryClient()
   const onId = useId()
   const pauseId = useId()
+  const proposeId = useId()
+  const limitId = useId()
   // The PM agent and its pause are limits on agents: only a person.
   const canSet = useHasPermission('initiative:weights', orgSlug)
+  // Off, no person sees a proposal before Imbi applies it.
+  const canProcess = useHasPermission('initiative:process', orgSlug)
   const [value, setValue] = useState(saved)
+  // The text of the limit: a blank limit is refused, not 0.
+  const [limit, setLimit] = useState(String(saved.ticket_limit))
+  const next = { ...value, ticket_limit: Number(limit) }
   const save = useMutation({
     mutationFn: (next: PMAgent) => setPmAgent(orgSlug, next),
     // A reload that started before the save must not replace its result.
@@ -51,8 +63,7 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
     onSuccess: (data) => queryClient.setQueryData(pmAgentKey(orgSlug), data),
   })
   const disabled = !canSet || save.isPending
-  const changed =
-    value.enabled !== saved.enabled || value.paused !== saved.paused
+  const changed = JSON.stringify(next) !== JSON.stringify(saved)
   return (
     <section className="max-w-3xl space-y-3">
       <div>
@@ -66,12 +77,13 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
         [
           [onId, 'On', 'enabled'],
           [pauseId, 'Paused', 'paused'],
+          [proposeId, PROPOSE_ONLY, 'propose_only'],
         ] as const
       ).map(([id, label, field]) => (
         <div className="flex items-center gap-2" key={field}>
           <Switch
             checked={value[field]}
-            disabled={disabled}
+            disabled={disabled || (field === 'propose_only' && !canProcess)}
             id={id}
             onCheckedChange={(on) => setValue({ ...value, [field]: on })}
           />
@@ -80,12 +92,33 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
           </label>
         </div>
       ))}
+      <div className="flex flex-col gap-1.5">
+        <label className="text-primary text-sm" htmlFor={limitId}>
+          Ticket limit
+        </label>
+        <Input
+          className="w-32"
+          disabled={disabled || !canProcess}
+          id={limitId}
+          max={1000}
+          min={0}
+          onChange={(e) => setLimit(e.target.value)}
+          type="number"
+          value={limit}
+        />
+        <span className="text-tertiary text-[12.5px]">
+          The most open tickets that the PM agent made for an initiative with no
+          limit of its own.
+          {!canProcess &&
+            ' Propose only and this limit need initiative:process.'}
+        </span>
+      </div>
       {save.error && (
         <Alert variant="danger">{extractApiErrorDetail(save.error)}</Alert>
       )}
       <Button
-        disabled={disabled || !changed}
-        onClick={() => save.mutate(value)}
+        disabled={disabled || !changed || !isTicketLimit(limit.trim())}
+        onClick={() => save.mutate(next)}
         type="button"
       >
         {save.isPending ? 'Saving…' : 'Save PM agent'}

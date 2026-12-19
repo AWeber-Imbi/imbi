@@ -1,6 +1,7 @@
 import {
   Boxes,
   CircleCheck,
+  ClipboardList,
   CornerDownRight,
   MessageSquare,
   PencilLine,
@@ -99,6 +100,8 @@ export function groupOf(task: TicketListItem): InboxGroupId {
 export const TRIGGERS = {
   deployment_recorded: { icon: Rocket, label: 'Deployment recorded' },
   human: { icon: Play, label: 'Manual' },
+  pm_agent: { icon: ClipboardList, label: 'PM agent' },
+  pm_analysis: { icon: ClipboardList, label: 'PM analysis' },
   release_recorded: { icon: Tag, label: 'Release recorded' },
   schedule: { icon: Timer, label: 'Schedule' },
   service_account: { icon: Play, label: 'Service account' },

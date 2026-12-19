@@ -221,6 +221,84 @@ describe('InitiativeSettings', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('2 to 10 letters')
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
   })
+
+  it('locks the limits of the PM agent without initiative:process', () => {
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    expect(screen.getByLabelText(/^Spending cap/)).toBeDisabled()
+    expect(screen.getByLabelText(/^Propose only/)).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Save PM agent' })).toBeNull()
+  })
+
+  it('saves the limits of the PM agent; blank is null', async () => {
+    held.permissions.add('initiative:process')
+    vi.mocked(patchInitiative).mockResolvedValue(initiative())
+    render(
+      <InitiativeSettings
+        initiative={initiative({ ticket_limit: 5 })}
+        orgSlug="acme"
+      />,
+    )
+    fireEvent.change(screen.getByLabelText(/^Spending cap/), {
+      target: { value: '50' },
+    })
+    fireEvent.change(screen.getByLabelText(/^Ticket limit/), {
+      target: { value: '' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
+        { op: 'replace', path: '/spending_cap', value: '50' },
+        { op: 'replace', path: '/ticket_limit', value: null },
+      ]),
+    )
+  })
+
+  it('sends only the PM fields that the person changed', async () => {
+    held.permissions.add('initiative:process')
+    vi.mocked(patchInitiative).mockResolvedValue(initiative())
+    const { rerender } = render(
+      <InitiativeSettings initiative={initiative()} orgSlug="acme" />,
+    )
+    // A refetch brings a change by a different person.
+    rerender(
+      <InitiativeSettings
+        initiative={initiative({ slack_channel: 'C0123456789' })}
+        orgSlug="acme"
+      />,
+    )
+    fireEvent.change(screen.getByLabelText(/^Spending cap/), {
+      target: { value: '5' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
+        { op: 'replace', path: '/spending_cap', value: '5' },
+      ]),
+    )
+  })
+
+  it('refuses a limit that is not a whole number', () => {
+    held.permissions.add('initiative:process')
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    fireEvent.change(screen.getByLabelText(/^Ticket limit/), {
+      target: { value: 'abc' },
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number')
+    expect(screen.getByRole('button', { name: 'Save PM agent' })).toBeDisabled()
+  })
+
+  it.each([
+    ['Ticket limit', '1001'],
+    ['Spending cap', '1.1234567'],
+    ['Spending cap', '100000000'],
+  ])('refuses a %s of %s that the API refuses', (label, value) => {
+    held.permissions.add('initiative:process')
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${label}`)), {
+      target: { value },
+    })
+    expect(screen.getByRole('button', { name: 'Save PM agent' })).toBeDisabled()
+  })
 })
 
 describe('StatusActions', () => {

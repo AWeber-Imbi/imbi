@@ -1385,6 +1385,7 @@ export type Initiative = Schemas['Initiative']
 export type InitiativeEvent = Schemas['InitiativeEvent']
 
 export type InitiativeNumbers = Schemas['InitiativeNumbers']
+export type InitiativeProposal = Schemas['InitiativeProposal']
 
 export type InitiativeStage = Schemas['InitiativeStage']
 export type InitiativeWrite = Schemas['InitiativeWrite']
@@ -1637,6 +1638,8 @@ export type ProjectRelationship = Schemas['ProjectRelationship']
 
 export type ProjectRelationshipsResponse =
   Schemas['ProjectRelationshipsResponse']
+
+export type ProposalAction = Schemas['ProposalAction']
 
 // Releases tab (build-and-release-only projects). Commit/tag data is read
 // from ClickHouse; release notes come from the graph Release nodes.

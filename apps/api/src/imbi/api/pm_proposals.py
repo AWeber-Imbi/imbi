@@ -474,18 +474,27 @@ async def list_for(
     initiative_id: uuid.UUID,
     limit: int,
     before: tuple[datetime.datetime, uuid.UUID] | None,
+    status: str | None = None,
 ) -> list[Row]:
-    """Return the proposals of the initiative, newest first."""
+    """Return the proposals of the initiative, newest first. With
+    ``status``, only the proposals with that status."""
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            'SELECT * FROM tickets.initiative_proposals'
+            'SELECT * FROM tickets.initiative_proposals'  # noqa: S608
             ' WHERE organization_id = %s AND initiative_id = %s'
             ' AND (created_at, id) < (%s, %s)'
-            ' ORDER BY created_at DESC, id DESC LIMIT %s',
-            (org_id, initiative_id, *(before or initiatives.NEWEST), limit),
+            + (' AND status = %s' if status else '')
+            + ' ORDER BY created_at DESC, id DESC LIMIT %s',
+            (
+                org_id,
+                initiative_id,
+                *(before or initiatives.NEWEST),
+                *([status] if status else []),
+                limit,
+            ),
         )
         return await cursor.fetchall()
 

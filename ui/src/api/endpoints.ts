@@ -153,6 +153,7 @@ import type {
   Initiative,
   InitiativeEvent,
   InitiativeNumbers,
+  InitiativeProposal,
   InitiativeWrite,
   Integration,
   IntegrationCreate,
@@ -4428,6 +4429,8 @@ export interface TicketListParams {
   group_by?: 'run'
   /** Tickets the caller handed to an agent or a different person. */
   handed_off?: boolean
+  /** Only the hidden tickets of the PM agent (ADR 0040). */
+  hidden?: boolean
   /** Tickets of one of these initiatives, by key. */
   initiative?: string[]
   /** Tickets the caller owns or is the person assignee of. */
@@ -4740,6 +4743,40 @@ export const getInitiativeNumbers = (
     `${initiativePath(orgSlug, key)}/numbers`,
     { days },
     signal,
+  )
+
+/** A page of the decision log of the PM agent, newest first. */
+export const listInitiativeProposals = async (
+  orgSlug: string,
+  key: string,
+  params: { cursor?: string; status?: InitiativeProposal['status'] },
+  signal?: AbortSignal,
+): Promise<{ nextCursor?: string; proposals: InitiativeProposal[] }> => {
+  const { data, headers } = await apiClient.getWithHeaders<
+    InitiativeProposal[]
+  >(`${initiativePath(orgSlug, key)}/proposals`, { ...params }, signal)
+  return { nextCursor: parseNextCursor(headers), proposals: data }
+}
+
+/** Accept a proposal; Imbi applies each action not in `cleared`. */
+export const acceptInitiativeProposal = (
+  orgSlug: string,
+  key: string,
+  id: string,
+  cleared: number[],
+) =>
+  apiClient.post<InitiativeProposal>(
+    `${initiativePath(orgSlug, key)}/proposals/${encodeURIComponent(id)}/accept`,
+    { cleared },
+  )
+
+export const rejectInitiativeProposal = (
+  orgSlug: string,
+  key: string,
+  id: string,
+) =>
+  apiClient.post<InitiativeProposal>(
+    `${initiativePath(orgSlug, key)}/proposals/${encodeURIComponent(id)}/reject`,
   )
 
 /** The repositories where a gate before the merge does not hold. */

@@ -920,7 +920,9 @@ itself.
 - A ticket can be hidden: an analysis ticket that the PM agent sends to an
   agent, and the ticket of an agent approver. The ticket list, its counts and
   labels, To do, Waiting on Me, and the subtickets of a ticket do not show
-  them. A direct link opens one. The ticket numbers of an initiative do not
+  them. A direct link opens one. The ticket list with `hidden=true` shows
+  only the hidden tickets: the **Hidden** view on the Tickets tab of the
+  initiative uses it. The ticket numbers of an initiative do not
   count them, and an initiative can be done while one is open. Their cost
   counts toward the initiative.
 - Each initiative has `notes`: what the PM agent keeps from one wake to the
@@ -980,7 +982,9 @@ itself.
   it, the ticket that it made or changed, each value before and after
   (`changes`), who decided, and when. Each change also writes its own
   event on the ticket, by the service account of imbi-pm. The rows go with
-  the initiative.
+  the initiative. `status=pending` (or `applied`, `rejected`) keeps one
+  status. The **Decisions** tab of the initiative shows the log. Open a
+  pending proposal there to clear actions, then accept or reject it.
 - **Spending cap (PRD H6):** `spending_cap` of an initiative is a cap in US
   dollars on its agent cost: the cost of its tickets and `pm_cost`, the
   model cost of the wakes of the PM agent for it. No cap (`null`) is the

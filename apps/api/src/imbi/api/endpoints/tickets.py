@@ -482,6 +482,9 @@ class AgentTaskOrigin(pydantic.BaseModel):
         'swarm_run',
         'task_completed',
         'ticket_closed',
+        # A proposal of the PM agent made it (ADR 0040).
+        'pm_agent',
+        'pm_analysis',
     ]
     #: The email of the person, for a ``human`` origin.
     user: str | None = None
@@ -2431,6 +2434,12 @@ async def _ticket_filters(
     involved: bool = False,
     handed_off: bool = False,
     swarm_runs: bool = False,
+    hidden: typing.Annotated[
+        bool,
+        fastapi.Query(
+            description='Only the hidden tickets of the PM agent (ADR 0040).'
+        ),
+    ] = False,
     q: str | None = None,
 ) -> _Filters:
     """Read the filters that the routes on the ticket list share."""
@@ -2461,6 +2470,7 @@ async def _ticket_filters(
             'project_ids': project_id,
             'custom_fields': custom,
             'swarm_runs': swarm_runs,
+            'hidden': hidden,
         },
         agents,
         projects,

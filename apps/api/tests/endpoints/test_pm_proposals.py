@@ -174,6 +174,11 @@ class ApplyTests(PMProposalTestCase):
                 (self.org,),
             )
             self.assertEqual(await cursor.fetchone(), (0,))
+        # The list and the hidden ticket show the origin of the PM agent.
+        listed = await self.get('')
+        self.assertIn('pm_agent', [t['origin']['kind'] for t in listed])
+        hidden = await self.get(analysis['ticket'])
+        self.assertEqual(hidden['origin']['kind'], 'pm_analysis')
 
     async def test_the_same_spec_version_makes_one_ticket(self) -> None:
         basis = {'document': 'doc-1', 'version': 2, 'part': 'Part 3'}
@@ -272,11 +277,30 @@ class ApprovalTests(PMProposalTestCase):
         response = await self.decide(proposal, 'accept')
         self.assertEqual(response.status_code, 409, response.text)
 
+    async def test_list_by_status(self) -> None:
+        await self.turn(propose_only=True)
+        rejected = await self.propose(_ticket())
+        await self.decide(rejected, 'reject')
+        pending = await self.propose(_ticket())
+
+        async def ids(status: str) -> list[str]:
+            response = await self.client.get(
+                self.path('LEADS/proposals'), params={'status': status}
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            return [p['id'] for p in response.json()]
+
+        self.assertEqual(await ids('pending'), [pending['id']])
+        self.assertEqual(await ids('rejected'), [rejected['id']])
+        self.assertEqual(await ids('applied'), [])
+
     async def test_only_the_person_in_the_role_decides(self) -> None:
         response = await self.patch('LEADS', approval={'role': 'lead'})
         self.assertEqual(response.status_code, 200, response.text)
         proposal = await self.propose(_ticket())
         self.assertEqual(proposal['status'], 'pending')
+        # Another person: the list says no, and the accept is refused.
+        self.assertFalse(proposal['may_decide'])
         response = await self.decide(proposal, 'accept')
         self.assertEqual(response.status_code, 403, response.text)
         overrides = self.test_app.dependency_overrides
@@ -285,9 +309,12 @@ class ApprovalTests(PMProposalTestCase):
         self.assertEqual(response.status_code, 403, response.text)
         overrides[permissions.get_current_user] = self.person
         self.user = self.user.model_copy(update={'email': self.member})
+        self.assertTrue((await self.proposals())[0]['may_decide'])
         response = await self.decide(proposal, 'accept')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['decided_by'], self.member)
+        # A decided proposal cannot be decided again.
+        self.assertFalse((await self.proposals())[0]['may_decide'])
 
     async def test_no_such_proposal(self) -> None:
         response = await self.decide({'id': uuid.uuid4()}, 'reject')

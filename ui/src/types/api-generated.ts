@@ -11163,7 +11163,9 @@ export interface paths {
         /**
          * List Initiative Proposals
          * @description Return the proposals of the PM agent for the initiative, newest
-         *     first: its decision log. The ``Link`` header has the next page.
+         *     first: its decision log. ``status`` keeps the proposals with that
+         *     status. ``may_decide`` says whether the caller can decide a pending
+         *     proposal. The ``Link`` header has the next page.
          *
          *     Raises:
          *         400: The cursor is not valid.
@@ -17249,7 +17251,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "slack_message" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "slack_message" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed" | "pm_agent" | "pm_analysis";
             /** User */
             user?: string | null;
         } & {
@@ -22088,6 +22090,12 @@ export interface components {
             created_at: string;
             /** Decided At */
             decided_at: string | null;
+            /**
+             * May Decide
+             * @description Whether the caller can accept or reject it now.
+             * @default false
+             */
+            may_decide: boolean;
         };
         /** InitiativeRef */
         InitiativeRef: {
@@ -47152,6 +47160,8 @@ export interface operations {
                 involved?: boolean;
                 handed_off?: boolean;
                 swarm_runs?: boolean;
+                /** @description Only the hidden tickets of the PM agent (ADR 0040). */
+                hidden?: boolean;
                 q?: string | null;
             };
             header?: never;
@@ -47253,6 +47263,8 @@ export interface operations {
                 involved?: boolean;
                 handed_off?: boolean;
                 swarm_runs?: boolean;
+                /** @description Only the hidden tickets of the PM agent (ADR 0040). */
+                hidden?: boolean;
                 q?: string | null;
             };
             header?: never;
@@ -47308,6 +47320,8 @@ export interface operations {
                 involved?: boolean;
                 handed_off?: boolean;
                 swarm_runs?: boolean;
+                /** @description Only the hidden tickets of the PM agent (ADR 0040). */
+                hidden?: boolean;
                 q?: string | null;
             };
             header?: never;
@@ -47359,6 +47373,8 @@ export interface operations {
                 involved?: boolean;
                 handed_off?: boolean;
                 swarm_runs?: boolean;
+                /** @description Only the hidden tickets of the PM agent (ADR 0040). */
+                hidden?: boolean;
                 q?: string | null;
             };
             header?: never;
@@ -51162,6 +51178,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string | null;
+                status?: ("pending" | "applied" | "rejected") | null;
             };
             header?: never;
             path: {

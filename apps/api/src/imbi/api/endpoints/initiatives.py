@@ -1491,6 +1491,10 @@ class InitiativeProposal(pydantic.BaseModel):
     )
     created_at: datetime.datetime
     decided_at: datetime.datetime | None
+    may_decide: bool = pydantic.Field(
+        default=False,
+        description='Whether the caller can accept or reject it now.',
+    )
 
 
 class ProposalAccept(pydantic.BaseModel):
@@ -1508,12 +1512,15 @@ async def list_initiative_proposals(
     request: fastapi.Request,
     response: fastapi.Response,
     db: graph.Pool,
-    _: ReadAuth,
+    auth: ReadAuth,
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
+    status: typing.Literal['pending', 'applied', 'rejected'] | None = None,
 ) -> list[InitiativeProposal]:
     """Return the proposals of the PM agent for the initiative, newest
-    first: its decision log. The ``Link`` header has the next page.
+    first: its decision log. ``status`` keeps the proposals with that
+    status. ``may_decide`` says whether the caller can decide a pending
+    proposal. The ``Link`` header has the next page.
 
     Raises:
         400: The cursor is not valid.
@@ -1522,7 +1529,7 @@ async def list_initiative_proposals(
     """
     row = await _initiative(db, org_id, key)
     found = await pm_proposals.list_for(
-        db, org_id, row['id'], limit + 1, decode_uuid_cursor(cursor)
+        db, org_id, row['id'], limit + 1, decode_uuid_cursor(cursor), status
     )
     page = found[:limit]
     following = (
@@ -1531,27 +1538,41 @@ async def list_initiative_proposals(
         else None
     )
     response.headers['Link'] = build_link_header(request, following)
-    return [InitiativeProposal.model_validate(p) for p in page]
-
-
-def _may_decide(auth: permissions.AuthContext, row: Row) -> str:
-    """Return the email of the person who decides, or raise 403. The
-    person in the role that approves decides. With no such person, a
-    person with ``initiative:process`` decides (PRD H3, H10)."""
-    if auth.user is None:
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Only a person decides a proposal of the PM agent',
+    may = _refused_decider(auth, row) is None
+    return [
+        InitiativeProposal.model_validate(
+            p | {'may_decide': may and p['status'] == 'pending'}
         )
+        for p in page
+    ]
+
+
+def _refused_decider(auth: permissions.AuthContext, row: Row) -> str | None:
+    """Why the caller cannot decide a proposal; None: the caller
+    decides. The person in the role that approves decides. With no such
+    person, a person with ``initiative:process`` decides (PRD H3,
+    H10)."""
+    if auth.user is None:
+        return 'Only a person decides a proposal of the PM agent'
     role = row['approval'].get('role')
     held = row['roles'].get(role) if role else None
     if held is None:
-        _require(auth, 'initiative:process', 'a proposal of the PM agent')
+        if not tickets_api.holds(auth, 'initiative:process'):
+            return (
+                'A change of a proposal of the PM agent needs '
+                'initiative:process'
+            )
     elif str(held).lower() != auth.user.email.lower():
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail=f'Only the person in the role {role!r} decides',
-        )
+        return f'Only the person in the role {role!r} decides'
+    return None
+
+
+def _may_decide(auth: permissions.AuthContext, row: Row) -> str:
+    """Return the email of the person who decides, or raise 403; see
+    :func:`_refused_decider`."""
+    refused = _refused_decider(auth, row)
+    if refused is not None or auth.user is None:
+        raise fastapi.HTTPException(status_code=403, detail=refused)
     return auth.user.email
 
 
