@@ -165,7 +165,9 @@ export function InitiativesPage() {
             },
             {
               ...filtered('health', 'Health'),
-              render: (i) => <HealthBadge health={i.health} />,
+              render: (i) => (
+                <HealthBadge capReached={i.cap_reached} health={i.health} />
+              ),
             },
             {
               ...sortHeader(sort, 'progress', 'Progress'),

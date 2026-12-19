@@ -162,6 +162,12 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     else changes. After you deploy imbi-api, run `imbi-api setup-prompts`.
     It adds the `imbi-pm/plan` prompt. Then create the service account of
     imbi-pm and deploy it: see [PM Agent Service](../pm/index.md).
+14. At the first start, Imbi adds the columns `spending_cap`, `pm_cost`,
+    `ticket_limit`, and `slack_channel` to `tickets.initiatives`, and
+    `ticket_limit` to `tickets.pm_agents` (20 by default). An initiative
+    has no spending cap until a person sets one. For the status digest of
+    the PM agent, set `IMBI_INTERNAL_SLACKBOT_URL` on imbi-api, and set
+    the `slack_channel` of each initiative that gets one.
 
 ## 2.87.0
 

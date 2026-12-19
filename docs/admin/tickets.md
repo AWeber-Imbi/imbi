@@ -981,6 +981,32 @@ itself.
   (`changes`), who decided, and when. Each change also writes its own
   event on the ticket, by the service account of imbi-pm. The rows go with
   the initiative.
+- **Spending cap (PRD H6):** `spending_cap` of an initiative is a cap in US
+  dollars on its agent cost: the cost of its tickets and `pm_cost`, the
+  model cost of the wakes of the PM agent for it. No cap (`null`) is the
+  default. At the cap, `cap_reached` is true, the initiative page shows
+  **Cap reached** next to its health, and Imbi refuses each action that
+  makes or starts agent work: a ticket for an agent, an analysis ticket,
+  or a change to an agent assignee. A new ticket is agent work too when
+  an agent holds or approves a stage of the process of the initiative.
+  Other work for people still applies.
+- **Ticket limit (PRD H7):** the PM agent can have at most `ticket_limit`
+  open tickets in an initiative, with its analysis tickets. With no limit
+  on the initiative, the limit of the organization applies:
+  `ticket_limit` of `PUT /organizations/{org}/pm-agent`, 20 by default.
+  Imbi refuses each new ticket over the limit.
+
+  Only a person with `initiative:process` can change the cap, the
+  limits, and the Slack channel of the digest.
+- **Status digest (PRD I4):** after the daily pass of the PM agent, Imbi
+  posts a digest of each active initiative that has a `slack_channel` (a
+  channel ID, such as `C0123456789`). The digest has the progress, the
+  share of the starts in 7 days against the due share in each pool, the
+  blocked tickets and who must act on them, the flags, and the agent
+  cost. Imbi builds it from its own data, so it costs no model call.
+  imbi-slackbot posts it: set `IMBI_INTERNAL_SLACKBOT_URL` on imbi-api,
+  and invite the Imbi bot to the channel. Imbi logs a post that fails
+  and does not send it again.
 
 ## Labels
 

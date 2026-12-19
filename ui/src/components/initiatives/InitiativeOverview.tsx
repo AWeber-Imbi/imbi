@@ -62,7 +62,14 @@ export function InitiativeOverview({
     ['Status', <StatusOf key="status" status={initiative.status} />],
     ['Level', <LevelBadge key="level" level={initiative.level} />],
     ['Kind', initiative.kind === 'stream' ? 'Stream' : 'Bounded'],
-    ['Health', <HealthBadge health={initiative.health} key="health" />],
+    [
+      'Health',
+      <HealthBadge
+        capReached={initiative.cap_reached}
+        health={initiative.health}
+        key="health"
+      />,
+    ],
     ['Start', formatDate(initiative.start_date)],
     ['Target', formatDate(initiative.target_date)],
   ]

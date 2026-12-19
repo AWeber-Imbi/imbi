@@ -84,12 +84,27 @@ export function ChipsPicker({
   )
 }
 
-export function HealthBadge({ health }: { health: Initiative['health'] }) {
-  if (!health) return <span className="text-tertiary">—</span>
-  return health === 'at_risk' ? (
-    <StatusBadge status="warning">At risk</StatusBadge>
-  ) : (
-    <StatusBadge status="success">On track</StatusBadge>
+/** The health, and the flag of the spending cap (PRD H6). */
+export function HealthBadge({
+  capReached = false,
+  health,
+}: {
+  capReached?: boolean
+  health: Initiative['health']
+}) {
+  const cap = capReached && (
+    <StatusBadge status="danger">Cap reached</StatusBadge>
+  )
+  if (!health) return cap || <span className="text-tertiary">—</span>
+  return (
+    <span className="inline-flex gap-1">
+      {health === 'at_risk' ? (
+        <StatusBadge status="warning">At risk</StatusBadge>
+      ) : (
+        <StatusBadge status="success">On track</StatusBadge>
+      )}
+      {cap}
+    </span>
   )
 }
 

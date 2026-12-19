@@ -36,7 +36,9 @@ class PMProposalTestCase(test_pm_agent.PMAgentTestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
 
-    async def propose(self, *actions: Row, key: str = 'LEADS') -> Row:
+    async def propose(
+        self, *actions: Row, key: str = 'LEADS', cost: str | None = None
+    ) -> Row:
         """Wake the PM agent for the initiative, and send ``actions`` as
         the result of the claim, as imbi-pm. Return the proposal."""
         await self.ticket(initiative=key)
@@ -53,7 +55,11 @@ class PMProposalTestCase(test_pm_agent.PMAgentTestCase):
             self.assertEqual(claim['kind'], 'wake')
             response = await self.client.post(
                 f'{self.pm()}/claims/{claim["id"]}/done',
-                json={'summary': 'Plan', 'actions': list(actions)},
+                json={
+                    'summary': 'Plan',
+                    'actions': list(actions),
+                    'cost_usd': cost,
+                },
             )
             self.assertEqual(response.status_code, 204, response.text)
         finally:

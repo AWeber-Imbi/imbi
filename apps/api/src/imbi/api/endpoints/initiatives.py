@@ -25,11 +25,13 @@ from imbi.api import (
     initiatives,
     merge_checks,
     pm_claims,
+    pm_digest,
     pm_proposals,
     swarms,
     teams,
     tickets,
 )
+from imbi.api import settings as api_settings
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects
 from imbi.api.endpoints import teams as teams_api
@@ -48,6 +50,7 @@ from imbi.api.tickets import stages as ticket_stages
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, models
 from imbi.common import patch as json_patch
+from imbi.common.workflows.registry import slack as slack_step
 
 OrgId = organizations.MemberOrgId
 Row = initiatives.Row
@@ -77,6 +80,10 @@ FIELD_PERMISSIONS = {
     'stages': 'initiative:process',
     'record_only': 'initiative:process',
     'propose_only': 'initiative:process',
+    'spending_cap': 'initiative:process',
+    'ticket_limit': 'initiative:process',
+    # The digest holds ticket titles, the cost, and the blockers.
+    'slack_channel': 'initiative:process',
 }
 
 #: The fields that only a person can change: they say who approves.
@@ -87,6 +94,9 @@ _PERSON_FIELDS = {
     'stages': 'the stages',
     'record_only': 'the setting that only records',
     'propose_only': 'propose only',
+    'spending_cap': 'the spending cap',
+    'ticket_limit': 'the ticket limit',
+    'slack_channel': 'the Slack channel of the digest',
     # The PM agent reads the notes: text from an agent would go into
     # its prompt. The PM agent changes them by a proposal (ADR 0040).
     'notes': 'the notes',
@@ -314,6 +324,29 @@ class InitiativeWrite(pydantic.BaseModel):
         description='Each proposal of the PM agent for the initiative '
         'waits for a person, whatever the approval setting is.',
     )
+    spending_cap: decimal.Decimal | None = pydantic.Field(
+        default=None,
+        ge=0,
+        lt=10**8,
+        decimal_places=6,
+        description='The cap on the agent cost in US dollars, with the '
+        'cost of the PM agent. At the cap, Imbi refuses the agent work '
+        'that the PM agent proposes. ``null``: no cap.',
+    )
+    ticket_limit: int | None = pydantic.Field(
+        default=None,
+        ge=0,
+        le=1000,
+        description='The most open tickets that the PM agent made for '
+        'the initiative. ``null``: the limit of the PM agent of the org.',
+    )
+    slack_channel: str | None = pydantic.Field(
+        default=None,
+        pattern=slack_step.CHANNEL_ID.pattern,
+        description='The Slack channel ID, such as C0123456789, of the '
+        'daily status digest. Invite the Imbi bot to it. ``null``: no '
+        'digest.',
+    )
 
     @pydantic.field_validator('name')
     @classmethod
@@ -355,6 +388,8 @@ class Initiative(InitiativeWrite):
     open_tickets: int
     #: The cost of the agents that worked its tickets, in US dollars.
     cost_total: decimal.Decimal
+    #: The model cost of the PM agent for the initiative.
+    pm_cost: decimal.Decimal = decimal.Decimal(0)
     #: What the initiative waits on. Until each one is done, the PM agent
     #: makes no implementation tickets for it.
     depends_on: list[InitiativeRef]
@@ -381,6 +416,16 @@ class Initiative(InitiativeWrite):
                 datetime.datetime.now(datetime.UTC).date(),
             )
             else 'on_track'
+        )
+
+    @pydantic.computed_field  # type: ignore[prop-decorator]
+    @property
+    def cap_reached(self) -> bool:
+        """The agent cost and the cost of the PM agent are at the
+        spending cap: Imbi refuses the agent work that the PM agent
+        proposes (PRD H6)."""
+        return initiatives.cap_reached(
+            self.spending_cap, self.cost_total, self.pm_cost
         )
 
 
@@ -868,24 +913,14 @@ async def get_initiative_numbers(
         ),
         numbers.stages(org_id, tickets),
     )
-    pools: list[Row] = []
-    for pool in sorted({*by_day, *backlog.pools}):
-        found = by_day.get(pool, [])
-        starts = sum(day['starts'] for day in found)
-        total = sum(day['total'] for day in found)
-        due = backlog.due(pool).get(lane)
-        if not starts and due is None:
-            continue
-        pools.append(
-            {
-                'team': names.get(order.team_of(pool) or ''),
-                'kind': 'agents' if pool == order.AGENTS else 'team',
-                'starts': starts,
-                'actual_share': starts / total if total else None,
-                'due_share': due,
-                'by_day': found,
-            }
-        )
+    pools = [
+        {
+            **pool,
+            'team': names.get(order.team_of(pool['pool']) or ''),
+            'kind': 'agents' if pool['pool'] == order.AGENTS else 'team',
+        }
+        for pool in numbers.shares(by_day, backlog, lane)
+    ]
     first = order.since(days).date()
     return InitiativeNumbers.model_validate(
         {
@@ -1165,6 +1200,18 @@ class PMAgent(pydantic.BaseModel):
         description='Each proposal of the PM agent waits for a person, '
         'whatever the approval setting of the initiative is.',
     )
+    ticket_limit: int = pydantic.Field(
+        default=initiatives.DEFAULT_TICKET_LIMIT,
+        ge=0,
+        le=1000,
+        description='The most open tickets that the PM agent made for an '
+        'initiative with no limit of its own.',
+    )
+
+
+#: The settings of the PM agent that a change of needs
+#: ``initiative:process``.
+_PROCESS_SETTINGS = ('propose_only', 'ticket_limit')
 
 
 @pm_agent_router.get('')
@@ -1185,8 +1232,9 @@ async def set_pm_agent(
     Raises:
         403: The caller is not a person with ``initiative:weights``. The
             PM agent and its pause are limits on agents (ADR 0040). A
-            change of propose only also needs ``initiative:process``:
-            off, no person sees a proposal before Imbi applies it.
+            change of propose only or of the ticket limit also needs
+            ``initiative:process``: off, no person sees a proposal
+            before Imbi applies it.
 
     """
     if auth.user is None:
@@ -1197,24 +1245,30 @@ async def set_pm_agent(
     row = await initiatives.pm_agent(db, org_id)
     stored = PMAgent() if row is None else PMAgent.model_validate(row)
     may = tickets_api.holds(auth, 'initiative:process')
-    # A request without propose only keeps the stored value.
-    sent = 'propose_only' in data.model_fields_set
-    if sent and data.propose_only != stored.propose_only and not may:
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='A change of propose only needs initiative:process',
-        )
-    propose_only = await initiatives.set_pm_agent(
+    # A request without a setting keeps the stored value.
+    sent = data.model_fields_set & set(_PROCESS_SETTINGS)
+    for field in sorted(sent):
+        if getattr(data, field) != getattr(stored, field) and not may:
+            raise fastapi.HTTPException(
+                status_code=403,
+                detail=f'A change of {field} needs initiative:process',
+            )
+    # Without the permission, keep the values that are stored at the
+    # time of the write, not the values that were read.
+    kept = {
+        field: getattr(data, field) if field in sent and may else None
+        for field in _PROCESS_SETTINGS
+    }
+    found = await initiatives.set_pm_agent(
         db,
         org_id,
         data.enabled,
         data.paused,
-        # Without the permission, keep the value that is stored at the
-        # time of the write, not the value that was read.
-        data.propose_only if sent and may else None,
+        kept['propose_only'],
+        kept['ticket_limit'],
         auth.principal_name,
     )
-    return data.model_copy(update={'propose_only': propose_only})
+    return data.model_copy(update=found)
 
 
 class PMDocument(pydantic.BaseModel):
@@ -1341,12 +1395,15 @@ async def finish_pm_work(
     db: graph.Pool,
     store: tickets.Store,
     auth: PlanAuth,
+    background_tasks: fastapi.BackgroundTasks,
     data: typing.Annotated[PMResult | None, fastapi.Body()] = None,
 ) -> None:
     """Mark a claim of the PM agent done, with its proposal. Imbi refuses
     and records each action that the PM agent cannot take. It applies
     the others at once when the initiative has no approver and propose
-    only is off. Else the proposal waits for a person.
+    only is off. Else the proposal waits for a person. After the daily
+    pass, Imbi posts the status digest of each initiative to its Slack
+    channel (PRD I4).
 
     Raises:
         403: The caller does not have ``initiative:plan``.
@@ -1355,7 +1412,7 @@ async def finish_pm_work(
     """
     data = data or PMResult()
     try:
-        proposal = await pm_proposals.record(
+        done, proposal = await pm_proposals.record(
             db,
             org_id,
             claim_id,
@@ -1370,6 +1427,19 @@ async def finish_pm_work(
         ) from e
     if proposal is not None and proposal['status'] == 'applied':
         await pm_proposals.apply(db, store, org_slug, org_id, proposal)
+    if done.initiative_id is None:
+        background_tasks.add_task(_send_digests, db, org_id)
+
+
+async def _send_digests(db: graph.Graph, org_id: str) -> None:
+    """Post the status digests of the organization (PRD I4), after the
+    response."""
+    url = api_settings.get_internal_services().slackbot_url
+    if url:
+        found = await initiatives.with_digest(db, org_id)
+        await pm_digest.send(
+            db, org_id, url, await _responses(db, org_id, found)
+        )
 
 
 ProposalState = typing.Literal[
