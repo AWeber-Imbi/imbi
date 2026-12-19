@@ -482,6 +482,9 @@ class AgentTaskOrigin(pydantic.BaseModel):
         'swarm_run',
         'task_completed',
         'ticket_closed',
+        # A proposal of the PM agent made it (ADR 0040).
+        'pm_agent',
+        'pm_analysis',
     ]
     #: The email of the person, for a ``human`` origin.
     user: str | None = None

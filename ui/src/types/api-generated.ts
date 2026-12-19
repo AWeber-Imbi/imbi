@@ -17250,7 +17250,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "slack_message" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "slack_message" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed" | "pm_agent" | "pm_analysis";
             /** User */
             user?: string | null;
         } & {

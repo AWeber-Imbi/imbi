@@ -174,6 +174,11 @@ class ApplyTests(PMProposalTestCase):
                 (self.org,),
             )
             self.assertEqual(await cursor.fetchone(), (0,))
+        # The list and the hidden ticket show the origin of the PM agent.
+        listed = await self.get('')
+        self.assertIn('pm_agent', [t['origin']['kind'] for t in listed])
+        hidden = await self.get(analysis['ticket'])
+        self.assertEqual(hidden['origin']['kind'], 'pm_analysis')
 
     async def test_the_same_spec_version_makes_one_ticket(self) -> None:
         basis = {'document': 'doc-1', 'version': 2, 'part': 'Part 3'}
