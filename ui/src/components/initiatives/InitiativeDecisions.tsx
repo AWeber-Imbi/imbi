@@ -23,6 +23,7 @@ import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
+import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Initiative, InitiativeProposal, ProposalAction } from '@/types'
 
@@ -252,7 +253,9 @@ function Decision({ proposal: p }: { proposal: InitiativeProposal }) {
       <span>
         Proposed <RelativeTime value={p.created_at} />
       </span>
-      <span>{p.actions.length} actions</span>
+      <span>
+        {plural(p.actions.length, { one: '# action', other: '# actions' })}
+      </span>
       {p.cost_usd != null && <span>${Number(p.cost_usd).toFixed(2)}</span>}
       {p.status === 'pending' ? (
         <span>Waits for a decision</span>
@@ -281,16 +284,24 @@ function useMayDecide(initiative: Initiative, orgSlug: string) {
   return held ? held.toLowerCase() === user?.email?.toLowerCase() : canProcess
 }
 
-const text = (v: unknown) =>
-  v == null || v === '' ? '' : typeof v === 'string' ? v : JSON.stringify(v)
+const text = (v: unknown): string =>
+  v == null || v === ''
+    ? ''
+    : typeof v === 'string'
+      ? v
+      : Array.isArray(v)
+        ? v.map(text).join(', ')
+        : JSON.stringify(v)
 
 function ActionBody({
-  action: { action: sent, changes, reason, state, ticket },
+  action: { action: sent, changes, reason, state, ticket: made },
   orgSlug,
 }: {
   action: ProposalAction
   orgSlug: string
 }) {
+  // A pending change names its ticket only in what the PM agent sent.
+  const ticket = made || text(sent.ticket)
   const spec = [
     text(sent.document),
     sent.version ? `v${text(sent.version)}` : '',

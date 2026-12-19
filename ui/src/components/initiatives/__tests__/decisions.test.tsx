@@ -123,6 +123,37 @@ describe('InitiativeDecisions', () => {
     expect(screen.queryByLabelText('Clear action 1')).toBeNull()
   })
 
+  it('shows the ticket and the new values of a pending change', async () => {
+    vi.mocked(listInitiativeProposals).mockResolvedValue({
+      proposals: [
+        {
+          ...proposal,
+          actions: [
+            {
+              action: {
+                action: 'change_ticket',
+                reason: 'Clearer.',
+                ticket: 'LEADS-9',
+                title: 'New title',
+              },
+              reason: null,
+              state: 'pending',
+              ticket: null,
+            },
+          ],
+        },
+      ],
+    })
+    render(
+      <InitiativeDecisions initiative={leads()} open="p1" orgSlug="acme" />,
+    )
+    expect(
+      await screen.findByRole('link', { name: 'LEADS-9' }),
+    ).toHaveAttribute('href', '/tickets/acme/LEADS-9')
+    expect(screen.getByText('New title')).toBeInTheDocument()
+    expect(screen.getByText('1 action')).toBeInTheDocument()
+  })
+
   it('needs initiative:process when nobody has the role', async () => {
     render(
       <InitiativeDecisions initiative={leads()} open="p1" orgSlug="acme" />,
