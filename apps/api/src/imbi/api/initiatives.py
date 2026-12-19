@@ -6,6 +6,7 @@ same transaction.
 """
 
 import datetime
+import decimal
 import typing
 import uuid
 from collections import abc
@@ -19,6 +20,22 @@ from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, relational
 
 type Row = dict[str, typing.Any]
+
+#: The most open tickets of the PM agent in an initiative when neither
+#: the initiative nor the organization sets a limit (PRD H7).
+DEFAULT_TICKET_LIMIT = 20
+
+
+def cap_reached(
+    spending_cap: decimal.Decimal | None,
+    cost_total: decimal.Decimal,
+    pm_cost: decimal.Decimal,
+) -> bool:
+    """The agent cost and the cost of the PM agent are at the spending
+    cap (PRD H6). No cap: never."""
+    return spending_cap is not None and cost_total + pm_cost >= spending_cap
+
+
 type Conn = psycopg.AsyncConnection[typing.Any]
 
 
@@ -103,6 +120,18 @@ async def list_all(db: graph.Graph, org_id: str) -> list[Row]:
     return await _all(
         db,
         _SELECT + ' WHERE i.organization_id = %s ORDER BY i.name, i.key',
+        (org_id,),
+    )
+
+
+async def with_digest(db: graph.Graph, org_id: str) -> list[Row]:
+    """Return the active initiatives of the organization with a Slack
+    channel for the status digest (PRD I4)."""
+    return await _all(
+        db,
+        _SELECT + ' WHERE i.organization_id = %s'
+        " AND i.status = 'active' AND i.slack_channel IS NOT NULL"
+        ' ORDER BY i.name, i.key',
         (org_id,),
     )
 
@@ -608,7 +637,7 @@ async def set_pm_agent(
             ' paused, propose_only, ticket_limit, updated_by)'
             ' VALUES (%(org)s, %(enabled)s, %(paused)s,'
             ' COALESCE(%(propose_only)s, TRUE),'
-            ' COALESCE(%(ticket_limit)s, 20), %(by)s)'
+            ' COALESCE(%(ticket_limit)s, %(default_limit)s), %(by)s)'
             ' ON CONFLICT (organization_id)'
             ' DO UPDATE SET enabled = excluded.enabled,'
             ' paused = excluded.paused, propose_only ='
@@ -623,6 +652,7 @@ async def set_pm_agent(
                 'paused': paused,
                 'propose_only': propose_only,
                 'ticket_limit': ticket_limit,
+                'default_limit': DEFAULT_TICKET_LIMIT,
                 'by': by,
             },
         )

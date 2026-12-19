@@ -56,6 +56,40 @@ async def starts_by_day(
     return found
 
 
+async def starts_by_initiative(
+    conn: typing.Any, organization_id: str, days: int
+) -> dict[uuid.UUID, dict[str, list[Row]]]:
+    """:func:`starts_by_day` for each initiative with a start, in one
+    read."""
+    totals: dict[str, dict[typing.Any, int]] = {}
+    starts: dict[uuid.UUID, dict[tuple[str, typing.Any], int]] = {}
+    for row in await _all(
+        conn,
+        "SELECT pool, (started_at AT TIME ZONE 'UTC')::date AS day,"
+        ' initiative_id, count(*) AS starts FROM tickets.starts'
+        ' WHERE organization_id = %s AND started_at >= %s'
+        ' GROUP BY 1, 2, 3',
+        organization_id,
+        order.since(days),
+    ):
+        days_of = totals.setdefault(row['pool'], {})
+        days_of[row['day']] = days_of.get(row['day'], 0) + row['starts']
+        if row['initiative_id'] is not None:
+            starts.setdefault(row['initiative_id'], {})[
+                row['pool'], row['day']
+            ] = row['starts']
+    return {
+        initiative: {
+            pool: [
+                {'day': day, 'total': total, 'starts': got.get((pool, day), 0)}
+                for day, total in sorted(days_of.items())
+            ]
+            for pool, days_of in sorted(totals.items())
+        }
+        for initiative, got in starts.items()
+    }
+
+
 def shares(
     by_day: dict[str, list[Row]], backlog: order.Backlog, lane: str
 ) -> list[Row]:

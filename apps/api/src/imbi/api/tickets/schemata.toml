@@ -1356,7 +1356,8 @@ pass_claimed_at = "TIMESTAMP WITH TIME ZONE"
 # new organization.
 propose_only = "BOOLEAN NOT NULL DEFAULT TRUE"
 # The most open tickets of the PM agent for each initiative (PRD H7),
-# when the initiative has no limit of its own.
+# when the initiative has no limit of its own. The default is
+# `imbi.api.initiatives.DEFAULT_TICKET_LIMIT`.
 ticket_limit = "INTEGER NOT NULL DEFAULT 20"
 
 [tables.primary_key]

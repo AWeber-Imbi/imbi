@@ -294,7 +294,11 @@ def _refusal(
     implements = new.action == 'create_ticket'
     if (implements or agent_work) and initiative['waits_on']:
         return WAITS_ON
-    if agent_work and initiative['cap_reached']:
+    if agent_work and initiatives.cap_reached(
+        initiative['spending_cap'],
+        initiative['cost_total'],
+        initiative['pm_cost'],
+    ):
         return CAP_REACHED
     if isinstance(new, NewTicket):
         if initiative['room'] <= 0:
@@ -309,12 +313,10 @@ _INITIATIVE: typing.LiteralString = (
     ' EXISTS (SELECT 1 FROM tickets.initiative_dependencies AS d'
     ' JOIN tickets.initiatives AS o ON o.id = d.depends_on_id'
     " WHERE d.initiative_id = i.id AND o.status = 'active') AS waits_on,"
-    ' coalesce(i.spending_cap <= i.pm_cost + (SELECT'
-    ' coalesce(sum(t.cost_total), 0) FROM tickets.tickets AS t'
-    ' WHERE t.organization_id = i.organization_id'
-    ' AND t.initiative_id = i.id), FALSE) AS cap_reached,'
-    # 20: the default of ``pm_agents.ticket_limit``.
-    ' coalesce(i.ticket_limit, p.ticket_limit, 20) - (SELECT count(*)'
+    ' i.spending_cap, i.pm_cost, (SELECT coalesce(sum(t.cost_total), 0)'
+    ' FROM tickets.tickets AS t WHERE t.organization_id = i.organization_id'
+    ' AND t.initiative_id = i.id) AS cost_total,'
+    ' coalesce(i.ticket_limit, p.ticket_limit, %s) - (SELECT count(*)'
     ' FROM tickets.tickets AS t WHERE t.organization_id = i.organization_id'
     " AND t.initiative_id = i.id AND t.status <> 'closed'"
     " AND t.origin_kind IN ('pm_agent', 'pm_analysis')) AS room"
@@ -330,7 +332,10 @@ async def _initiative(
     if initiative_id is None:
         return None
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
-        await cursor.execute(_INITIATIVE, (org_id, initiative_id))
+        await cursor.execute(
+            _INITIATIVE,
+            (initiatives.DEFAULT_TICKET_LIMIT, org_id, initiative_id),
+        )
         return await cursor.fetchone()
 
 

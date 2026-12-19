@@ -424,9 +424,8 @@ class Initiative(InitiativeWrite):
         """The agent cost and the cost of the PM agent are at the
         spending cap: Imbi refuses the agent work that the PM agent
         proposes (PRD H6)."""
-        return (
-            self.spending_cap is not None
-            and self.cost_total + self.pm_cost >= self.spending_cap
+        return initiatives.cap_reached(
+            self.spending_cap, self.cost_total, self.pm_cost
         )
 
 
@@ -1202,7 +1201,7 @@ class PMAgent(pydantic.BaseModel):
         'whatever the approval setting of the initiative is.',
     )
     ticket_limit: int = pydantic.Field(
-        default=20,
+        default=initiatives.DEFAULT_TICKET_LIMIT,
         ge=0,
         le=1000,
         description='The most open tickets that the PM agent made for an '
@@ -1429,14 +1428,17 @@ async def finish_pm_work(
     if proposal is not None and proposal['status'] == 'applied':
         await pm_proposals.apply(db, store, org_slug, org_id, proposal)
     if done.initiative_id is None:
-        background_tasks.add_task(
-            pm_digest.send,
-            db,
-            org_id,
-            await _responses(
-                db, org_id, await initiatives.list_all(db, org_id)
-            ),
-            api_settings.get_internal_services().slackbot_url,
+        background_tasks.add_task(_send_digests, db, org_id)
+
+
+async def _send_digests(db: graph.Graph, org_id: str) -> None:
+    """Post the status digests of the organization (PRD I4), after the
+    response."""
+    url = api_settings.get_internal_services().slackbot_url
+    if url:
+        found = await initiatives.with_digest(db, org_id)
+        await pm_digest.send(
+            db, org_id, url, await _responses(db, org_id, found)
         )
 
 

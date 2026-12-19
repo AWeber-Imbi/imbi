@@ -119,9 +119,10 @@ class DigestTests(test_pm_proposals.PMProposalTestCase):
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        self.post = mock.AsyncMock(return_value=None)
+        # A fake imbi-slackbot.
+        self.post = mock.AsyncMock(return_value={'channel': 'C0123456789'})
         for target, value in (
-            ('imbi.api.pm_digest._post', self.post),
+            ('imbi.api.slackbot.call', self.post),
             (
                 'imbi.api.settings.get_internal_services',
                 mock.Mock(
@@ -154,8 +155,10 @@ class DigestTests(test_pm_proposals.PMProposalTestCase):
         self.assertTrue(await self.pass_done())
         # SEARCH has no channel: no post.
         self.post.assert_awaited_once()
-        url, post = self.post.await_args.args
+        url, path, post = self.post.await_args.args
         self.assertEqual(url, 'http://slackbot')
+        self.assertEqual(path, slack_messages.POST_PATH)
+        self.assertEqual(self.post.await_args.kwargs, {'posts': True})
         self.assertIsInstance(post, slack_messages.PostRequest)
         self.assertEqual(post.channel, 'C0123456789')
         self.assertIn('*Status of LEADS: ', post.text)
