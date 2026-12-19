@@ -32,25 +32,29 @@ import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
 import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
-import { formatDateTime } from '@/lib/formatDate'
+import { absTime } from '@/lib/formatDate'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 
 import { AdminSection } from './AdminSection'
 import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
+import { DayChips } from './scheduled-jobs/DayChips'
 import { ScheduledJobDetail } from './scheduled-jobs/ScheduledJobDetail'
 import { ScheduledJobForm } from './scheduled-jobs/ScheduledJobForm'
 import {
   isFailing,
   jobDisplayState,
   jobKey,
+  nextRunLabel,
   ownOrg,
   parseJobKey,
   STATE_LABELS,
   targetSummary,
   taskPermissions,
+  triggerDays,
   triggerSummary,
 } from './scheduled-jobs/scheduledJobs'
 import { RecentRuns, StatePill } from './scheduled-jobs/StatePill'
+import { useMinuteClock } from './scheduled-jobs/useMinuteClock'
 
 type Filter = 'all' | 'failing' | 'paused' | 'system'
 
@@ -119,6 +123,7 @@ function ScheduledJobsList() {
   )
   const [search, setSearch] = useUrlSearch()
   const [hidden, setHidden] = useHiddenColumns('schedules', ['calls'])
+  const now = useMinuteClock()
 
   // A platform admin also sees the system jobs, which have no organization.
   const listFilter = user?.is_admin
@@ -269,12 +274,26 @@ function ScheduledJobsList() {
                 facetOf('schedule', 'Schedule'),
               ),
               key: 'schedule',
-              render: (t) => (
-                <div>
-                  {triggerSummary(t.trigger)}
-                  <div className="text-tertiary text-xs">{t.timezone}</div>
-                </div>
-              ),
+              render: (t) => {
+                const days = triggerDays(t.trigger)
+                return (
+                  <div>
+                    <span
+                      title={
+                        t.trigger.kind === 'cron'
+                          ? t.trigger.expression
+                          : undefined
+                      }
+                    >
+                      {triggerSummary(t.trigger)}
+                    </span>
+                    <div className="text-tertiary mt-0.5 flex items-center gap-2 text-xs">
+                      {days && <DayChips days={days} />}
+                      {t.timezone}
+                    </div>
+                  </div>
+                )
+              },
             },
             {
               ...header('calls', 'Calls', facetOf('calls', 'Method')),
@@ -284,12 +303,20 @@ function ScheduledJobsList() {
             },
             {
               ...header('next', 'Next run'),
-              render: (t) =>
-                t.enabled ? (
-                  formatDateTime(t.next_run_at)
+              render: (t) => {
+                if (!t.enabled) {
+                  return <span className="text-tertiary">Paused</span>
+                }
+                const next = nextRunLabel(t.next_run_at, now)
+                return next ? (
+                  <div title={absTime(t.next_run_at!)}>
+                    <div className="whitespace-nowrap">{next.when}</div>
+                    <div className="text-tertiary text-xs">{next.until}</div>
+                  </div>
                 ) : (
-                  <span className="text-tertiary">Paused</span>
-                ),
+                  '—'
+                )
+              },
             },
             {
               ...header('last', 'Last run', facetOf('last', 'Last run')),

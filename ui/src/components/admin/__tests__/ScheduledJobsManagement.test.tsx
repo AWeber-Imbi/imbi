@@ -216,7 +216,7 @@ describe('ScheduledJobsManagement list', () => {
     )
     expect(screen.getByText('system')).toBeInTheDocument()
     expect(screen.getByText('Every 6 hours')).toBeInTheDocument()
-    expect(screen.getByText('Weekdays at 02:00')).toBeInTheDocument()
+    expect(screen.getByText('Weekdays at 2 AM')).toBeInTheDocument()
     await waitFor(() =>
       expect(screen.getAllByText('Already running').length).toBeGreaterThan(0),
     )

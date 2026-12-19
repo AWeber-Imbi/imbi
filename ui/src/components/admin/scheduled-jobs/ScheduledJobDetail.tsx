@@ -31,21 +31,25 @@ import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
 import { useUrlParam } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
-import { formatDateTime } from '@/lib/formatDate'
+import { absTime, formatDateTime } from '@/lib/formatDate'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 
 import { AttemptList } from '../MaintenanceActivityLog'
+import { DayChips } from './DayChips'
 import {
   CODE_BLOCK,
   jobDisplayState,
   jobKey,
   maintenanceRunId,
+  nextRunText,
   NO_PERMISSIONS,
   runDisplayState,
   taskPermissions,
+  triggerDays,
   triggerSummary,
 } from './scheduledJobs'
 import { StatePill } from './StatePill'
+import { useMinuteClock } from './useMinuteClock'
 
 const HISTORY_LIMIT = 50
 
@@ -61,6 +65,7 @@ export function ScheduledJobDetail({
   const { user } = useAuth()
   const queryClient = useQueryClient()
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const now = useMinuteClock()
 
   const taskQuery = useQuery({
     queryFn: ({ signal }) => getScheduledTask(slug, orgSlug, signal),
@@ -154,7 +159,11 @@ export function ScheduledJobDetail({
                 </span>
                 <span>
                   Next:{' '}
-                  {task.enabled ? formatDateTime(task.next_run_at) : 'paused'}
+                  {task.enabled ? (
+                    <NextRun at={task.next_run_at} now={now} />
+                  ) : (
+                    'paused'
+                  )}
                 </span>
                 {state && <StatePill state={state} />}
               </div>
@@ -232,7 +241,7 @@ export function ScheduledJobDetail({
           </TabsContent>
         )}
         <TabsContent value="definition">
-          <Definition task={task} />
+          <Definition now={now} task={task} />
         </TabsContent>
         <TabsContent value="dry-run">
           <DryRunPanel orgSlug={orgSlug} slug={slug} />
@@ -274,8 +283,9 @@ function Box({ children, title }: { children: ReactNode; title: string }) {
   )
 }
 
-function Definition({ task }: { task: ScheduledTask }) {
+function Definition({ now, task }: { now: number; task: ScheduledTask }) {
   const exec = task.execution
+  const days = triggerDays(task.trigger)
   const rows = (items: [string, ReactNode][]) => (
     <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
       {items.map(([k, v]) => (
@@ -299,10 +309,22 @@ function Definition({ task }: { task: ScheduledTask }) {
                 ] as [string, ReactNode],
               ]
             : []),
+          ...(days
+            ? [
+                ['Days', <DayChips days={days} key="d" />] as [
+                  string,
+                  ReactNode,
+                ],
+              ]
+            : []),
           ['Timezone', task.timezone],
           [
             'Next run',
-            task.enabled ? formatDateTime(task.next_run_at) : 'Paused',
+            task.enabled ? (
+              <NextRun at={task.next_run_at} key="n" now={now} />
+            ) : (
+              'Paused'
+            ),
           ],
           ['Last run', formatDateTime(task.last_run_at)],
         ])}
@@ -377,6 +399,13 @@ function DryRunPanel({ orgSlug, slug }: { orgSlug: string; slug: string }) {
           : ''}
       </p>
     </div>
+  )
+}
+
+// The next run, relative to now, with the full timestamp on hover.
+function NextRun({ at, now }: { at: null | string; now: number }) {
+  return (
+    <span title={at ? absTime(at) : undefined}>{nextRunText(at, now)}</span>
   )
 }
 
