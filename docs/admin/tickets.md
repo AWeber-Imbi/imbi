@@ -994,8 +994,8 @@ itself.
   `ticket_limit` of `PUT /organizations/{org}/pm-agent`, 20 by default.
   Imbi refuses each new ticket over the limit.
 
-  Only a person with `initiative:process` can change the cap and the
-  limits.
+  Only a person with `initiative:process` can change the cap, the
+  limits, and the Slack channel of the digest.
 - **Status digest (PRD I4):** after the daily pass of the PM agent, Imbi
   posts a digest of each active initiative that has a `slack_channel` (a
   channel ID, such as `C0123456789`). The digest has the progress, the

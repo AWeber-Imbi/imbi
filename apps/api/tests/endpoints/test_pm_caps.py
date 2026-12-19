@@ -52,6 +52,26 @@ class CapTests(test_pm_proposals.PMProposalTestCase):
         response = await self.patch('LEADS', spending_cap='10')
         self.assertEqual(response.status_code, 403, response.text)
 
+    async def test_only_a_person_with_process_sets_the_channel(
+        self,
+    ) -> None:
+        self.permissions -= {'initiative:process'}
+        response = await self.patch('LEADS', slack_channel='C0123456789')
+        self.assertEqual(response.status_code, 403, response.text)
+        self.permissions |= {'initiative:process'}
+        response = await self.patch('LEADS', slack_channel='C0123456789')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((await self.read())['slack_channel'], 'C0123456789')
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.robot
+        try:
+            response = await self.patch('LEADS', slack_channel='C9999999999')
+        finally:
+            overrides[permissions.get_current_user] = self.person
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('person', response.json()['detail'])
+        self.assertEqual((await self.read())['slack_channel'], 'C0123456789')
+
     async def test_the_ticket_limit_refuses_a_create(self) -> None:
         response = await self.patch('LEADS', ticket_limit=1)
         self.assertEqual(response.status_code, 200, response.text)

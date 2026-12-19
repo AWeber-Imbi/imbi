@@ -82,6 +82,8 @@ FIELD_PERMISSIONS = {
     'propose_only': 'initiative:process',
     'spending_cap': 'initiative:process',
     'ticket_limit': 'initiative:process',
+    # The digest holds ticket titles, the cost, and the blockers.
+    'slack_channel': 'initiative:process',
 }
 
 #: The fields that only a person can change: they say who approves.
@@ -94,6 +96,7 @@ _PERSON_FIELDS = {
     'propose_only': 'propose only',
     'spending_cap': 'the spending cap',
     'ticket_limit': 'the ticket limit',
+    'slack_channel': 'the Slack channel of the digest',
     # The PM agent reads the notes: text from an agent would go into
     # its prompt. The PM agent changes them by a proposal (ADR 0040).
     'notes': 'the notes',
