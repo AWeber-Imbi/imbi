@@ -17,6 +17,7 @@ import type { Initiative, PatchOperation } from '@/types'
 
 import {
   initiativePath,
+  isTicketLimit,
   PROPOSE_ONLY,
   useInitiativeMutation,
   useInitiatives,
@@ -135,8 +136,10 @@ function PMLimits({
   const [before, setBefore] = useState(() => limitsOf(initiative))
   const [draft, setDraft] = useState(before)
   const invalid =
-    !/^(\d+(\.\d+)?)?$/.test(draft.spending_cap.trim()) ||
-    !/^\d*$/.test(draft.ticket_limit.trim())
+    // The API takes a cap below 10^8 with at most 6 decimal places.
+    !/^(\d{1,8}(\.\d{1,6})?)?$/.test(draft.spending_cap.trim()) ||
+    (draft.ticket_limit.trim() !== '' &&
+      !isTicketLimit(draft.ticket_limit.trim()))
   const id = useId()
   const save = useInitiativeMutation(orgSlug, (operations: PatchOperation[]) =>
     patchInitiative(orgSlug, initiative.key, operations),
@@ -205,7 +208,8 @@ function PMLimits({
       </div>
       {invalid && (
         <p className="text-danger text-xs" role="alert">
-          The cap is a number of dollars, and the limit a whole number. Leave a
+          The cap is a number of dollars below 100,000,000, with at most 6
+          decimal places. The limit is a whole number from 0 to 1000. Leave a
           field blank for none.
         </p>
       )}

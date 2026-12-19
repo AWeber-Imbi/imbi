@@ -286,6 +286,19 @@ describe('InitiativeSettings', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('whole number')
     expect(screen.getByRole('button', { name: 'Save PM agent' })).toBeDisabled()
   })
+
+  it.each([
+    ['Ticket limit', '1001'],
+    ['Spending cap', '1.1234567'],
+    ['Spending cap', '100000000'],
+  ])('refuses a %s of %s that the API refuses', (label, value) => {
+    held.permissions.add('initiative:process')
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${label}`)), {
+      target: { value },
+    })
+    expect(screen.getByRole('button', { name: 'Save PM agent' })).toBeDisabled()
+  })
 })
 
 describe('StatusActions', () => {

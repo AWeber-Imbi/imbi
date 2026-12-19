@@ -20,6 +20,10 @@ export const LEVELS: readonly Level[] = ['low', 'medium', 'high']
 /** The label of the propose only setting, of an initiative and the org. */
 export const PROPOSE_ONLY = 'Propose only: each proposal waits for a person'
 
+/** A ticket limit the API takes: a whole number from 0 to 1000. */
+export const isTicketLimit = (text: string) =>
+  /^\d{1,4}$/.test(text) && Number(text) <= 1000
+
 /** The label of an enum value: `at_risk` is "At risk". */
 export const labelOf = (value: string) =>
   (value[0].toUpperCase() + value.slice(1)).replace(/_/g, ' ')

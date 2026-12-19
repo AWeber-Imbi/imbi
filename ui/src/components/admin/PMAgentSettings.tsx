@@ -3,7 +3,10 @@ import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { getPmAgent, setPmAgent } from '@/api/endpoints'
-import { PROPOSE_ONLY } from '@/components/initiatives/initiativeData'
+import {
+  isTicketLimit,
+  PROPOSE_ONLY,
+} from '@/components/initiatives/initiativeData'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -114,7 +117,7 @@ function Form({ orgSlug, saved }: { orgSlug: string; saved: PMAgent }) {
         <Alert variant="danger">{extractApiErrorDetail(save.error)}</Alert>
       )}
       <Button
-        disabled={disabled || !changed || !limit.trim()}
+        disabled={disabled || !changed || !isTicketLimit(limit.trim())}
         onClick={() => save.mutate(next)}
         type="button"
       >
