@@ -483,17 +483,16 @@ async def list_for(
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            'SELECT * FROM tickets.initiative_proposals'
+            'SELECT * FROM tickets.initiative_proposals'  # noqa: S608
             ' WHERE organization_id = %s AND initiative_id = %s'
             ' AND (created_at, id) < (%s, %s)'
-            ' AND (%s::text IS NULL OR status = %s)'
-            ' ORDER BY created_at DESC, id DESC LIMIT %s',
+            + (' AND status = %s' if status else '')
+            + ' ORDER BY created_at DESC, id DESC LIMIT %s',
             (
                 org_id,
                 initiative_id,
                 *(before or initiatives.NEWEST),
-                status,
-                status,
+                *([status] if status else []),
                 limit,
             ),
         )

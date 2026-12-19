@@ -17,6 +17,9 @@ export type Level = Initiative['level']
 
 export const LEVELS: readonly Level[] = ['low', 'medium', 'high']
 
+/** The label of the propose only setting, of an initiative and the org. */
+export const PROPOSE_ONLY = 'Propose only: each proposal waits for a person'
+
 /** The label of an enum value: `at_risk` is "At risk". */
 export const labelOf = (value: string) =>
   (value[0].toUpperCase() + value.slice(1)).replace(/_/g, ' ')

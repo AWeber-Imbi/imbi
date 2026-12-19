@@ -17,6 +17,7 @@ import type { Initiative, PatchOperation } from '@/types'
 
 import {
   initiativePath,
+  PROPOSE_ONLY,
   useInitiativeMutation,
   useInitiatives,
 } from './initiativeData'
@@ -66,12 +67,7 @@ export function InitiativeSettings({
         />
       </Card>
       <WaitsOn initiative={initiative} orgSlug={orgSlug} />
-      <PMLimits
-        initiative={saved}
-        key={saved.updated_at}
-        onSaved={setSaved}
-        orgSlug={orgSlug}
-      />
+      <PMLimits initiative={initiative} orgSlug={orgSlug} />
     </div>
   )
 }
@@ -127,15 +123,15 @@ const limitsOf = (i: Initiative) => ({
  * `initiative:process`, as the process does. */
 function PMLimits({
   initiative,
-  onSaved,
   orgSlug,
 }: {
   initiative: Initiative
-  onSaved: (next: Initiative) => void
   orgSlug: string
 }) {
   const canProcess = useHasPermission('initiative:process', orgSlug)
-  const [before] = useState(() => limitsOf(initiative))
+  // No remount after a save: the page refreshes `initiative`, so the
+  // draft equals it again, and the other card keeps its edits.
+  const before = limitsOf(initiative)
   const [draft, setDraft] = useState(before)
   const id = useId()
   const save = useInitiativeMutation(orgSlug, (operations: PatchOperation[]) =>
@@ -183,7 +179,7 @@ function PMLimits({
           onCheckedChange={(on) => setDraft({ ...draft, propose_only: on })}
         />
         <label className="text-primary text-sm" htmlFor={id}>
-          Propose only: each proposal waits for a person
+          {PROPOSE_ONLY}
         </label>
       </div>
       <div className="grid grid-cols-3 gap-3">
@@ -207,7 +203,7 @@ function PMLimits({
         <Button
           className="self-end"
           disabled={!operations.length || save.isPending}
-          onClick={() => save.mutate(operations, { onSuccess: onSaved })}
+          onClick={() => save.mutate(operations)}
           type="button"
         >
           {save.isPending ? 'Saving…' : 'Save PM agent'}

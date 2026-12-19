@@ -11164,7 +11164,8 @@ export interface paths {
          * List Initiative Proposals
          * @description Return the proposals of the PM agent for the initiative, newest
          *     first: its decision log. ``status`` keeps the proposals with that
-         *     status. The ``Link`` header has the next page.
+         *     status. ``may_decide`` says whether the caller can decide a pending
+         *     proposal. The ``Link`` header has the next page.
          *
          *     Raises:
          *         400: The cursor is not valid.
@@ -22089,6 +22090,12 @@ export interface components {
             created_at: string;
             /** Decided At */
             decided_at: string | null;
+            /**
+             * May Decide
+             * @description Whether the caller can accept or reject it now.
+             * @default false
+             */
+            may_decide: boolean;
         };
         /** InitiativeRef */
         InitiativeRef: {

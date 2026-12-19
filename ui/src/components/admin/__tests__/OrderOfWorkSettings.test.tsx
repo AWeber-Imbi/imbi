@@ -10,7 +10,12 @@ const held = vi.hoisted(() => ({ weights: true }))
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
-  getPmAgent: vi.fn().mockResolvedValue({ enabled: false, paused: false }),
+  getPmAgent: vi.fn().mockResolvedValue({
+    enabled: false,
+    paused: false,
+    propose_only: true,
+    ticket_limit: 20,
+  }),
   setPmAgent: vi.fn(),
   updateOrganization: vi.fn(),
 }))
@@ -75,6 +80,8 @@ describe('OrderOfWorkSettings', () => {
       expect(setPmAgent).toHaveBeenCalledWith('acme', {
         enabled: false,
         paused: true,
+        propose_only: true,
+        ticket_limit: 20,
       }),
     )
   })
@@ -88,8 +95,18 @@ describe('OrderOfWorkSettings', () => {
       expect(setPmAgent).toHaveBeenCalledWith('acme', {
         enabled: true,
         paused: false,
+        propose_only: true,
+        ticket_limit: 20,
       }),
     )
+  })
+
+  it('refuses a blank ticket limit', async () => {
+    render(<OrderOfWorkSettings />)
+    fireEvent.change(await screen.findByLabelText('Ticket limit'), {
+      target: { value: '' },
+    })
+    expect(screen.getByRole('button', { name: 'Save PM agent' })).toBeDisabled()
   })
 
   it('locks the weights without initiative:weights', () => {

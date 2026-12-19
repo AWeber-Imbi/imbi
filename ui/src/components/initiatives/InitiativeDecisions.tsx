@@ -2,13 +2,19 @@ import { useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
-import { useInfiniteQuery } from '@tanstack/react-query'
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { toast } from 'sonner'
 
 import {
   acceptInitiativeProposal,
   listInitiativeProposals,
   rejectInitiativeProposal,
 } from '@/api/endpoints'
+import { formatMoney } from '@/components/agents/agentDraft'
 import { ticketsPath } from '@/components/agents/agentsNav'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -20,18 +26,13 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
-import { useAuth } from '@/hooks/useAuth'
-import { useHasPermission } from '@/hooks/useHasPermission'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
+import { extractApiErrorDetail } from '@/lib/apiError'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Initiative, InitiativeProposal, ProposalAction } from '@/types'
 
-import {
-  initiativePath,
-  labelOf,
-  useInitiativeMutation,
-} from './initiativeData'
+import { initiativePath, labelOf } from './initiativeData'
 
 type Status = InitiativeProposal['status']
 
@@ -61,6 +62,7 @@ const FIELDS = [
   ['prerequisites', 'Prerequisites'],
   ['after', 'After'],
   ['level', 'Level'],
+  ['reason', 'Reason'],
 ] as const
 
 /** The decision log of the PM agent, and the approval of each pending
@@ -95,7 +97,6 @@ export function InitiativeDecisions({
         status ?? 'all',
       ),
     })
-  const mayDecide = useMayDecide(initiative, orgSlug)
   if (error)
     return <ErrorBanner error={error} title="Failed to load the proposals" />
   const proposals = data?.pages.flatMap((p) => p.proposals) ?? []
@@ -142,7 +143,7 @@ export function InitiativeDecisions({
             </Link>
             <Decision proposal={p} />
             {isOpen &&
-              (p.status === 'pending' && mayDecide ? (
+              (p.may_decide ? (
                 <Approval
                   initiative={initiative}
                   orgSlug={orgSlug}
@@ -165,6 +166,66 @@ export function InitiativeDecisions({
           {isFetchingNextPage ? 'Loading…' : 'Load more'}
         </Button>
       )}
+    </div>
+  )
+}
+
+function ActionBody({
+  action: { action: sent, changes, reason, state, ticket: made },
+  orgSlug,
+}: {
+  action: ProposalAction
+  orgSlug: string
+}) {
+  // A pending change names its ticket only in what the PM agent sent.
+  const ticket = made || text(sent.ticket)
+  const spec = [
+    text(sent.document),
+    sent.version ? `v${text(sent.version)}` : '',
+    text(sent.part),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-primary font-medium">
+          {labelOf(text(sent.action))}
+        </span>
+        <StatusBadge status={ACTION_KIND[state]}>
+          {state === 'recommended' ? 'Recommendation' : labelOf(state)}
+        </StatusBadge>
+        {ticket && (
+          <Link
+            className="text-action font-mono text-xs hover:underline"
+            to={ticketsPath(orgSlug, ticket)}
+          >
+            {ticket}
+          </Link>
+        )}
+      </div>
+      <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[13px]">
+        {FIELDS.filter(([f]) => text(sent[f])).map(([f, label]) => (
+          <Field key={f} label={label} value={text(sent[f])} />
+        ))}
+        {spec && <Field label="Basis" value={spec} />}
+        {Object.entries(changes ?? {}).map(([f, c]) => {
+          const { from, to } = (c ?? {}) as { from?: unknown; to?: unknown }
+          return (
+            <Field
+              key={f}
+              label={labelOf(f)}
+              value={`${text(from) || '—'} → ${text(to) || '—'}`}
+            />
+          )
+        })}
+      </dl>
+      {text(sent.description) && (
+        <p className="text-secondary text-[13px] whitespace-pre-wrap">
+          {text(sent.description)}
+        </p>
+      )}
+      {reason && <p className="text-danger text-[13px]">{reason}</p>}
     </div>
   )
 }
@@ -210,11 +271,34 @@ function Approval({
   proposal: InitiativeProposal
 }) {
   const [cleared, setCleared] = useState<number[]>([])
-  const decide = useInitiativeMutation(orgSlug, (accept: boolean) =>
-    accept
-      ? acceptInitiativeProposal(orgSlug, initiative.key, proposal.id, cleared)
-      : rejectInitiativeProposal(orgSlug, initiative.key, proposal.id),
-  )
+  const queryClient = useQueryClient()
+  const decide = useMutation({
+    mutationFn: (accept: boolean) =>
+      accept
+        ? acceptInitiativeProposal(
+            orgSlug,
+            initiative.key,
+            proposal.id,
+            cleared,
+          )
+        : rejectInitiativeProposal(orgSlug, initiative.key, proposal.id),
+    onError: (error) => toast.error(extractApiErrorDetail(error)),
+    // A reject changes only the log; an accept also makes tickets.
+    onSettled: (_, __, accept) =>
+      Promise.all(
+        [
+          queryKeys.initiatives(orgSlug, initiative.key, 'proposals'),
+          ...(accept
+            ? [
+                queryKeys.initiatives(orgSlug, initiative.key),
+                queryKeys.tickets(orgSlug),
+                // A change or a close of a ticket.
+                queryKeys.ticket(orgSlug),
+              ]
+            : []),
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ),
+  })
   return (
     <>
       <Actions
@@ -256,7 +340,7 @@ function Decision({ proposal: p }: { proposal: InitiativeProposal }) {
       <span>
         {plural(p.actions.length, { one: '# action', other: '# actions' })}
       </span>
-      {p.cost_usd != null && <span>${Number(p.cost_usd).toFixed(2)}</span>}
+      {p.cost_usd != null && <span>{formatMoney(p.cost_usd)}</span>}
       {p.status === 'pending' ? (
         <span>Waits for a decision</span>
       ) : p.decided_by ? (
@@ -271,91 +355,6 @@ function Decision({ proposal: p }: { proposal: InitiativeProposal }) {
   )
 }
 
-/**
- * Whether the person decides the proposals of the initiative, by the rule
- * of the server: the person in the approval role, or, with nobody in it, a
- * person with `initiative:process`.
- */
-function useMayDecide(initiative: Initiative, orgSlug: string) {
-  const { user } = useAuth()
-  const canProcess = useHasPermission('initiative:process', orgSlug)
-  const role = initiative.approval?.role
-  const held = role ? initiative.roles?.[role] : undefined
-  return held ? held.toLowerCase() === user?.email?.toLowerCase() : canProcess
-}
-
-const text = (v: unknown): string =>
-  v == null || v === ''
-    ? ''
-    : typeof v === 'string'
-      ? v
-      : Array.isArray(v)
-        ? v.map(text).join(', ')
-        : JSON.stringify(v)
-
-function ActionBody({
-  action: { action: sent, changes, reason, state, ticket: made },
-  orgSlug,
-}: {
-  action: ProposalAction
-  orgSlug: string
-}) {
-  // A pending change names its ticket only in what the PM agent sent.
-  const ticket = made || text(sent.ticket)
-  const spec = [
-    text(sent.document),
-    sent.version ? `v${text(sent.version)}` : '',
-    text(sent.part),
-  ]
-    .filter(Boolean)
-    .join(' · ')
-  return (
-    <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-primary font-medium">
-          {labelOf(text(sent.action))}
-        </span>
-        <StatusBadge status={ACTION_KIND[state]}>
-          {state === 'recommended' ? 'Recommendation' : labelOf(state)}
-        </StatusBadge>
-        {ticket && (
-          <Link
-            className="text-action font-mono text-xs hover:underline"
-            to={ticketsPath(orgSlug, ticket)}
-          >
-            {ticket}
-          </Link>
-        )}
-      </div>
-      <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[13px]">
-        {FIELDS.filter(([f]) => text(sent[f])).map(([f, label]) => (
-          <Field key={f} label={label} value={text(sent[f])} />
-        ))}
-        {spec && <Field label="Basis" value={spec} />}
-        {text(sent.reason) && (
-          <Field label="Reason" value={text(sent.reason)} />
-        )}
-        {Object.entries(changes ?? {}).map(([f, c]) => {
-          const { from, to } = (c ?? {}) as { from?: unknown; to?: unknown }
-          return (
-            <Field
-              key={f}
-              label={labelOf(f)}
-              value={`${text(from) || '—'} → ${text(to) || '—'}`}
-            />
-          )
-        })}
-      </dl>
-      {text(sent.description) && (
-        <p className="text-secondary text-[13px] whitespace-pre-wrap">
-          {text(sent.description)}
-        </p>
-      )}
-      {reason && <p className="text-danger text-[13px]">{reason}</p>}
-    </div>
-  )
-}
-
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <>
@@ -363,4 +362,11 @@ function Field({ label, value }: { label: string; value: string }) {
       <dd className="text-primary min-w-0 wrap-break-word">{value}</dd>
     </>
   )
+}
+
+function text(v: unknown): string {
+  if (v == null || v === '') return ''
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return v.map(text).join(', ')
+  return JSON.stringify(v)
 }

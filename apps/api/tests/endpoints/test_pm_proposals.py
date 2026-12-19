@@ -299,6 +299,8 @@ class ApprovalTests(PMProposalTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         proposal = await self.propose(_ticket())
         self.assertEqual(proposal['status'], 'pending')
+        # Another person: the list says no, and the accept is refused.
+        self.assertFalse(proposal['may_decide'])
         response = await self.decide(proposal, 'accept')
         self.assertEqual(response.status_code, 403, response.text)
         overrides = self.test_app.dependency_overrides
@@ -307,9 +309,12 @@ class ApprovalTests(PMProposalTestCase):
         self.assertEqual(response.status_code, 403, response.text)
         overrides[permissions.get_current_user] = self.person
         self.user = self.user.model_copy(update={'email': self.member})
+        self.assertTrue((await self.proposals())[0]['may_decide'])
         response = await self.decide(proposal, 'accept')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['decided_by'], self.member)
+        # A decided proposal cannot be decided again.
+        self.assertFalse((await self.proposals())[0]['may_decide'])
 
     async def test_no_such_proposal(self) -> None:
         response = await self.decide({'id': uuid.uuid4()}, 'reject')
