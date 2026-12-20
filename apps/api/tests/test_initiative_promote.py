@@ -271,10 +271,21 @@ class ClaimTestCase(unittest.IsolatedAsyncioTestCase):
         self.reasons = ['the project is archived']
         self.assertIsNone(await initiative_promote.claim(self.db))
 
-    async def test_not_again_after_the_step_ran(self) -> None:
+    async def test_again_until_the_deployment_is_sent(self) -> None:
+        # The first call of the step only chooses the tag.
         row = {**ROW, 'state': {'tag': '1.2.0'}}
-        self.rows = [row]
-        self.assertIs(await initiative_promote.claim(self.db), row)
+        self.rows = [row, None]
+        self.reasons = ['the project is archived']
+        self.assertIsNone(await initiative_promote.claim(self.db))
+        self.assertEqual(self.held, [(ROW['id'], 'the project is archived')])
+
+    async def test_not_again_after_the_deployment_is_sent(self) -> None:
+        for sent in ('run_id', 'artifact_run_id'):
+            with self.subTest(sent):
+                row = {**ROW, 'state': {'tag': '1.2.0', sent: 'r1'}}
+                self.rows = [row]
+                self.assertIs(await initiative_promote.claim(self.db), row)
+        self.assertEqual(self.held, [])
 
 
 class RecheckTestCase(unittest.IsolatedAsyncioTestCase):

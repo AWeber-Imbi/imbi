@@ -17,10 +17,10 @@ There is one row for each commit of a project and environment, so Imbi
 never ships one twice. A refused promotion is tried again after
 :data:`RETRY_REFUSED`, because a release period or an approval can end. A
 failed one is not: the holder of the ticket hears of the failed
-deployment from the facts. :func:`claim` checks a promotion again before
-the release step first runs, because the project or the target can change
-after Imbi queued it. A promotion that fails the check is ``held``, and
-:func:`plan` queues it again when the check passes.
+deployment from the facts. :func:`claim` checks a promotion again until
+the release step sends the deployment, because the project or the target
+can change after Imbi queued it. A promotion that fails the check is
+``held``, and :func:`plan` queues it again when the check passes.
 """
 
 import dataclasses
@@ -334,12 +334,14 @@ async def claim(db: graph.Graph) -> Row | None:
     """Claim the promotion that is due first, of any organization. A
     claim with no result after :data:`CLAIM_TIMEOUT` opens again.
 
-    Before the release step first runs (no ``state``), the checks of
+    Until the release step sent the deployment, the checks of
     :func:`check` run again. A promotion that fails them is ``held``, and
-    the next one is claimed."""
+    the next one is claimed. After the send (``run_id`` or
+    ``artifact_run_id`` in ``state``), they do not run: the target can
+    show our own deployment before ``deployment_run_id`` is recorded."""
     while (row := await _claim(db)) is not None:
-        if row['state']:
-            return row  # The step ran: the checks were made.
+        if {'run_id', 'artifact_run_id'} & row['state'].keys():
+            return row
         reason = await recheck(db, row)
         if reason is None:
             return row

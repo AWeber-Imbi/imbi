@@ -760,9 +760,11 @@ A promotion waits when:
 - The newest deployment to the source environment did not succeed.
 - Another principal deployed to the target environment after the source got
   the commit. This can be a rollback, so a person must promote. A deployment
-  that a promotion of Imbi started does not hold the next promotion. Imbi
-  finds it by the run of the deployment, so a later redeployment of the same
-  commit still holds it.
+  that a promotion of Imbi started does not hold the next promotion only when
+  Imbi matches the run of the deployment to the run that the promotion
+  recorded. A later redeployment of the same commit has a different run, so
+  it holds the promotion. When Imbi did not record the run, the deployment
+  also holds the next promotion.
 
 Imbi runs these checks again when imbi-workflows takes a queued promotion,
 before the release starts. A promotion that fails them waits, and Imbi
