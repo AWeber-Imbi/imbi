@@ -88,7 +88,10 @@ class PromoterTestCase(unittest.IsolatedAsyncioTestCase):
         method, path, body = self.sent[-1]
         self.assertEqual(
             (method, path),
-            ('POST', f'/promotions/{CLAIM["id"]}/claims/{CLAIM["claim"]}/result'),
+            (
+                'POST',
+                f'/promotions/{CLAIM["id"]}/claims/{CLAIM["claim"]}/result',
+            ),
         )
         self.assertEqual(body['status'], 'succeeded')
 
@@ -98,16 +101,21 @@ class PromoterTestCase(unittest.IsolatedAsyncioTestCase):
         self.steps.run.assert_not_awaited()
 
     async def test_errors_of_the_step(self) -> None:
-        self.steps.run.side_effect = executors.StepError('http_502', retry=True)
+        self.steps.run.side_effect = executors.StepError(
+            'http_502', retry=True
+        )
         await self.promoter.once()
         body = self.sent[-1][2]
         self.assertEqual(
             (body['status'], body['state']), ('running', {'tag': '1.2.0'})
         )
         self.steps.run.side_effect = executors.StepError(
-            'release_period', retry=False
+            'outcome_unknown', retry=False
         )
         await self.promoter.once()
+        # The step reports a refusal as its output: this outcome is not
+        # known, so the promotion is not tried again.
         self.assertEqual(
-            self.sent[-1][2], {'status': 'refused', 'reason': 'release_period'}
+            self.sent[-1][2],
+            {'status': 'failed', 'reason': 'outcome_unknown'},
         )

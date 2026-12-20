@@ -3,16 +3,15 @@
 A stage that waits for a deploy can promote. When the work of a ticket
 runs in the environment of the ``deployed`` stage before it, Imbi
 promotes that commit to the environment of the stage. :func:`plan` runs
-in each round of the workflow sweep, after
-:func:`initiative_facts.reconcile`. It checks each candidate, records on
-the ticket why one waits, and queues the others in
-``tickets.promotions``.
+in each round of :func:`initiative_facts.reconcile`, with the facts that it
+read. It checks each candidate, records on the ticket why one waits, and
+queues the others in ``tickets.promotions``.
 
 imbi-workflows claims a queued promotion (:func:`claim`) and ships it
 with the code of the release step, as the ``imbi-workflows`` service
-account. The controls of ADR 0017, the release periods, the gates, and
-the approvals of environments therefore still apply, and a refusal comes
-back as ``refused`` (:func:`finish`).
+account. imbi-api then applies the controls of ADR 0017, CI, release
+blockers, the release periods, the gates, and the approvals of
+environments, and a refusal comes back as ``refused`` (:func:`finish`).
 
 There is one row for each commit of a project and environment, so Imbi
 never ships one twice. A refused promotion is tried again after
@@ -23,7 +22,6 @@ deployment from the facts.
 
 import dataclasses
 import datetime
-import itertools
 import logging
 import typing
 import uuid
@@ -32,11 +30,10 @@ from collections import abc
 from psycopg import rows
 from psycopg.types import json as pg_json
 
-from imbi.api import clickhouse_orgs, initiative_facts, tickets
+from imbi.api import initiative_facts, tickets
 from imbi.api.tickets import stages
 from imbi.common import deployments as deployment_nodes
-from imbi.common import graph, models
-from imbi.common.auth import permissions as common_permissions
+from imbi.common import graph, models, versioning
 
 LOGGER = logging.getLogger(__name__)
 
@@ -47,12 +44,6 @@ CLAIM_TIMEOUT = datetime.timedelta(minutes=10)
 
 #: How long a refused promotion waits before Imbi checks it again.
 RETRY_REFUSED = datetime.timedelta(minutes=15)
-
-#: The states of a promote of the project that another promote must not
-#: run behind.
-IN_FLIGHT = frozenset({'building', 'deploying'})
-
-Status = typing.Literal['queued', 'running', 'succeeded', 'failed', 'refused']
 
 type Row = dict[str, typing.Any]
 type State = deployment_nodes.EnvironmentReleaseState
@@ -70,7 +61,7 @@ RETURN properties(p) AS props, collect(pt.slug) AS types
 
 _COLUMNS: typing.LiteralString = (
     'id, organization_id, project_id, from_environment, to_environment,'
-    ' sha, ticket_id, status, attempt, state, output, reason, due_at,'
+    ' sha, status, attempt, state, output, reason, due_at,'
     ' updated_at'
 )
 
@@ -81,7 +72,6 @@ class Candidate:
 
     organization_id: str
     short_id: str
-    ticket_id: uuid.UUID
     project_id: str
     source: str
     target: str
@@ -89,7 +79,7 @@ class Candidate:
     source_state: State
     target_state: State | None
 
-    def note(self, status: Status | str, reason: str | None = None) -> Row:
+    def note(self, status: str, reason: str | None = None) -> Row:
         """The payload of the ``stage.promotion`` event of the ticket."""
         return {
             'status': status,
@@ -139,7 +129,6 @@ def candidates(
                 Candidate(
                     task['organization_id'],
                     task['short_id'],
-                    task['id'],
                     project,
                     source,
                     target,
@@ -162,22 +151,20 @@ def _label(deployment: deployment_nodes.ProjectDeployment | None) -> str:
         return 'nothing'
     release = deployment.release or {}
     tag = release.get('tag')
-    return str(tag or initiative_facts.sha_of(deployment)[:7] or 'a release')
+    sha = versioning.short_committish(initiative_facts.sha_of(deployment))
+    return str(tag or sha or 'a release')
 
 
 async def check(
     db: graph.Graph,
-    org_slug: str,
     policy: models.PromotionPolicy,
     candidate: Candidate,
 ) -> str | None:
     """Why Imbi must not promote the candidate now, or ``None``. These are
-    the checks of the Deploybee gate. Imbi refuses the rest when it ships:
-    red CI, a release period, a gate, or a missing approval."""
-    # It imports the workflows, which import this module.
-    from imbi.api.endpoints import project_deployments
-    from imbi.api.release_promote import service as promote_service
-
+    the checks of the Deploybee gate that the promote route does not make.
+    The route refuses the rest when Imbi ships: ``can_promote``,
+    ``allow_autonomous``, release blockers, a promotion in flight, and red
+    CI."""
     c = candidate
     found = await db.execute(
         _PROJECT, {'project_id': c.project_id}, ['props', 'types']
@@ -197,97 +184,82 @@ async def check(
     latest = c.source_state.latest
     if current is None or latest.id != current.id:
         return f'the newest deployment to {c.source} is {latest.event.status}'
-    trusted = {common_permissions.WORKFLOWS_ACCOUNT, *policy.principals}
     if c.target_state is not None:
         there = c.target_state.latest
         who = there.event.performed_by
         if (
             deployment_nodes.started_at(there)
             > deployment_nodes.started_at(current)
-            and who not in trusted
+            and who not in policy.principals
+            and not await _shipped(db, c, there)
         ):
             return (
                 f'{who or "someone"} deployed {_label(there)} to {c.target} '
                 f'after {_label(current)} reached {c.source}. It can be a '
                 'rollback, so a person must promote'
             )
-    flags = await project_deployments._load_env_flags(  # pyright: ignore[reportPrivateUsage]
-        db, org_slug=org_slug, env_slug=c.target
-    )
-    if not flags.found or not flags.can_promote:
-        return f'{c.target} does not take promotions'
-    if not flags.allow_autonomous:
-        return f'{c.target} needs a person to deploy (allow_autonomous)'
-    blocked = await project_deployments._open_blockers(  # pyright: ignore[reportPrivateUsage]
-        db, c.project_id, tag=None, committish=c.sha
-    )
-    if blocked:
-        label, blockers = blocked
-        return f'{label} is blocked: {blockers[0].description[:120]}'
-    promote = await promote_service.read_status(db, c.project_id)
-    if promote.status in IN_FLIGHT:
-        return f'a promotion of the project is {promote.status}'
-    try:
-        (
-            handler,
-            ctx,
-            credentials,
-        ) = await project_deployments.watcher_capability(
-            db, org_slug, c.project_id
-        )
-    except Exception:  # noqa: BLE001 -- any refusal: nothing can ship
-        return 'Imbi cannot reach the deployments of the project'
-    ci = await project_deployments._resolve_ci_status(  # pyright: ignore[reportPrivateUsage]
-        handler, ctx, credentials, c.sha
-    )
-    if ci == 'fail':
-        return f'CI fails on {c.sha[:7]}'
     return None
 
 
-async def plan(db: graph.Graph, tasks: tickets.TicketStore) -> None:
-    """Check each promotion that a ticket waits for, and queue it, or
-    record on the ticket why it waits."""
+async def _shipped(
+    db: graph.Graph,
+    candidate: Candidate,
+    deployment: deployment_nodes.ProjectDeployment,
+) -> bool:
+    """Whether Imbi shipped the deployment with a promotion. Workflow
+    steps deploy as ``imbi-workflows`` too, so the principal does not
+    tell. A redeployment of the same commit later, such as a rollback,
+    starts after the promotion ended."""
+    sha = initiative_facts.sha_of(deployment)
+    if not sha:
+        return False
+    async with db.pool.connection() as conn:
+        cursor = await conn.execute(
+            'SELECT 1 FROM tickets.promotions WHERE organization_id = %s'
+            ' AND project_id = %s AND to_environment = %s'
+            " AND status = 'succeeded' AND updated_at >= %s"
+            ' AND (lower(sha) LIKE %s OR %s LIKE lower(sha) || %s)',
+            (
+                candidate.organization_id,
+                candidate.project_id,
+                candidate.target,
+                deployment_nodes.started_at(deployment),
+                f'{sha}%',
+                sha,
+                '%',
+            ),
+        )
+        return await cursor.fetchone() is not None
+
+
+async def plan(
+    db: graph.Graph,
+    tasks: tickets.TicketStore,
+    org_id: str,
+    work: initiative_facts.Work,
+    found: abc.Iterable[Row],
+) -> None:
+    """Check each promotion that a ticket of the organization waits for,
+    and queue it, or record on the ticket why it waits. ``found``: the
+    tickets of :meth:`tickets.TicketStore.waits_for_facts`, and ``work``
+    what Imbi knows of their pull requests."""
     waiting: list[tuple[Row, tuple[str, str]]] = []
-    for task in await tasks.waits_for_facts():
-        if task['record_only']:
-            continue
+    for task in found:
         table = task['stages']
         pair = stages.promotion(table, stages.place(table, task))
-        if pair and task['pr_urls']:
+        if pair and task['pr_urls'] and not task['record_only']:
             waiting.append((task, pair))
     if not waiting:
         return
-    waiting.sort(key=lambda w: w[0]['organization_id'])
-    slugs = {
-        org_id: slug for slug, org_id in await clickhouse_orgs.org_slug_ids(db)
-    }
-    for org_id, group in itertools.groupby(
-        waiting, key=lambda w: w[0]['organization_id']
-    ):
-        found = list(group)
-        slug = slugs.get(org_id)
-        if slug is None:
-            continue
-        try:
-            policy = await _policy(db, org_id)
-            work = await initiative_facts.read(
-                db,
-                slug,
-                {url for task, _ in found for url in task['pr_urls']},
-                {f'deployed:{env}' for _, pair in found for env in pair},
-            )
-        except Exception:  # the next round tries again
-            LOGGER.exception('No promotions for organization %s', org_id)
-            continue
-        for task, (source, target) in found:
-            for candidate in candidates(work, task, source, target):
-                try:
-                    await _consider(db, tasks, slug, policy, candidate)
-                except tickets.TaskNotFound, tickets.TaskClosed:
-                    continue
-                except Exception:  # the next round tries again
-                    LOGGER.exception('No promotion for %s', candidate.short_id)
+    policy = await _policy(db, org_id)
+    for task, (source, target) in waiting:
+        for candidate in candidates(work, task, source, target):
+            try:
+                await _consider(db, tasks, policy, candidate)
+            except tickets.TaskNotFound, tickets.TaskClosed:
+                continue
+            except Exception:  # the next round tries again
+                LOGGER.exception('No promotion for %s', candidate.short_id)
 
 
 async def _policy(db: graph.Graph, org_id: str) -> models.PromotionPolicy:
@@ -299,37 +271,26 @@ async def _policy(db: graph.Graph, org_id: str) -> models.PromotionPolicy:
 async def _consider(
     db: graph.Graph,
     tasks: tickets.TicketStore,
-    org_slug: str,
     policy: models.PromotionPolicy,
     candidate: Candidate,
 ) -> None:
     c = candidate
     row = await _row(db, c)
-    if row is not None:
-        status: str = row['status']
-        if status in ('queued', 'running', 'succeeded'):
-            await tasks.note_promotion(
-                c.organization_id, c.short_id, c.note('queued'), ACTOR
-            )
-            return
-        if status == 'failed' or (row['updated_at'] > _now() - RETRY_REFUSED):
-            await tasks.note_promotion(
-                c.organization_id,
-                c.short_id,
-                c.note(status, row['reason']),
-                ACTOR,
-            )
-            return
-    reason = await check(db, org_slug, policy, c)
-    if reason is not None:
-        await tasks.note_promotion(
-            c.organization_id, c.short_id, c.note('held', reason), ACTOR
-        )
-        return
-    await queue(db, c)
-    await tasks.note_promotion(
-        c.organization_id, c.short_id, c.note('queued'), ACTOR
-    )
+    if row is None or (
+        row['status'] == 'refused'
+        and row['updated_at'] <= _now() - RETRY_REFUSED
+    ):
+        reason = await check(db, policy, c)
+        if reason is None:
+            await queue(db, c)
+            note = c.note('queued')
+        else:
+            note = c.note('held', reason)
+    elif row['status'] in ('queued', 'running', 'succeeded'):
+        note = c.note('queued')
+    else:
+        note = c.note(row['status'], row['reason'])
+    await tasks.note_promotion(c.organization_id, c.short_id, note, ACTOR)
 
 
 def _now() -> datetime.datetime:
@@ -351,32 +312,23 @@ async def _row(db: graph.Graph, candidate: Candidate) -> Row | None:
         return await cursor.fetchone()
 
 
-async def queue(db: graph.Graph, candidate: Candidate) -> bool:
-    """Queue the promotion, or queue a refused one again. Return whether
-    a promotion is queued now."""
+async def queue(db: graph.Graph, candidate: Candidate) -> None:
+    """Queue the promotion, or queue a refused one again."""
     c = candidate
     async with db.pool.connection() as conn:
-        cursor = await conn.execute(
+        await conn.execute(
             'INSERT INTO tickets.promotions AS p (organization_id,'
-            ' project_id, from_environment, to_environment, sha, ticket_id)'
-            ' VALUES (%s, %s, %s, %s, %s, %s)'
+            ' project_id, from_environment, to_environment, sha)'
+            ' VALUES (%s, %s, %s, %s, %s)'
             ' ON CONFLICT (organization_id, project_id, sha, to_environment)'
             " DO UPDATE SET status = 'queued', attempt = p.attempt + 1,"
             " state = '{}'::jsonb, output = NULL, reason = NULL,"
             ' from_environment = excluded.from_environment,'
             ' due_at = clock_timestamp(), claim = NULL, claimed_at = NULL,'
             ' updated_at = clock_timestamp()'
-            " WHERE p.status = 'refused' RETURNING id",
-            (
-                c.organization_id,
-                c.project_id,
-                c.source,
-                c.target,
-                c.sha,
-                c.ticket_id,
-            ),
+            " WHERE p.status = 'refused'",
+            (c.organization_id, c.project_id, c.source, c.target, c.sha),
         )
-        return await cursor.fetchone() is not None
 
 
 async def claim(db: graph.Graph) -> Row | None:

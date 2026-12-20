@@ -47,13 +47,7 @@ import logging
 import uuid
 from collections import abc
 
-from imbi.api import (
-    initiative_facts,
-    initiative_promote,
-    merge_checks,
-    swarms,
-    tickets,
-)
+from imbi.api import initiative_facts, merge_checks, swarms, tickets
 from imbi.api.swarms import service as swarm_service
 from imbi.api.tickets import store as task_store
 from imbi.api.workflows import deployment_trigger, release_trigger
@@ -281,19 +275,6 @@ async def _retry_outboxes(
             LOGGER.exception('release_recorded retry failed')
 
 
-async def _initiatives(db: graph.Graph, tasks: tickets.TicketStore) -> None:
-    """Move the tickets of initiatives by their facts, then queue the
-    promotions that their stages ask for."""
-    try:
-        await initiative_facts.reconcile(db, tasks)
-    except Exception:  # noqa: BLE001 -- the next round tries again
-        LOGGER.warning('Initiative facts failed', exc_info=True)
-    try:
-        await initiative_promote.plan(db, tasks)
-    except Exception:  # noqa: BLE001 -- the next round tries again
-        LOGGER.warning('Initiative promotions failed', exc_info=True)
-
-
 async def sweep_once(
     store: run_store.RunStore,
     tasks: tickets.TicketStore | None = None,
@@ -313,9 +294,8 @@ async def sweep_once(
     With ``tasks`` and ``swarm_store``, cancel the swarm runs of
     ``run_swarm`` steps that ended. With ``tasks`` and ``db``, move the
     tickets of initiatives by their facts (:mod:`imbi.api.
-    initiative_facts`), queue the promotions that their stages ask for
-    (:mod:`imbi.api.initiative_promote`), and send the checks of the
-    gates before a merge (:mod:`imbi.api.merge_checks`).
+    initiative_facts`), and send the checks of the gates before a merge
+    (:mod:`imbi.api.merge_checks`).
     """
     result = SweepResult()
     if not await _try_sweep_lock():
@@ -342,7 +322,10 @@ async def sweep_once(
                     'ticket_state_changed retry failed', exc_info=True
                 )
         if db is not None and (found := db()) is not None:
-            await _initiatives(found, tasks)
+            try:
+                await initiative_facts.reconcile(found, tasks)
+            except Exception:  # noqa: BLE001 -- the next round tries again
+                LOGGER.warning('Initiative facts failed', exc_info=True)
     await _retry_outboxes(deployments, releases)
     after: tuple[str, uuid.UUID] | None = None
     while page := await store.unarchived(after, PAGE_SIZE):

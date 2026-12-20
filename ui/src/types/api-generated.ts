@@ -14658,7 +14658,8 @@ export interface paths {
          *     with no result in 10 minutes opens again.
          *
          *     Raises:
-         *         403: The caller does not have ``initiative:promote``.
+         *         403: The caller is not imbi-workflows with
+         *             ``initiative:promote``.
          */
         post: operations["claim_promotion_api_promotions_claims_post"];
         delete?: never;
@@ -14681,7 +14682,8 @@ export interface paths {
          * @description Record what the release step did with a claimed promotion.
          *
          *     Raises:
-         *         403: The caller does not have ``initiative:promote``.
+         *         403: The caller is not imbi-workflows with
+         *             ``initiative:promote``.
          *         404: The claim is not open: it timed out, or it has a result.
          */
         post: operations["finish_promotion_api_promotions__promotion_id__claims__claim_id__result_post"];

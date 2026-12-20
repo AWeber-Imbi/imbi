@@ -233,7 +233,7 @@ async def projects_of(
     }
 
 
-async def read(
+async def _read(
     db: graph.Graph,
     org_slug: str,
     urls: abc.Collection[str],
@@ -383,7 +383,12 @@ async def commit_times(
 
 
 async def reconcile(db: graph.Graph, tasks: tickets.TicketStore) -> None:
-    """Move each ticket that a fact moves, or record the move."""
+    """Move each ticket that a fact moves, or record the move. Then
+    queue the promotions that their stages ask for
+    (:mod:`imbi.api.initiative_promote`)."""
+    # It imports this module.
+    from imbi.api import initiative_promote
+
     waiting = sorted(
         await tasks.waits_for_facts(), key=lambda t: t['organization_id']
     )
@@ -397,7 +402,7 @@ async def reconcile(db: graph.Graph, tasks: tickets.TicketStore) -> None:
     ):
         found = list(group)
         try:
-            work = await read(
+            work = await _read(
                 db,
                 slugs.get(org_id, ''),
                 {url for task in found for url in task['pr_urls']},
@@ -408,6 +413,9 @@ async def reconcile(db: graph.Graph, tasks: tickets.TicketStore) -> None:
             continue
         for task in found:
             await _observe(tasks, work, task)
+        # The stages of the rows are from before the moves: a ticket that
+        # reached a stage that promotes is planned in the next round.
+        await initiative_promote.plan(db, tasks, org_id, work, found)
 
 
 def _keys(table: list[Row]) -> set[str]:

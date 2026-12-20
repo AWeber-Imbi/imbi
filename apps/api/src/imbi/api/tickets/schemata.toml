@@ -1452,8 +1452,6 @@ project_id = "TEXT NOT NULL"
 from_environment = "TEXT NOT NULL"
 to_environment = "TEXT NOT NULL"
 sha = "TEXT NOT NULL"
-# The ticket that asked for it first. Others can ask for the same commit.
-ticket_id = "UUID"
 status = "TEXT NOT NULL DEFAULT 'queued'"
 # One more for each try after a refusal. It is in the idempotency key.
 attempt = "INTEGER NOT NULL DEFAULT 1"

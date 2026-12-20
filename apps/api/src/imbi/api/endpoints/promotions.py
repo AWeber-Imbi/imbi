@@ -21,9 +21,26 @@ promotions_router = fastapi.APIRouter(
     prefix='/promotions', tags=['Initiatives']
 )
 
+
+def _engine(
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('initiative:promote')),
+    ],
+) -> permissions.AuthContext:
+    """Refuse each caller but the imbi-workflows service account. The
+    routes serve every organization, so an administrator of one must not
+    reach the promotions of another."""
+    account = auth.service_account
+    if account is None or account.slug != permissions.WORKFLOWS_ACCOUNT:
+        raise fastapi.HTTPException(
+            status_code=403, detail='Only imbi-workflows ships promotions'
+        )
+    return auth
+
+
 PromoteAuth = typing.Annotated[
-    permissions.AuthContext,
-    fastapi.Depends(permissions.require_permission('initiative:promote')),
+    permissions.AuthContext, fastapi.Depends(_engine)
 ]
 
 
@@ -61,7 +78,8 @@ async def claim_promotion(
     with no result in 10 minutes opens again.
 
     Raises:
-        403: The caller does not have ``initiative:promote``.
+        403: The caller is not imbi-workflows with
+            ``initiative:promote``.
 
     """
     found = await initiative_promote.claim(db)
@@ -109,7 +127,8 @@ async def finish_promotion(
     """Record what the release step did with a claimed promotion.
 
     Raises:
-        403: The caller does not have ``initiative:promote``.
+        403: The caller is not imbi-workflows with
+            ``initiative:promote``.
         404: The claim is not open: it timed out, or it has a result.
 
     """

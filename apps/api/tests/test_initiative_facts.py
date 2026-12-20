@@ -255,7 +255,7 @@ class ReconcileTestCase(ProcessTestCase):
                 {'web'}, state, MERGED, MERGED
             )
         with mock.patch.object(
-            initiative_facts, 'read', mock.AsyncMock(return_value=self.work_)
+            initiative_facts, '_read', mock.AsyncMock(return_value=self.work_)
         ):
             await initiative_facts.reconcile(self.graph, self.store)
 
@@ -636,7 +636,7 @@ class ReadTestCase(ProcessTestCase):
             'current_and_latest_from_state',
             mock.AsyncMock(return_value=[state]),
         ):
-            work = await initiative_facts.read(
+            work = await initiative_facts._read(
                 self.graph, self.org, {url.upper(), f'{url}0'}, {'deployed:x'}
             )
         self.assertEqual(
@@ -662,7 +662,7 @@ class ReadTestCase(ProcessTestCase):
             },
             ['id'],
         )
-        work = await initiative_facts.read(
+        work = await initiative_facts._read(
             self.graph, self.org, {url}, {'released'}
         )
         self.assertEqual(

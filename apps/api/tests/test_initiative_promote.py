@@ -17,9 +17,7 @@ from apps.api.tests.endpoints.test_initiative_stages import (
 from apps.api.tests.test_initiative_facts import HOUR, MERGED, PR, fact, stored
 from imbi.api import initiative_facts, initiative_promote, tickets
 from imbi.api.endpoints import initiatives as initiative_endpoints
-from imbi.api.endpoints import project_deployments
 from imbi.api.initiative_facts import PullRequest, Work
-from imbi.api.release_promote import service as promote_service
 from imbi.api.tickets import stages
 from imbi.common import deployments as deployment_nodes
 from imbi.common import models
@@ -73,7 +71,6 @@ def work(**serving: datetime.datetime) -> Work:
 
 
 TASK = {
-    'id': uuid.uuid4(),
     'organization_id': 'org',
     'short_id': 'T-1',
     'pr_urls': [PR.format(1)],
@@ -146,45 +143,25 @@ class CandidatesTestCase(unittest.TestCase):
 
 
 class CheckTestCase(unittest.IsolatedAsyncioTestCase):
-    """Each check of the Deploybee gate holds the promotion."""
+    """The checks of the Deploybee gate that the promote route does not
+    make hold the promotion."""
 
     async def asyncSetUp(self) -> None:
         self.props: dict[str, typing.Any] = {'agent_deployable': True}
         self.types = ['apis']
-        self.flags = project_deployments._EnvFlags(  # pyright: ignore[reportPrivateUsage]
-            found=True, can_deploy=True, can_promote=True, allow_autonomous=True
-        )
-        self.blocked: typing.Any = None
-        self.promote = 'idle'
-        self.ci = 'pass'
         self.policy = models.PromotionPolicy(
-            project_types=['apis', 'consumers'], opt_out_fact='agent_deployable'
+            project_types=['apis', 'consumers'],
+            opt_out_fact='agent_deployable',
         )
         self.db = mock.Mock()
         self.db.execute = mock.AsyncMock(
-            side_effect=lambda *_: [
-                {'props': self.props, 'types': self.types}
-            ]
+            side_effect=lambda *_: [{'props': self.props, 'types': self.types}]
         )
-        for name, value in (
-            ('_load_env_flags', lambda *_, **__: self.flags),
-            ('_open_blockers', lambda *_, **__: self.blocked),
-            ('_resolve_ci_status', lambda *_: self.ci),
-            ('watcher_capability', lambda *_: (None, None, {})),
-        ):
-            patcher = mock.patch.object(
-                project_deployments,
-                name,
-                mock.AsyncMock(side_effect=value),
-            )
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.shipped = False
         patcher = mock.patch.object(
-            promote_service,
-            'read_status',
-            mock.AsyncMock(
-                side_effect=lambda *_: mock.Mock(status=self.promote)
-            ),
+            initiative_promote,
+            '_shipped',
+            mock.AsyncMock(side_effect=lambda *_: self.shipped),
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -194,7 +171,7 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def check(self) -> str | None:
         return await initiative_promote.check(
-            self.db, 'acme', self.policy, self.candidate
+            self.db, self.policy, self.candidate
         )
 
     async def test_it_passes(self) -> None:
@@ -230,20 +207,16 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn('jane deployed', await self.check() or '')
         self.policy = models.PromotionPolicy(principals=['jane'])
         self.assertIsNone(await self.check())
-
-    async def test_the_environment(self) -> None:
-        self.flags = self.flags._replace(allow_autonomous=False)
-        self.assertIn('allow_autonomous', await self.check() or '')
-        self.flags = self.flags._replace(can_promote=False)
-        self.assertIn('does not take promotions', await self.check() or '')
-
-    async def test_a_blocker_a_promotion_in_flight_and_red_ci(self) -> None:
-        self.ci = 'fail'
-        self.assertIn('CI fails', await self.check() or '')
-        self.promote = 'building'
-        self.assertIn('building', await self.check() or '')
-        self.blocked = ('1.2.0', [mock.Mock(description='Bad migration')])
-        self.assertIn('Bad migration', await self.check() or '')
+        # imbi-workflows also runs the deploy steps of workflows: only a
+        # promotion that Imbi shipped does not hold the next one.
+        self.policy = models.PromotionPolicy()
+        later = deployment('production', MERGED + HOUR)
+        self.candidate = dataclasses.replace(
+            self.candidate, target_state=state(later)
+        )
+        self.assertIn('imbi-workflows deployed', await self.check() or '')
+        self.shipped = True
+        self.assertIsNone(await self.check())
 
 
 class PlanTestCase(ProcessTestCase):
@@ -287,12 +260,14 @@ class PlanTestCase(ProcessTestCase):
             PR.format(1)
         )
         self.reason: str | None = None
+        # The facts move the ticket to production. The next round plans.
+        await self.sweep()
 
     async def sweep(self) -> None:
         with (
             mock.patch.object(
                 initiative_facts,
-                'read',
+                '_read',
                 mock.AsyncMock(return_value=self.work_),
             ),
             mock.patch.object(
@@ -302,7 +277,6 @@ class PlanTestCase(ProcessTestCase):
             ),
         ):
             await initiative_facts.reconcile(self.graph, self.store)
-            await initiative_promote.plan(self.graph, self.store)
 
     async def promotions(self) -> list[dict[str, typing.Any]]:
         return [
@@ -311,7 +285,14 @@ class PlanTestCase(ProcessTestCase):
             if e['type'] == 'stage.promotion'
         ]
 
+    async def as_engine(self) -> None:
+        await self.act_as_internal_service(
+            'imbi-workflows', ['initiative:promote']
+        )
+        self.addCleanup(self.act_as_user)
+
     async def claim(self) -> dict[str, typing.Any] | None:
+        await self.as_engine()
         response = await self.client.post('/promotions/claims')
         if response.status_code == 204:
             return None
@@ -321,6 +302,7 @@ class PlanTestCase(ProcessTestCase):
     async def finish(
         self, claim: dict[str, typing.Any], **body: typing.Any
     ) -> int:
+        await self.as_engine()
         response = await self.client.post(
             f'/promotions/{claim["id"]}/claims/{claim["claim"]}/result',
             json=body,
@@ -415,9 +397,7 @@ class PlanTestCase(ProcessTestCase):
             )
         await self.sweep()
         self.assertIsNone(await self.claim())
-        self.assertEqual(
-            (await self.promotions())[-1]['status'], 'failed'
-        )
+        self.assertEqual((await self.promotions())[-1]['status'], 'failed')
 
     async def test_an_initiative_that_only_records(self) -> None:
         response = await self.patch('LEADS', record_only=True)
@@ -426,7 +406,10 @@ class PlanTestCase(ProcessTestCase):
         self.assertIsNone(await self.claim())
         self.assertEqual(await self.promotions(), [])
 
-    async def test_the_claim_needs_the_permission(self) -> None:
-        self.permissions -= {'initiative:promote'}
+    async def test_only_imbi_workflows_claims(self) -> None:
+        # A person with the permission, such as an administrator.
+        response = await self.client.post('/promotions/claims')
+        self.assertEqual(response.status_code, 403)
+        await self.act_as_internal_service('imbi-workflows', ['project:read'])
         response = await self.client.post('/promotions/claims')
         self.assertEqual(response.status_code, 403)

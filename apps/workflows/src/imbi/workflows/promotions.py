@@ -35,10 +35,6 @@ _NODE = wf.Node(
 type Row = dict[str, typing.Any]
 
 
-def _now() -> datetime.datetime:
-    return datetime.datetime.now(datetime.UTC)
-
-
 def result(
     outcome: executors.Outcome,
 ) -> Row:
@@ -120,19 +116,19 @@ class Promoter:
             found = result(await self._steps.run(call))
         except executors.StepError as e:
             if e.retry:
-                found = {
-                    'status': 'running',
-                    'state': call.state,
-                    'resume_at': (
-                        _now()
+                found = result(
+                    executors.Outcome(
+                        resume_at=datetime.datetime.now(datetime.UTC)
                         + datetime.timedelta(
                             seconds=self._config.deploy_poll_seconds
-                        )
-                    ).isoformat(),
-                }
+                        ),
+                        state=call.state,
+                    )
+                )
             else:
-                # imbi-api refused it. It checks the promotion again later.
-                found = {'status': 'refused', 'reason': e.code}
+                # The step turns a refusal into its output. This outcome
+                # is not known, so the promotion is not tried again.
+                found = {'status': 'failed', 'reason': e.code}
         try:
             await self._api.request(
                 'POST',
