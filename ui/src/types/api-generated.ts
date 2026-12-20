@@ -17303,7 +17303,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "slack_message" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed" | "pm_agent" | "pm_analysis";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "slack_message" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed" | "pm_agent" | "pm_analysis" | "promotion_review";
             /** User */
             user?: string | null;
         } & {
@@ -22205,10 +22205,15 @@ export interface components {
             on_no?: string | null;
             /**
              * Promote
-             * @description For the fact ``deployed``: Imbi promotes the work from the environment of the ``deployed`` stage before this one, when the checks of the organization pass (ADR 0039).
+             * @description For the fact ``deployed``: Imbi promotes the work from the environment of the ``deployed`` stage before this one, when the checks of the organization pass (ADR 0039). For the fact ``released``: Imbi cuts a release at the merge commit of each project that releases and does not deploy.
              * @default false
              */
             promote: boolean;
+            /**
+             * Review Agent
+             * @description With ``promote``: the slug of an agent of the org that reviews each change before Imbi promotes it. When the agent does not find it safe, a person must promote.
+             */
+            review_agent?: string | null;
         };
         /** InitiativeStatusSet */
         InitiativeStatusSet: {

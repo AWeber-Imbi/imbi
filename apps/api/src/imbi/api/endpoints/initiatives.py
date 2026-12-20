@@ -237,7 +237,15 @@ class InitiativeStage(pydantic.BaseModel):
         default=False,
         description='For the fact ``deployed``: Imbi promotes the work from '
         'the environment of the ``deployed`` stage before this one, when '
-        'the checks of the organization pass (ADR 0039).',
+        'the checks of the organization pass (ADR 0039). For the fact '
+        '``released``: Imbi cuts a release at the merge commit of each '
+        'project that releases and does not deploy.',
+    )
+    review_agent: _Slug | None = pydantic.Field(
+        default=None,
+        description='With ``promote``: the slug of an agent of the org that '
+        'reviews each change before Imbi promotes it. When the agent does '
+        'not find it safe, a person must promote.',
     )
 
     @pydantic.model_validator(mode='after')
@@ -256,8 +264,10 @@ class InitiativeStage(pydantic.BaseModel):
             raise ValueError('only the exit fact has a fact')
         if (self.fact == 'deployed') != (self.environment is not None):
             raise ValueError('only the fact deployed has an environment')
-        if self.promote and self.fact != 'deployed':
-            raise ValueError('only the fact deployed can promote')
+        if self.promote and self.fact not in ('deployed', 'released'):
+            raise ValueError('only the facts deployed and released promote')
+        if self.review_agent and not self.promote:
+            raise ValueError('only a stage that promotes has a review agent')
         return self
 
 
@@ -265,7 +275,11 @@ def _table(table: list[InitiativeStage]) -> list[InitiativeStage]:
     seen: set[str] = set()
     deployed: str | None = None
     for stage in table:
-        if stage.promote and deployed in (None, stage.environment):
+        if (
+            stage.promote
+            and stage.fact == 'deployed'
+            and deployed in (None, stage.environment)
+        ):
             raise ValueError(
                 f'{stage.stage!r} promotes, so a stage before it must wait '
                 'for a deploy to another environment'
@@ -613,6 +627,7 @@ def _process_refs(values: Row) -> _Refs:
             values['approval']['agent'],
             *(s['holder']['agent'] for s in table),
             *(s['approver']['agent'] for s in table),
+            *(s.get('review_agent') for s in table),
         }
         - {None},
     )
@@ -674,6 +689,7 @@ def _renamed(
                     **stage['approver'],
                     'agent': rename(stage['approver']['agent'], agent_names),
                 },
+                'review_agent': rename(stage.get('review_agent'), agent_names),
             }
             for stage in values['stages']
         ],

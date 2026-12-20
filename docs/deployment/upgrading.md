@@ -180,6 +180,14 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     `imbi-workflows` to the principals that it trusts, or it can hold on a
     promotion by Imbi. See
     [Imbi promotes](../admin/tickets.md#imbi-promotes).
+16. A stage that waits for `released` can now promote, and a stage that
+    promotes can have a review agent (ADR 0039). At the first start, Imbi
+    adds the column `review_task_id` to `tickets.promotions` and the
+    statuses `reviewing` and `declined` to its check. When imbi-workflows
+    already runs the promotion loop, deploy it before imbi-api: the new
+    imbi-api can queue a release with no environments, and only the
+    release step of the new imbi-workflows can cut one. Nothing changes
+    until a person selects **Imbi releases** or a review agent on a stage.
 
 ## 2.87.0
 

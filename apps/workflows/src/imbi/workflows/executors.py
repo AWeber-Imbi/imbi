@@ -1486,8 +1486,8 @@ class Executors:
     async def _release(self, call: Call) -> Outcome:
         params = _params(release.Params, call)
         _check('project_id', params.project_id, _ID)
-        _check('environment', params.environment, _ID)
-        _check('from_environment', params.from_environment, _ID)
+        _check('environment', params.environment or None, _ID)
+        _check('from_environment', params.from_environment or None, _ID)
         _check('commit', params.commit, _REF)
         _check('tag', params.tag or None, _REF)
         base = await self._deployments_path(
@@ -1505,11 +1505,35 @@ class Executors:
             return await self._promote_status(
                 call, params, state, str(call.state['artifact_run_id'])
             )
+        if not params.environment:
+            return await self._cut(call, base, state)
         run_id = call.state.get('run_id')
         if run_id is None:
             return await self._promote(call, params, base, state)
         run = await self.api.request('GET', base + _path('runs', run_id))
         return _with_tag(self._run_outcome(run, state), state)
+
+    async def _cut(
+        self, call: Call, base: str, state: dict[str, typing.Any]
+    ) -> Outcome:
+        """Cut the release with no deployment. A retry cuts the same tag:
+        imbi-api accepts a tag that the first call cut."""
+        try:
+            cut = await self._refusable(
+                'POST',
+                base + _path('releases', 'cut'),
+                json={
+                    'committish': state['sha'],
+                    'tag': state['tag'],
+                    'release_notes_markdown': state['notes'],
+                },
+                headers={'Idempotency-Key': call.idempotency_key},
+            )
+        except _Refused as e:
+            return _tagged(state, '', 'refused', e.reason)
+        if cut.get('phase') != 'building':
+            return _tagged(state, '', 'success')
+        return self._building(state, cut)
 
     async def _promote(
         self,
@@ -1546,6 +1570,11 @@ class Executors:
                     started.get('warning') or 'deployment_not_reported',
                 )
             return _with_tag(self._run_outcome(run, state), state)
+        return self._building(state, started)
+
+    def _building(
+        self, state: dict[str, typing.Any], started: dict[str, typing.Any]
+    ) -> Outcome:
         # A Release workflow builds first; promote-status reports the rest.
         artifact = str(started.get('artifact_run_id') or '')
         if started.get('watched') is False:
@@ -1567,7 +1596,13 @@ class Executors:
         base = await self._deployments_path(
             call.organization_id, params.project_id
         )
-        found = await self.api.request('GET', base + _path('promote-status'))
+        path = base + _path('promote-status')
+        if not params.environment:
+            # A release has no deployment for the fallback to find, so it
+            # reads the record of its own tag, which no other promote
+            # writes over.
+            path += '?' + urllib.parse.urlencode({'tag': state['tag']})
+        found = await self.api.request('GET', path)
         ours = (
             found.get('artifact_run_id') == artifact
             if artifact
@@ -1698,6 +1733,8 @@ class Executors:
     async def _deployments(
         self, call: Call, params: release.Params
     ) -> list[dict[str, typing.Any]]:
+        if not params.environment:
+            return []  # A release with no environment has no deployments.
         found = await _values(
             self.db,
             _DEPLOYMENTS_QUERY,

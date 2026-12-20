@@ -6,6 +6,9 @@ import unittest
 import uuid
 from unittest import mock
 
+import pydantic
+
+from imbi.common.workflows.registry import release
 from imbi.workflows import executors, promotions, settings
 
 CLAIM = {
@@ -119,3 +122,155 @@ class PromoterTestCase(unittest.IsolatedAsyncioTestCase):
             self.sent[-1][2],
             {'status': 'failed', 'reason': 'outcome_unknown'},
         )
+
+
+SHA = 'a' * 40
+
+
+class ReleaseOnlyTestCase(unittest.IsolatedAsyncioTestCase):
+    """With no environments, the release step only cuts the release."""
+
+    async def asyncSetUp(self) -> None:
+        self.cuts: list[dict[str, typing.Any]] = []
+        self.cut: dict[str, typing.Any] | executors.StepError = {
+            'tag': '1.5.0'
+        }
+        self.paths: list[str] = []
+        self.status: dict[str, typing.Any] = {}
+
+        async def request(
+            method: str,
+            path: str,
+            *,
+            json: typing.Any = None,
+            headers: typing.Any = None,
+        ) -> dict[str, typing.Any]:
+            self.paths.append(path)
+            if '/commits/' in path:
+                return {'sha': SHA}
+            if path.endswith('/release-drift'):
+                return {'latest_tag': '1.4.0'}
+            if path.endswith('/draft-release-notes'):
+                return {
+                    'version': '1.5.0',
+                    'notes_markdown': '- Add things',
+                    'degraded': False,
+                }
+            if '/promote-status' in path:
+                return self.status
+            if path.endswith('/releases/cut'):
+                self.cuts.append(json)
+                if isinstance(self.cut, executors.StepError):
+                    raise self.cut
+                return self.cut
+            raise AssertionError(path)
+
+        api = mock.Mock()
+        api.request = mock.AsyncMock(side_effect=request)
+        db = mock.Mock()
+        # The slug of the organization; no tags.
+        db.execute = mock.AsyncMock(
+            side_effect=lambda _, __, columns: [{'slug': 'acme'}]
+            if columns == ['slug']
+            else []
+        )
+        self.steps = executors.Executors(
+            api, db, settings.Workflows(), mock.Mock()
+        )
+        self.call = executors.Call(
+            organization_id='org',
+            workflow_slug=promotions.SLUG,
+            run_id=uuid.uuid4(),
+            node=promotions._NODE,  # pyright: ignore[reportPrivateUsage]
+            params={
+                'project_id': 'lib',
+                'from_environment': '',
+                'environment': '',
+                'commit': SHA,
+            },
+            state={},
+            idempotency_key='promotion:x:1',
+        )
+
+    async def run_twice(self) -> executors.Outcome:
+        chosen = await self.steps.run(self.call)
+        self.assertIsNotNone(chosen.resume_at)
+        self.call.state = chosen.state or {}
+        return await self.steps.run(self.call)
+
+    async def test_it_cuts_the_release(self) -> None:
+        outcome = await self.run_twice()
+        self.assertEqual(promotions.result(outcome)['status'], 'succeeded')
+        self.assertEqual(
+            outcome.output,
+            {
+                'deployment_id': '',
+                'deployment_run_id': None,
+                'status': 'success',
+                'tag': '1.5.0',
+                'release_notes': '- Add things',
+                'degraded': False,
+                'error': None,
+            },
+        )
+        self.assertEqual(
+            self.cuts,
+            [
+                {
+                    'committish': SHA,
+                    'tag': '1.5.0',
+                    'release_notes_markdown': '- Add things',
+                }
+            ],
+        )
+        # No promote and no deployments.
+        self.assertFalse(any(p.endswith('/deployments') for p in self.paths))
+        # A retry sends the same tag.
+        await self.steps.run(self.call)
+        self.assertEqual([c['tag'] for c in self.cuts], ['1.5.0', '1.5.0'])
+
+    async def test_a_refusal(self) -> None:
+        self.cut = executors.StepError(
+            'http_400', retry=False, detail='Release tag does not match'
+        )
+        outcome = await self.run_twice()
+        found = promotions.result(outcome)
+        self.assertEqual(
+            (found['status'], found['reason']),
+            ('refused', 'Release tag does not match'),
+        )
+
+    async def test_a_release_workflow_builds(self) -> None:
+        self.cut = {
+            'tag': '1.5.0',
+            'phase': 'building',
+            'artifact_run_id': 'a1',
+        }
+        outcome = await self.run_twice()
+        self.assertIsNotNone(outcome.resume_at)
+        self.assertEqual(outcome.state['artifact_run_id'], 'a1')
+
+    async def test_a_build_reads_the_status_of_its_tag(self) -> None:
+        self.cut = {
+            'tag': '1.5.0',
+            'phase': 'building',
+            'artifact_run_id': 'a1',
+        }
+        self.status = {
+            'status': 'success',
+            'tag': '1.5.0',
+            'artifact_run_id': 'a1',
+        }
+        self.call.state = (await self.run_twice()).state or {}
+        outcome = await self.steps.run(self.call)
+        self.assertEqual(promotions.result(outcome)['status'], 'succeeded')
+        self.assertIn('promote-status?tag=1.5.0', self.paths[-1])
+
+    def test_both_environments_or_neither(self) -> None:
+        params = {'project_id': 'lib', 'commit': SHA}
+        release.Params.model_validate(params)
+        release.Params.model_validate(
+            {**params, 'from_environment': 'a', 'environment': 'b'}
+        )
+        with self.assertRaises(pydantic.ValidationError):
+            release.Params.model_validate({**params, 'environment': 'b'})

@@ -103,9 +103,12 @@ def fact_key(stage: Row) -> str | None:
 def promotion(table: abc.Sequence[Row], at: int) -> tuple[str, str] | None:
     """The environments that Imbi promotes the work of a ticket in the
     place ``at`` from and to, when the stage promotes: the environment of
-    the ``deployed`` stage before it, and its own."""
+    the ``deployed`` stage before it, and its own. ``('', '')`` for a
+    stage that waits for ``released``: Imbi cuts the release."""
     if not 0 <= at < len(table) or not table[at].get('promote'):
         return None
+    if table[at]['fact'] == 'released':
+        return '', ''
     before = (
         str(stage['environment'])
         for stage in reversed(table[:at])

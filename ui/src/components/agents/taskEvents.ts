@@ -102,6 +102,7 @@ export const TRIGGERS = {
   human: { icon: Play, label: 'Manual' },
   pm_agent: { icon: ClipboardList, label: 'PM agent' },
   pm_analysis: { icon: ClipboardList, label: 'PM analysis' },
+  promotion_review: { icon: Rocket, label: 'Promotion review' },
   release_recorded: { icon: Tag, label: 'Release recorded' },
   schedule: { icon: Timer, label: 'Schedule' },
   service_account: { icon: Play, label: 'Service account' },

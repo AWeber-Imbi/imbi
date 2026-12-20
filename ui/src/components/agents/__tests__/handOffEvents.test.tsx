@@ -183,6 +183,47 @@ describe('hand-off events', () => {
         nameOf,
       ),
     ).toBe('The promotion to production waits: CI fails on abcdef1')
+    expect(
+      systemText(
+        event(3, 'stage.promotion', { ...promotion, status: 'reviewing' }),
+        nameOf,
+      ),
+    ).toBe('An agent reviews abcdef1 before Imbi ships it')
+    expect(
+      systemText(
+        event(4, 'stage.promotion', {
+          ...promotion,
+          reason: 'Adds a setting.',
+          status: 'declined',
+        }),
+        nameOf,
+      ),
+    ).toBe(
+      'The review agent declined the promotion to production, so a person must ship it: Adds a setting.',
+    )
+  })
+
+  it('says what became of a release', () => {
+    const release = {
+      environment: '',
+      from_environment: '',
+      reason: null,
+      sha: 'abcdef1234',
+      status: 'queued',
+    }
+    expect(systemText(event(1, 'stage.promotion', release), nameOf)).toBe(
+      'Imbi releases abcdef1',
+    )
+    expect(
+      systemText(
+        event(2, 'stage.promotion', {
+          ...release,
+          reason: 'the project is archived',
+          status: 'held',
+        }),
+        nameOf,
+      ),
+    ).toBe('The release waits: the project is archived')
   })
 
   it('names the new owner', () => {

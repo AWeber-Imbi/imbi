@@ -1665,8 +1665,8 @@ Cuts a new tag at a commit and promotes it to an environment, as
 | Parameter | What to enter | Default |
 |---|---|---|
 | `project_id` | A project id, or one reference | Required |
-| `from_environment` | The environment slug that runs the commit | Required |
-| `environment` | The environment slug to release to | Required |
+| `from_environment` | The environment slug that runs the commit | Empty |
+| `environment` | The environment slug to release to | Empty |
 | `commit` | The commit to release | Required |
 | `tag` | The tag to cut | Drafted |
 | `release_notes` | Markdown | Drafted |
@@ -1676,6 +1676,12 @@ the commits since the newest tag of the project, or from the history for a
 first release. The step never releases a commit whose CI failed, and
 `environment` must allow promotion. To deploy a commit that already has a
 tag, use a deploy step.
+
+Set both environments, or neither. With neither, the step only cuts the
+release, as **Release** does for a project that releases and does not
+deploy. The draft then does not read the deployments, and the step takes
+`Succeeded` when Imbi cut the release, or when the Release workflow built
+it. `deployment_id` is empty, or the build with a Release workflow.
 
 The step takes `Succeeded` when the deployment succeeds. It takes `Failed`
 when the step fails after its retries, or with the reason in `error`:

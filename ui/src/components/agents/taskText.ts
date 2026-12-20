@@ -231,17 +231,27 @@ function observedText(p: TicketEvent['payload']): string {
 
 /** What became of the promotion that a stage asks Imbi for. */
 function promotionText(p: TicketEvent['payload']): string {
-  const to = String(p.environment)
+  const sha = String(p.sha).slice(0, 7)
+  // A promotion with no environment cuts a release.
+  const what = p.environment
+    ? `promotion to ${String(p.environment)}`
+    : 'release'
   const reason = p.reason ? `: ${String(p.reason)}` : ''
   switch (p.status) {
+    case 'declined':
+      return `The review agent declined the ${what}, so a person must ship it${reason}`
     case 'held':
-      return `The promotion to ${to} waits${reason}`
+      return `The ${what} waits${reason}`
     case 'queued':
-      return `Imbi promotes ${String(p.sha).slice(0, 7)} from ${String(p.from_environment)} to ${to}`
+      return p.environment
+        ? `Imbi promotes ${sha} from ${String(p.from_environment)} to ${String(p.environment)}`
+        : `Imbi releases ${sha}`
     case 'refused':
-      return `The promotion to ${to} was refused${reason}`
+      return `The ${what} was refused${reason}`
+    case 'reviewing':
+      return `An agent reviews ${sha} before Imbi ships it`
     default:
-      return `The promotion to ${to} failed${reason}`
+      return `The ${what} failed${reason}`
   }
 }
 
