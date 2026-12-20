@@ -778,7 +778,7 @@ person with `initiative:process` can change it:
 |---|---|
 | `project_types` | The slugs of the project types that Imbi promotes. Empty: all |
 | `opt_out_fact` | A project fact. A project whose value is `false` opted out |
-| `principals` | The principals that deploy for Imbi, beside `imbi-workflows`. A deployment by one of them does not hold a promotion |
+| `principals` | The principals that deploy for Imbi. A deployment by one of them does not hold a promotion. A deployment by `imbi-workflows` holds it, unless Imbi promoted that commit |
 
 An initiative that only records does not promote.
 

@@ -701,9 +701,10 @@ class PromotionPolicy(pydantic.BaseModel):
     opt_out_fact: str | None = pydantic.Field(
         default=None, max_length=100, pattern=r'^[A-Za-z_][A-Za-z0-9_]*$'
     )
-    #: The principals that deploy for Imbi, beside ``imbi-workflows``. A
-    #: deployment by another principal after the source was deployed
-    #: holds the promotion: it can be a rollback.
+    #: The principals that deploy for Imbi. A deployment by another
+    #: principal after the source was deployed holds the promotion: it can
+    #: be a rollback. ``imbi-workflows`` holds it too, unless Imbi promoted
+    #: that commit.
     principals: list[str] = pydantic.Field(
         default_factory=list[str], max_length=20
     )
