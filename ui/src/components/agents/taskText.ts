@@ -124,6 +124,8 @@ export function systemText(
       return `The deployment to ${p.environment} failed`
     case 'stage.observed':
       return observedText(p)
+    case 'stage.promotion':
+      return promotionText(p)
     case 'state.changed':
       return stateText(String(p.from), String(p.to), p.reason)
     case 'task.created':
@@ -225,6 +227,22 @@ function observedText(p: TicketEvent['payload']): string {
   ]
     .filter(Boolean)
     .join('')
+}
+
+/** What became of the promotion that a stage asks Imbi for. */
+function promotionText(p: TicketEvent['payload']): string {
+  const to = String(p.environment)
+  const reason = p.reason ? `: ${String(p.reason)}` : ''
+  switch (p.status) {
+    case 'held':
+      return `The promotion to ${to} waits${reason}`
+    case 'queued':
+      return `Imbi promotes ${String(p.sha).slice(0, 7)} from ${String(p.from_environment)} to ${to}`
+    case 'refused':
+      return `The promotion to ${to} was refused${reason}`
+    default:
+      return `The promotion to ${to} failed${reason}`
+  }
 }
 
 function stateText(from: string, to: string, reason: unknown): string {

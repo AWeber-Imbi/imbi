@@ -311,6 +311,9 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PUT /organizations/{org_slug}/pm-agent',
         'POST /organizations/{org_slug}/pm-agent/claims',
         'POST /organizations/{org_slug}/pm-agent/claims/{claim_id}/done',
+        # The promotions of processes, for imbi-workflows (ADR 0039).
+        'POST /promotions/claims',
+        'POST /promotions/{promotion_id}/claims/{claim_id}/result',
         # Only a person decides a proposal of the PM agent (PRD H3).
         'POST /organizations/{org_slug}/initiatives/{key}/proposals/{proposal_id}/accept',
         'POST /organizations/{org_slug}/initiatives/{key}/proposals/{proposal_id}/reject',

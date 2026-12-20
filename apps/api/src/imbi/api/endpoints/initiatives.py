@@ -233,6 +233,12 @@ class InitiativeStage(pydantic.BaseModel):
         description='For ``decision``: the earlier stage that a ticket goes '
         'to after a no. ``null``: it closes.',
     )
+    promote: bool = pydantic.Field(
+        default=False,
+        description='For the fact ``deployed``: Imbi promotes the work from '
+        'the environment of the ``deployed`` stage before this one, when '
+        'the checks of the organization pass (ADR 0039).',
+    )
 
     @pydantic.model_validator(mode='after')
     def _exit(self) -> typing.Self:
@@ -250,12 +256,22 @@ class InitiativeStage(pydantic.BaseModel):
             raise ValueError('only the exit fact has a fact')
         if (self.fact == 'deployed') != (self.environment is not None):
             raise ValueError('only the fact deployed has an environment')
+        if self.promote and self.fact != 'deployed':
+            raise ValueError('only the fact deployed can promote')
         return self
 
 
 def _table(table: list[InitiativeStage]) -> list[InitiativeStage]:
     seen: set[str] = set()
+    deployed: str | None = None
     for stage in table:
+        if stage.promote and deployed in (None, stage.environment):
+            raise ValueError(
+                f'{stage.stage!r} promotes, so a stage before it must wait '
+                'for a deploy to another environment'
+            )
+        if stage.fact == 'deployed':
+            deployed = stage.environment
         if stage.stage in seen:
             raise ValueError(f'the stage {stage.stage!r} is there twice')
         if stage.on_no and stage.on_no not in seen:

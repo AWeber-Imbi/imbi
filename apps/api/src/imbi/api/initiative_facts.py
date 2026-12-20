@@ -105,6 +105,15 @@ class Work:
             ]
         )
     )
+    #: What each project and environment serves, and its newest
+    #: deployment.
+    states: dict[tuple[str, str], deployment_nodes.EnvironmentReleaseState] = (
+        dataclasses.field(
+            default_factory=dict[
+                tuple[str, str], deployment_nodes.EnvironmentReleaseState
+            ]
+        )
+    )
 
 
 def _reached(work: Work, pr: PullRequest, key: str) -> bool | None:
@@ -224,7 +233,7 @@ async def projects_of(
     }
 
 
-async def _read(
+async def read(
     db: graph.Graph,
     org_slug: str,
     urls: abc.Collection[str],
@@ -331,6 +340,7 @@ async def _read_deployments(
 
     for state in states:
         place = (state.project_id, str(state.environment.get('slug')))
+        work.states[place] = state
         if state.current:
             work.serving[place] = commit_at(state.current)
         if state.latest.event.status == 'failed' and state.latest.id:
@@ -387,7 +397,7 @@ async def reconcile(db: graph.Graph, tasks: tickets.TicketStore) -> None:
     ):
         found = list(group)
         try:
-            work = await _read(
+            work = await read(
                 db,
                 slugs.get(org_id, ''),
                 {url for task in found for url in task['pr_urls']},

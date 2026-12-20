@@ -5916,7 +5916,8 @@ class TicketStore:
             conn.cursor(row_factory=rows.dict_row) as cursor,
         ):
             await cursor.execute(
-                'SELECT t.organization_id, t.short_id, t.initiative_id,'  # noqa: S608
+                'SELECT t.id, t.organization_id, t.short_id,'  # noqa: S608
+                ' t.initiative_id,'
                 ' t.origin_kind, t.origin, t.custom_fields, t.facts,'
                 ' t.skipped_gates,'
                 ' i.stages, i.record_only,' + _PR_URLS + ','
@@ -6082,6 +6083,26 @@ class TicketStore:
                 return
             skipped = {*stages.skipped(table, task), *gates}
             await _enter(write, process, to, actor, skipped=skipped)
+
+    @_retry_deadlock
+    async def note_promotion(
+        self, organization_id: str, short_id: str, promotion: Row, actor: Actor
+    ) -> bool:
+        """Record what became of the promotion that the stage of the
+        ticket asks for: queued, held and why, refused, failed, or
+        shipped. A repeat of the last one is not recorded. Return whether
+        it was."""
+        async with self._write(organization_id, short_id) as write:
+            last = await _fetch_one(
+                write.conn,
+                'SELECT payload FROM tickets.events WHERE ticket_id = %s'
+                " AND type = 'stage.promotion' ORDER BY seq DESC LIMIT 1",
+                (write.task['id'],),
+            )
+            if last is not None and last['payload'] == promotion:
+                return False
+            await write.event('stage.promotion', promotion, actor)
+            return True
 
 
 async def _last_observed(conn: Conn, ticket_id: uuid.UUID) -> Row | None:

@@ -600,6 +600,13 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'plan',
         'Claim and finish the work of the PM agent, for imbi-pm',
     ),
+    (
+        'initiative:promote',
+        'initiative',
+        'promote',
+        'Claim and finish the promotions of the stages of processes, for '
+        'imbi-workflows',
+    ),
     # Agent memory (ADR 0036). Without these, a person has their own
     # folder only.
     ('memory:read', 'memory', 'read', 'View agent memory'),
@@ -1367,6 +1374,9 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             # Plugin steps run in imbi-api with the credentials of the
             # Integration of the node (ADR 0032).
             'integration:workflow-step:run',
+            # It ships the promotions of the stages of processes
+            # (ADR 0039).
+            'initiative:promote',
             # Not `integration:act-as-service`: an operator grants it,
             # as ADR 0017 requires for every autonomous principal.
         ],

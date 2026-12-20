@@ -162,6 +162,29 @@ describe('hand-off events', () => {
     )
   })
 
+  it('says what became of a promotion', () => {
+    const promotion = {
+      environment: 'production',
+      from_environment: 'staging',
+      reason: null,
+      sha: 'abcdef1234',
+      status: 'queued',
+    }
+    expect(systemText(event(1, 'stage.promotion', promotion), nameOf)).toBe(
+      'Imbi promotes abcdef1 from staging to production',
+    )
+    expect(
+      systemText(
+        event(2, 'stage.promotion', {
+          ...promotion,
+          reason: 'CI fails on abcdef1',
+          status: 'held',
+        }),
+        nameOf,
+      ),
+    ).toBe('The promotion to production waits: CI fails on abcdef1')
+  })
+
   it('names the new owner', () => {
     expect(
       systemText(

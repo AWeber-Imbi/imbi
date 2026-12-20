@@ -10,6 +10,7 @@ export const blankStage = (): InitiativeStage => ({
   holder: holderOf(''),
   instructions: '',
   on_no: null,
+  promote: false,
   stage: '',
 })
 
@@ -59,10 +60,16 @@ export function stageErrors(stages: InitiativeStage[]): (string | undefined)[] {
         return 'This agent does work in another stage. It cannot approve it.'
       return undefined
     }
-    if (exit === 'fact')
-      return fact === 'deployed' && !environment
-        ? 'Choose an environment.'
-        : undefined
+    if (exit === 'fact') {
+      if (fact === 'deployed' && !environment) return 'Choose an environment.'
+      const before = stages
+        .slice(0, at)
+        .filter((s) => s.fact === 'deployed')
+        .pop()
+      if (row.promote && (!before || before.environment === environment))
+        return 'A stage before this one must wait for a deploy to another environment.'
+      return undefined
+    }
     return holder?.agent || holder?.team || holder?.roles?.length
       ? undefined
       : 'Choose who does this stage.'

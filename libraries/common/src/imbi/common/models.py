@@ -689,6 +689,31 @@ class InitiativeWeights(pydantic.BaseModel):
         return _parse_json(value)
 
 
+class PromotionPolicy(pydantic.BaseModel):
+    """Which projects Imbi promotes for the stages of a process
+    (ADR 0039). The controls of ADR 0017 apply as well."""
+
+    #: The slugs of the project types that Imbi promotes. Empty: all.
+    project_types: list[str] = pydantic.Field(
+        default_factory=list[str], max_length=100
+    )
+    #: A project fact. A project whose value of it is ``false`` opted out.
+    opt_out_fact: str | None = pydantic.Field(
+        default=None, max_length=100, pattern=r'^[A-Za-z_][A-Za-z0-9_]*$'
+    )
+    #: The principals that deploy for Imbi, beside ``imbi-workflows``. A
+    #: deployment by another principal after the source was deployed
+    #: holds the promotion: it can be a rollback.
+    principals: list[str] = pydantic.Field(
+        default_factory=list[str], max_length=20
+    )
+
+    @pydantic.model_validator(mode='before')
+    @classmethod
+    def _parse_json(cls, value: object) -> object:
+        return _parse_json(value)
+
+
 OPSLOG_ENTRY_TYPES = typing.Literal[
     'Configured',
     'Decommissioned',
@@ -729,6 +754,10 @@ class Organization(Node):
     #: The weights of the initiative levels.
     initiative_weights: InitiativeWeights = pydantic.Field(
         default_factory=InitiativeWeights
+    )
+    #: Which projects Imbi promotes for a process.
+    promotion: PromotionPolicy = pydantic.Field(
+        default_factory=PromotionPolicy
     )
     #: The operations log entry types that need a ticket.
     opslog_ticket_required: list[OPSLOG_ENTRY_TYPES] = []
