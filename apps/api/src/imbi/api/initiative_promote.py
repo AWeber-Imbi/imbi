@@ -194,7 +194,7 @@ async def check(
             deployment_nodes.started_at(there)
             > deployment_nodes.started_at(current)
             and who not in policy.principals
-            and not await _shipped(db, c.organization_id, there)
+            and not await _shipped(db, c.organization_id, c.target, there)
         ):
             return (
                 f'{who or "someone"} deployed {_label(there)} to {c.target} '
@@ -207,6 +207,7 @@ async def check(
 async def _shipped(
     db: graph.Graph,
     organization_id: str,
+    environment: str,
     deployment: deployment_nodes.ProjectDeployment,
 ) -> bool:
     """Whether Imbi shipped the deployment with a promotion. Workflow
@@ -219,9 +220,9 @@ async def _shipped(
     async with db.pool.connection() as conn:
         cursor = await conn.execute(
             'SELECT 1 FROM tickets.promotions WHERE organization_id = %s'
-            " AND project_id = %s AND status = 'succeeded'"
-            ' AND deployment_run_id = %s',
-            (organization_id, deployment.project_id, run_id),
+            ' AND project_id = %s AND to_environment = %s'
+            " AND status = 'succeeded' AND deployment_run_id = %s",
+            (organization_id, deployment.project_id, environment, run_id),
         )
         return await cursor.fetchone() is not None
 

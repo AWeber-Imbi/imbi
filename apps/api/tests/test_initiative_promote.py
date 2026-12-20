@@ -503,8 +503,14 @@ class PlanTestCase(ProcessTestCase):
             204,
         )
         ours = deployment('production', MERGED + HOUR)
-        for run_id, shipped in (('r1', True), ('r2', False), (None, False)):
-            with self.subTest(run_id):
+        for env, run_id, shipped in (
+            ('production', 'r1', True),
+            ('production', 'r2', False),
+            ('production', None, False),
+            # The run vouches only for the environment of the promotion.
+            ('staging', 'r1', False),
+        ):
+            with self.subTest(env=env, run_id=run_id):
                 found = ours._replace(
                     event=ours.event.model_copy(
                         update={'external_run_id': run_id}
@@ -512,7 +518,7 @@ class PlanTestCase(ProcessTestCase):
                 )
                 self.assertEqual(
                     await initiative_promote._shipped(  # pyright: ignore[reportPrivateUsage]
-                        self.graph, self.org, found
+                        self.graph, self.org, env, found
                     ),
                     shipped,
                 )
