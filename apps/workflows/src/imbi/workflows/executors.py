@@ -1584,11 +1584,16 @@ class Executors:
                 state={**state, 'artifact_run_id': artifact},
                 reached_api=True,
             )
+        ran = found.get('deployment_run_id')
         if status == 'success':
-            return _tagged(state, artifact, status)
+            return _tagged(state, artifact, status, deployment_run_id=ran)
         error = found.get('error')
         return _tagged(
-            state, artifact, status, f'{status}: {error}' if error else status
+            state,
+            artifact,
+            status,
+            f'{status}: {error}' if error else status,
+            deployment_run_id=ran,
         )
 
     async def _tag_deployment(
@@ -1771,10 +1776,13 @@ def _tagged(
     deployment_id: str,
     status: str,
     error: str | None = None,
+    *,
+    deployment_run_id: str | None = None,
 ) -> Outcome:
     return Outcome(
         output=release.Output(
             deployment_id=deployment_id,
+            deployment_run_id=deployment_run_id,
             status=status,
             tag=state['tag'],
             release_notes=state['notes'],
@@ -1791,11 +1799,14 @@ def _with_tag(outcome: Outcome, state: dict[str, typing.Any]) -> Outcome:
     if outcome.output is None:
         return outcome
     status = str(outcome.output['status'])
+    # Without a Release workflow, the run is the deployment.
+    run_id = str(outcome.output['deployment_id'])
     return _tagged(
         state,
-        str(outcome.output['deployment_id']),
+        run_id,
         status,
         f'deployment_{status}' if outcome.failed else None,
+        deployment_run_id=run_id or None,
     )
 
 

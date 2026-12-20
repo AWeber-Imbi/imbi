@@ -219,6 +219,107 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.check())
 
 
+ROW = {
+    'id': uuid.uuid4(),
+    'claim': uuid.uuid4(),
+    'organization_id': 'org',
+    'project_id': 'web',
+    'from_environment': 'staging',
+    'to_environment': 'production',
+    'sha': SHA,
+    'state': {},
+}
+
+
+class ClaimTestCase(unittest.IsolatedAsyncioTestCase):
+    """A claim checks a promotion again before the release step runs."""
+
+    async def asyncSetUp(self) -> None:
+        self.db = mock.Mock()
+        self.rows: list[dict[str, typing.Any] | None] = []
+        self.reasons: list[str | None] = []
+        self.held: list[tuple[uuid.UUID, str]] = []
+        for name, side_effect in (
+            ('_claim', lambda *_: self.rows.pop(0)),
+            ('recheck', lambda *_: self.reasons.pop(0)),
+            (
+                '_hold',
+                lambda _, row, reason: self.held.append((row['id'], reason)),
+            ),
+        ):
+            patcher = mock.patch.object(
+                initiative_promote,
+                name,
+                mock.AsyncMock(side_effect=side_effect),
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def test_it_passes(self) -> None:
+        self.rows = [ROW]
+        self.reasons = [None]
+        self.assertIs(await initiative_promote.claim(self.db), ROW)
+        self.assertEqual(self.held, [])
+
+    async def test_a_held_one_is_skipped(self) -> None:
+        other = {**ROW, 'id': uuid.uuid4()}
+        self.rows = [ROW, other]
+        self.reasons = ['the project is archived', None]
+        self.assertIs(await initiative_promote.claim(self.db), other)
+        self.assertEqual(self.held, [(ROW['id'], 'the project is archived')])
+        self.rows = [ROW, None]
+        self.reasons = ['the project is archived']
+        self.assertIsNone(await initiative_promote.claim(self.db))
+
+    async def test_not_again_after_the_step_ran(self) -> None:
+        row = {**ROW, 'state': {'tag': '1.2.0'}}
+        self.rows = [row]
+        self.assertIs(await initiative_promote.claim(self.db), row)
+
+
+class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.db = mock.Mock()
+        self.states = [state(deployment('staging', MERGED))]
+        self.check = mock.AsyncMock(return_value=None)
+        for target, name, value in (
+            (
+                deployment_nodes,
+                'current_and_latest_from_state',
+                mock.AsyncMock(side_effect=lambda *_: self.states),
+            ),
+            (
+                initiative_promote,
+                '_policy',
+                mock.AsyncMock(return_value=models.PromotionPolicy()),
+            ),
+            (initiative_promote, 'check', self.check),
+        ):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def test_it_checks_the_candidate(self) -> None:
+        target = state(deployment('production', MERGED - HOUR))
+        self.states.append(target)
+        self.assertIsNone(await initiative_promote.recheck(self.db, ROW))
+        candidate = self.check.await_args.args[2]
+        self.assertEqual(
+            (candidate.project_id, candidate.sha, candidate.source),
+            ('web', SHA, 'staging'),
+        )
+        self.assertEqual(candidate.source_state, self.states[0])
+        self.assertEqual(candidate.target_state, target)
+
+    async def test_nothing_in_the_source(self) -> None:
+        self.states = []
+        self.assertIn(
+            'nothing is deployed',
+            await initiative_promote.recheck(self.db, ROW),
+        )
+        self.check.assert_not_awaited()
+
+
 class PlanTestCase(ProcessTestCase):
     """A ticket waits for production, and Imbi promotes from staging."""
 
@@ -293,7 +394,12 @@ class PlanTestCase(ProcessTestCase):
 
     async def claim(self) -> dict[str, typing.Any] | None:
         await self.as_engine()
-        response = await self.client.post('/promotions/claims')
+        with mock.patch.object(
+            initiative_promote,
+            'recheck',
+            mock.AsyncMock(side_effect=lambda *_: self.reason),
+        ):
+            response = await self.client.post('/promotions/claims')
         if response.status_code == 204:
             return None
         self.assertEqual(response.status_code, 200, response.text)
@@ -358,6 +464,58 @@ class PlanTestCase(ProcessTestCase):
         # It shipped: the next round queues nothing new.
         await self.sweep()
         self.assertIsNone(await self.claim())
+
+    async def test_held_at_the_claim_then_queued_again(self) -> None:
+        await self.sweep()
+        self.reason = 'the project is archived'
+        self.assertIsNone(await self.claim())
+        async with self.graph.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT status, reason FROM tickets.promotions'
+            )
+            self.assertEqual(
+                await cursor.fetchall(), [('held', 'the project is archived')]
+            )
+        await self.sweep()
+        self.assertEqual(
+            [p['status'] for p in await self.promotions()], ['queued', 'held']
+        )
+        self.reason = None
+        await self.sweep()
+        self.assertEqual(
+            [p['status'] for p in await self.promotions()],
+            ['queued', 'held', 'queued'],
+        )
+        claim = await self.claim()
+        assert claim
+        self.assertEqual(claim['attempt'], 2)
+
+    async def test_shipped_by_the_run_of_the_deployment(self) -> None:
+        await self.sweep()
+        claim = await self.claim()
+        assert claim
+        self.assertEqual(
+            await self.finish(
+                claim,
+                status='succeeded',
+                output={'deployment_id': 'a1', 'deployment_run_id': 'r1'},
+            ),
+            204,
+        )
+        ours = deployment('production', MERGED + HOUR)
+        for run_id, shipped in (('r1', True), ('r2', False), (None, False)):
+            with self.subTest(run_id):
+                found = ours._replace(
+                    event=ours.event.model_copy(
+                        update={'external_run_id': run_id}
+                    )
+                )
+                self.assertEqual(
+                    await initiative_promote._shipped(  # pyright: ignore[reportPrivateUsage]
+                        self.graph, self.org, found
+                    ),
+                    shipped,
+                )
 
     async def test_a_refusal_is_tried_again_later(self) -> None:
         await self.sweep()

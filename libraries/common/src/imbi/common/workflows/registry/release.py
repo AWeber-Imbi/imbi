@@ -27,6 +27,9 @@ class Params(pydantic.BaseModel):
 
 class Output(pydantic.BaseModel):
     deployment_id: str
+    #: The ``external_run_id`` of the ``Deployment`` that the release
+    #: started. With a Release workflow, ``deployment_id`` is the build.
+    deployment_run_id: str | None = None
     status: str
     tag: str | None
     release_notes: str
@@ -47,6 +50,7 @@ STEP = step_type.StepType(
     output=Output,
     sample_output={
         'deployment_id': 'sample',
+        'deployment_run_id': 'sample',
         'status': 'success',
         'tag': '1.4.0',
         'release_notes': '- Add things',

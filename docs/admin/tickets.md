@@ -750,7 +750,7 @@ The activity of the ticket shows each result one time:
 | Result | Meaning |
 |---|---|
 | Queued | The checks passed. imbi-workflows ships the commit with the code of the `release` step |
-| Waits | A check failed. Imbi checks again each minute |
+| Waits | A check failed. Imbi checks again each minute, also for a queued promotion that failed the check before it shipped |
 | Refused | The promote route refused the promotion. Imbi tries again after 15 minutes |
 | Failed | The release or the deployment failed. Imbi does not try the commit again |
 
@@ -759,7 +759,14 @@ A promotion waits when:
 - The project is archived, its type is not in the policy, or it opted out.
 - The newest deployment to the source environment did not succeed.
 - Another principal deployed to the target environment after the source got
-  the commit. This can be a rollback, so a person must promote.
+  the commit. This can be a rollback, so a person must promote. A deployment
+  that a promotion of Imbi started does not hold the next promotion. Imbi
+  finds it by the run of the deployment, so a later redeployment of the same
+  commit still holds it.
+
+Imbi runs these checks again when imbi-workflows takes a queued promotion,
+before the release starts. A promotion that fails them waits, and Imbi
+queues it again when the checks pass.
 
 The promote route refuses a promotion when the target environment has
 `can_promote` or `allow_autonomous` off, the commit has an open release

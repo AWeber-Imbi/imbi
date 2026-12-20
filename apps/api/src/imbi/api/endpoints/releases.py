@@ -383,7 +383,8 @@ CLEAR_PROMOTE_OF_R: typing.Final[typing.LiteralString] = (
     ' r.promote_at = NULL, r.promote_by = NULL, r.promote_tag = NULL,'
     ' r.promote_committish = NULL, r.promote_environment = NULL,'
     ' r.promote_from_environment = NULL, r.promote_run_id = NULL,'
-    ' r.promote_run_url = NULL, r.promote_error = NULL'
+    ' r.promote_run_url = NULL, r.promote_deployment_run_id = NULL,'
+    ' r.promote_error = NULL'
 )
 
 _RELEASE_ADOPT_TAG: typing.Final[typing.LiteralString] = (

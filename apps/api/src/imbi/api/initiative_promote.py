@@ -17,7 +17,10 @@ There is one row for each commit of a project and environment, so Imbi
 never ships one twice. A refused promotion is tried again after
 :data:`RETRY_REFUSED`, because a release period or an approval can end. A
 failed one is not: the holder of the ticket hears of the failed
-deployment from the facts.
+deployment from the facts. :func:`claim` checks a promotion again before
+the release step first runs, because the project or the target can change
+after Imbi queued it. A promotion that fails the check is ``held``, and
+:func:`plan` queues it again when the check passes.
 """
 
 import dataclasses
@@ -191,7 +194,7 @@ async def check(
             deployment_nodes.started_at(there)
             > deployment_nodes.started_at(current)
             and who not in policy.principals
-            and not await _shipped(db, c, there)
+            and not await _shipped(db, c.organization_id, there)
         ):
             return (
                 f'{who or "someone"} deployed {_label(there)} to {c.target} '
@@ -203,31 +206,22 @@ async def check(
 
 async def _shipped(
     db: graph.Graph,
-    candidate: Candidate,
+    organization_id: str,
     deployment: deployment_nodes.ProjectDeployment,
 ) -> bool:
     """Whether Imbi shipped the deployment with a promotion. Workflow
     steps deploy as ``imbi-workflows`` too, so the principal does not
-    tell. A redeployment of the same commit later, such as a rollback,
-    starts after the promotion ended."""
-    sha = initiative_facts.sha_of(deployment)
-    if not sha:
+    tell. The run of the deployment tells: a redeployment of the same
+    commit, such as a rollback, has a different run."""
+    run_id = deployment.event.external_run_id
+    if not run_id:
         return False
     async with db.pool.connection() as conn:
         cursor = await conn.execute(
             'SELECT 1 FROM tickets.promotions WHERE organization_id = %s'
-            ' AND project_id = %s AND to_environment = %s'
-            " AND status = 'succeeded' AND updated_at >= %s"
-            ' AND (lower(sha) LIKE %s OR %s LIKE lower(sha) || %s)',
-            (
-                candidate.organization_id,
-                candidate.project_id,
-                candidate.target,
-                deployment_nodes.started_at(deployment),
-                f'{sha}%',
-                sha,
-                '%',
-            ),
+            " AND project_id = %s AND status = 'succeeded'"
+            ' AND deployment_run_id = %s',
+            (organization_id, deployment.project_id, run_id),
         )
         return await cursor.fetchone() is not None
 
@@ -276,9 +270,13 @@ async def _consider(
 ) -> None:
     c = candidate
     row = await _row(db, c)
-    if row is None or (
-        row['status'] == 'refused'
-        and row['updated_at'] <= _now() - RETRY_REFUSED
+    if (
+        row is None
+        or row['status'] == 'held'
+        or (
+            row['status'] == 'refused'
+            and row['updated_at'] <= _now() - RETRY_REFUSED
+        )
     ):
         reason = await check(db, policy, c)
         if reason is None:
@@ -313,7 +311,7 @@ async def _row(db: graph.Graph, candidate: Candidate) -> Row | None:
 
 
 async def queue(db: graph.Graph, candidate: Candidate) -> None:
-    """Queue the promotion, or queue a refused one again."""
+    """Queue the promotion, or queue a refused or held one again."""
     c = candidate
     async with db.pool.connection() as conn:
         await conn.execute(
@@ -326,14 +324,64 @@ async def queue(db: graph.Graph, candidate: Candidate) -> None:
             ' from_environment = excluded.from_environment,'
             ' due_at = clock_timestamp(), claim = NULL, claimed_at = NULL,'
             ' updated_at = clock_timestamp()'
-            " WHERE p.status = 'refused'",
+            " WHERE p.status IN ('refused', 'held')",
             (c.organization_id, c.project_id, c.source, c.target, c.sha),
         )
 
 
 async def claim(db: graph.Graph) -> Row | None:
     """Claim the promotion that is due first, of any organization. A
-    claim with no result after :data:`CLAIM_TIMEOUT` opens again."""
+    claim with no result after :data:`CLAIM_TIMEOUT` opens again.
+
+    Before the release step first runs (no ``state``), the checks of
+    :func:`check` run again. A promotion that fails them is ``held``, and
+    the next one is claimed."""
+    while (row := await _claim(db)) is not None:
+        if row['state']:
+            return row  # The step ran: the checks were made.
+        reason = await recheck(db, row)
+        if reason is None:
+            return row
+        await _hold(db, row, reason)
+    return None
+
+
+async def recheck(db: graph.Graph, row: Row) -> str | None:
+    """Why Imbi must not ship the claimed promotion now, or ``None``."""
+    found = await deployment_nodes.current_and_latest_from_state(
+        db, [row['project_id']]
+    )
+    states = {str(s.environment.get('slug')): s for s in found}
+    source = states.get(row['from_environment'])
+    if source is None:
+        return f'nothing is deployed to {row["from_environment"]}'
+    return await check(
+        db,
+        await _policy(db, row['organization_id']),
+        Candidate(
+            row['organization_id'],
+            '',
+            row['project_id'],
+            row['from_environment'],
+            row['to_environment'],
+            row['sha'],
+            source,
+            states.get(row['to_environment']),
+        ),
+    )
+
+
+async def _hold(db: graph.Graph, row: Row, reason: str) -> None:
+    async with db.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE tickets.promotions SET status = 'held', reason = %s,"
+            ' claim = NULL, claimed_at = NULL, updated_at = clock_timestamp()'
+            " WHERE id = %s AND claim = %s AND status = 'running'",
+            (reason, row['id'], row['claim']),
+        )
+
+
+async def _claim(db: graph.Graph) -> Row | None:
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
@@ -394,14 +442,16 @@ async def finish(
     else:
         sql = (
             'UPDATE tickets.promotions SET status = %s, output = %s,'
-            ' reason = %s, claim = NULL, claimed_at = NULL,'
-            ' updated_at = clock_timestamp()'
+            ' reason = %s, deployment_run_id = %s, claim = NULL,'
+            ' claimed_at = NULL, updated_at = clock_timestamp()'
             " WHERE id = %s AND claim = %s AND status = 'running'"
         )
+        output = result.output or {}
         params = (
             result.status,
             None if result.output is None else pg_json.Jsonb(result.output),
             result.reason,
+            output.get('deployment_run_id') or None,
             promotion_id,
             claim_id,
         )

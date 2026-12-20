@@ -1442,7 +1442,7 @@ columns = ["project_id"]
 [[tables]]
 name = "promotions"
 constraints = [
-  "CONSTRAINT promotions_status_check CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'refused'))",
+  "CONSTRAINT promotions_status_check CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'refused', 'held'))",
 ]
 
 [tables.columns]
@@ -1458,6 +1458,8 @@ attempt = "INTEGER NOT NULL DEFAULT 1"
 state = "JSONB NOT NULL DEFAULT '{}'::jsonb"
 output = "JSONB"
 reason = "TEXT"
+# The external_run_id of the Deployment that the promotion started.
+deployment_run_id = "TEXT"
 due_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 claim = "UUID"
 claimed_at = "TIMESTAMP WITH TIME ZONE"

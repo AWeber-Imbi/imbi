@@ -26336,6 +26336,8 @@ export interface components {
             artifact_run_id?: string | null;
             /** Artifact Run Url */
             artifact_run_url?: string | null;
+            /** Deployment Run Id */
+            deployment_run_id?: string | null;
             /** Error */
             error?: string | null;
             /** Requested By */
