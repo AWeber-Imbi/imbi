@@ -791,6 +791,46 @@ person with `initiative:process` can change it:
 
 An initiative that only records does not promote.
 
+##### A stage that waits for a release
+
+A stage that waits for `released` can promote too. It needs no stage before
+it. For each project of a merged pull request that releases and has no
+release since the merge, Imbi cuts a release at the merge commit, with the
+code of the `release` step and no environments. The checks of the project
+apply: archived, type, and opt-out. The checks of the environments do not.
+The release route refuses a release when delivery is off for the project,
+the tag does not match a tag format of the project, CI fails on the commit,
+or a release of the tag is building. The `released` fact then moves the
+ticket on.
+
+##### A review agent
+
+A stage that promotes can have a review agent (**Reviewed by agent**,
+`review_agent`). When a new commit passes the checks, Imbi makes a ticket
+for the agent, as a child of the ticket of the stage, before it queues the
+commit. The ticket gives the project, the environments, the commit that the
+target runs now, and the commit to promote. The agent returns:
+
+| Field | Meaning |
+|---|---|
+| `safe` | `true` only when there are no blockers |
+| `classification` | What the change is, in one sentence |
+| `blockers` | Each one has a `kind` (`acceptance_coverage`, `new_setting_without_default`, `external_contract`, `breaking_change`, or `other`) and a `detail` |
+
+The owner of the ticket of the stage owns the review ticket. When the owner
+cannot make agent tickets, the service account of the agent owns it. When
+neither can, the promotion waits.
+
+| Result | Meaning |
+|---|---|
+| Reviewing | The agent reviews the change. Imbi checks the review ticket each minute |
+| Queued | The review ticket closed as done, and the agent found the change safe |
+| Declined | The agent found a blocker, or the review ticket closed in a different way. The activity shows the classification and the blockers. Imbi does not review or promote the commit again: a person must promote it |
+
+Imbi reviews each commit one time. A new commit gets a new review. A
+promotion that waits or that was refused after its review does not get a
+new review.
+
 #### A gate stops the deployment
 
 A gate before a stage that waits for `deployed` stops each deployment and

@@ -105,6 +105,26 @@ END
 $step$;
 '''
 
+# A promotion can wait for the review agent of its stage. The table is
+# small, so the new check is valid at once.
+[[steps]]
+name = "promotions-review-statuses"
+after_tables = true
+when = """
+SELECT NOT EXISTS (
+         SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'tickets.promotions'::regclass
+            AND conname = 'promotions_status_check'
+            AND pg_get_constraintdef(oid) LIKE '%declined%')
+"""
+sql = '''
+ALTER TABLE tickets.promotions
+  DROP CONSTRAINT IF EXISTS promotions_status_check,
+  ADD CONSTRAINT promotions_status_check
+    CHECK (status IN ('reviewing', 'declined', 'queued', 'running',
+                      'succeeded', 'failed', 'refused', 'held'));
+'''
+
 # Release B: drop the views that release A left under the old names.
 # No release after A uses them. Only when `agent_runtime` has no table,
 # so that CASCADE can drop views only.
@@ -1442,7 +1462,7 @@ columns = ["project_id"]
 [[tables]]
 name = "promotions"
 constraints = [
-  "CONSTRAINT promotions_status_check CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'refused', 'held'))",
+  "CONSTRAINT promotions_status_check CHECK (status IN ('reviewing', 'declined', 'queued', 'running', 'succeeded', 'failed', 'refused', 'held'))",
 ]
 
 [tables.columns]
@@ -1460,6 +1480,8 @@ output = "JSONB"
 reason = "TEXT"
 # The external_run_id of the Deployment that the promotion started.
 deployment_run_id = "TEXT"
+# The short id of the ticket of the review agent of the stage.
+review_task_id = "TEXT"
 due_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 claim = "UUID"
 claimed_at = "TIMESTAMP WITH TIME ZONE"

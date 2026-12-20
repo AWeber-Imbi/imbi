@@ -55,7 +55,6 @@ from imbi.api import tickets as ticket_store
 from imbi.api.auth import organizations, permissions
 from imbi.api.email import client as email_client
 from imbi.api.email import templates as email_templates
-from imbi.api.endpoints import agents as agents_api
 from imbi.api.endpoints import project_deployments, tickets
 from imbi.api.endpoints import swarms as swarms_api
 from imbi.api.plugins.resolution import ResolvedCapability
@@ -799,15 +798,12 @@ async def _step_owner(
         return ticket_owner
     origin: dict[str, typing.Any] = run['origin'] or {}
     person: str | None = origin.get('user')
-    if person and (
-        person == activator or await tickets.may_create(db, org_slug, person)
-    ):
+    if person and person == activator:
         return person
-    if agent_id:
-        account = await agents_api.service_account_slug(db, agent_id)
-        if account and await tickets.may_create(db, org_slug, account):
-            return account
-    return activator
+    return (
+        await tickets.owner_or_service_account(db, org_slug, person, agent_id)
+        or activator
+    )
 
 
 async def _ticket_owner(

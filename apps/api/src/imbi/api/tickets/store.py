@@ -87,6 +87,11 @@ SWARM_RUN_ORIGIN = 'swarm_run'
 PM_ORIGIN = 'pm_agent'
 PM_ANALYSIS_ORIGIN = 'pm_analysis'
 
+#: The origin kind of the ticket of an agent that reviews a change before
+#: Imbi promotes it (ADR 0039). The origin id is the id of the
+#: organization.
+PROMOTION_REVIEW_ORIGIN = 'promotion_review'
+
 
 def reopens(origin_kind: str) -> bool:
     """Return ``False`` for a ticket that never reopens: a ticket of a
@@ -6837,7 +6842,12 @@ def follows_process(origin_kind: str, origin: Row | None) -> bool:
     or of a swarm run does not: it ends where it started."""
     return (
         origin_kind
-        not in (*CHILD_ORIGIN_KINDS, SWARM_RUN_ORIGIN, PM_ANALYSIS_ORIGIN)
+        not in (
+            *CHILD_ORIGIN_KINDS,
+            SWARM_RUN_ORIGIN,
+            PM_ANALYSIS_ORIGIN,
+            PROMOTION_REVIEW_ORIGIN,
+        )
         and workflow_step_origin({'origin': origin}) is None
     )
 

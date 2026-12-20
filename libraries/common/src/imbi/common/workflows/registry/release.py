@@ -1,4 +1,10 @@
-"""Release: cut a new tag at a commit and promote it, as the UI does."""
+"""Release: cut a new tag at a commit and promote it, as the UI does.
+
+With no environments, the step only cuts the release, for a project that
+releases and does not deploy.
+"""
+
+import typing
 
 import pydantic
 
@@ -9,10 +15,14 @@ from imbi.common.workflows.registry import deploy
 class Params(pydantic.BaseModel):
     project_id: str = pydantic.Field(min_length=1)
     from_environment: str = pydantic.Field(
-        min_length=1, description='The environment that runs the commit.'
+        default='',
+        description='The environment that runs the commit. Empty, with '
+        'no environment: only cut the release.',
     )
     environment: str = pydantic.Field(
-        min_length=1, description='The environment to release to.'
+        default='',
+        description='The environment to release to. Empty, with no '
+        'from_environment: only cut the release.',
     )
     commit: str = pydantic.Field(min_length=1)
     tag: str = pydantic.Field(
@@ -23,6 +33,14 @@ class Params(pydantic.BaseModel):
     release_notes: str = pydantic.Field(
         default='', description='Markdown. Empty: drafted with the tag.'
     )
+
+    @pydantic.model_validator(mode='after')
+    def _environments(self) -> typing.Self:
+        if bool(self.from_environment) != bool(self.environment):
+            raise ValueError(
+                'set both from_environment and environment, or neither'
+            )
+        return self
 
 
 class Output(pydantic.BaseModel):
@@ -44,7 +62,8 @@ STEP = step_type.StepType(
     label='Release',
     description=(
         'Cuts a new tag at a commit and promotes it to an environment, then '
-        'waits for the build and the rollout.'
+        'waits for the build and the rollout. With no environments, it only '
+        'cuts the release.'
     ),
     params=Params,
     output=Output,

@@ -77,6 +77,8 @@ class PullRequest:
     #: When GitHub merged it, and the time of the commit that this made.
     merged_at: datetime.datetime = NEVER
     commit_at: datetime.datetime = NEVER
+    #: The merge commit, lower case.
+    sha: str = ''
 
 
 @dataclasses.dataclass
@@ -264,6 +266,7 @@ async def _read(
                 ticket_steps._state(row),  # pyright: ignore[reportPrivateUsage]
                 merged_at,
                 merged_at,
+                str(row['sha'] or '').lower(),
             ),
         ).projects.add(row['project_id'])
     # Each project of a merged pull request, also one that did not sync
@@ -415,7 +418,9 @@ async def reconcile(db: graph.Graph, tasks: tickets.TicketStore) -> None:
             await _observe(tasks, work, task)
         # The stages of the rows are from before the moves: a ticket that
         # reached a stage that promotes is planned in the next round.
-        await initiative_promote.plan(db, tasks, org_id, work, found)
+        await initiative_promote.plan(
+            db, tasks, org_id, slugs.get(org_id, ''), work, found
+        )
 
 
 def _keys(table: list[Row]) -> set[str]:

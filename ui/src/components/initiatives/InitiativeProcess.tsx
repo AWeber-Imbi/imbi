@@ -487,6 +487,7 @@ function StageFields({
                 environment: null,
                 fact: v as InitiativeStage['fact'],
                 promote: false,
+                review_agent: null,
               })
             }
             options={Object.entries(FACTS).map(([value, label]) => ({
@@ -506,7 +507,7 @@ function StageFields({
           )}
         </Row>
       )}
-      {stage.fact === 'deployed' && (
+      {(stage.fact === 'deployed' || stage.fact === 'released') && (
         <Row label="">
           <label className="text-primary flex items-start gap-2 text-sm">
             <Checkbox
@@ -514,17 +515,29 @@ function StageFields({
               className="mt-0.5"
               disabled={disabled}
               onCheckedChange={(v) =>
-                onChange({ ...stage, promote: v === true })
+                onChange({ ...stage, promote: v === true, review_agent: null })
               }
             />
             <span>
-              Imbi promotes
+              {stage.fact === 'deployed' ? 'Imbi promotes' : 'Imbi releases'}
               <span className="text-tertiary block text-[12.5px]">
-                From the environment of the deploy stage before this one, when
-                the checks of the organization pass.
+                {stage.fact === 'deployed'
+                  ? 'From the environment of the deploy stage before this one, when the checks of the organization pass.'
+                  : 'Imbi cuts a release at the merge commit of each project that releases and does not deploy.'}
               </span>
             </span>
           </label>
+        </Row>
+      )}
+      {stage.promote && (
+        <Row label="Reviewed by agent">
+          <Combobox
+            className="h-9 w-64"
+            disabled={disabled}
+            onChange={(v) => onChange({ ...stage, review_agent: v || null })}
+            options={[{ label: 'No review', value: '' }, ...agents]}
+            value={stage.review_agent ?? ''}
+          />
         </Row>
       )}
       {decision ? (

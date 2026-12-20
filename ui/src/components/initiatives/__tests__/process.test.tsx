@@ -94,6 +94,24 @@ describe('the stage table', () => {
     expect(stageErrors([triage, own])[1]).toMatch('cannot approve')
   })
 
+  it('lets a stage that waits for a release promote', () => {
+    const merged = stage({ exit: 'fact', fact: 'merged', stage: 'merged' })
+    const released = stage({
+      exit: 'fact',
+      fact: 'released',
+      promote: true,
+      review_agent: 'reviewer',
+      stage: 'released',
+    })
+    expect(stageErrors([merged, released])).toEqual([undefined, undefined])
+    const deployed = {
+      ...released,
+      environment: 'production',
+      fact: 'deployed' as const,
+    }
+    expect(stageErrors([merged, deployed])[1]).toMatch('wait for a deploy')
+  })
+
   it('closes a ticket after a no when its stage is gone', () => {
     expect(removeStage(TABLE, 0)[0].on_no).toBeNull()
   })

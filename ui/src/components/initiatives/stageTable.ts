@@ -11,6 +11,7 @@ export const blankStage = (): InitiativeStage => ({
   instructions: '',
   on_no: null,
   promote: false,
+  review_agent: null,
   stage: '',
 })
 
@@ -66,7 +67,11 @@ export function stageErrors(stages: InitiativeStage[]): (string | undefined)[] {
         .slice(0, at)
         .filter((s) => s.fact === 'deployed')
         .pop()
-      if (row.promote && (!before || before.environment === environment))
+      if (
+        row.promote &&
+        fact === 'deployed' &&
+        (!before || before.environment === environment)
+      )
         return 'A stage before this one must wait for a deploy to another environment.'
       return undefined
     }

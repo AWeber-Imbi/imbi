@@ -485,6 +485,8 @@ class AgentTaskOrigin(pydantic.BaseModel):
         # A proposal of the PM agent made it (ADR 0040).
         'pm_agent',
         'pm_analysis',
+        # The review agent of a stage that promotes (ADR 0039).
+        'promotion_review',
     ]
     #: The email of the person, for a ``human`` origin.
     user: str | None = None
@@ -1739,6 +1741,21 @@ async def may_create(db: graph.Graph, org_slug: str, owner: str) -> bool:
     member that holds ``ticket:create``.
     """
     return await _may(db, org_slug, owner, 'ticket:create')
+
+
+async def owner_or_service_account(
+    db: graph.Graph, org_slug: str, person: str | None, agent_id: str | None
+) -> str | None:
+    """Return the owner of an agent task: the person when they can make
+    agent tasks in the org, else the service account of the agent when it
+    can, else ``None``."""
+    if person and await may_create(db, org_slug, person):
+        return person
+    if agent_id:
+        account = await agents.service_account_slug(db, agent_id)
+        if account and await may_create(db, org_slug, account):
+            return account
+    return None
 
 
 async def may_read(db: graph.Graph, org_slug: str, email: str) -> bool:

@@ -1,10 +1,12 @@
 """Tests for the promotions of the stages of processes (ADR 0039)."""
 
+import contextlib
 import dataclasses
 import datetime
 import typing
 import unittest
 import uuid
+from collections import abc
 from unittest import mock
 
 import pydantic
@@ -16,7 +18,9 @@ from apps.api.tests.endpoints.test_initiative_stages import (
 )
 from apps.api.tests.test_initiative_facts import HOUR, MERGED, PR, fact, stored
 from imbi.api import initiative_facts, initiative_promote, tickets
+from imbi.api.endpoints import agents as agents_api
 from imbi.api.endpoints import initiatives as initiative_endpoints
+from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.initiative_facts import PullRequest, Work
 from imbi.api.tickets import stages
 from imbi.common import deployments as deployment_nodes
@@ -109,6 +113,29 @@ class PromotionTestCase(unittest.TestCase):
         table.insert(1, stage.model_validate(fact('deployed:staging')))
         self.assertEqual(initiative_endpoints._table(table), table)  # pyright: ignore[reportPrivateUsage]
 
+    def test_a_stage_that_waits_for_a_release_promotes(self) -> None:
+        stage = initiative_endpoints.InitiativeStage
+        # No deploy before it: it has no environments.
+        table = [
+            stage.model_validate(fact('merged')),
+            stage.model_validate(fact('released', promote=True)),
+        ]
+        self.assertEqual(initiative_endpoints._table(table), table)  # pyright: ignore[reportPrivateUsage]
+        stored_table = [stored(s.model_dump()) for s in table]
+        self.assertEqual(stages.promotion(stored_table, 1), ('', ''))
+        self.assertIsNone(stages.promotion(stored_table, 0))
+
+    def test_only_a_stage_that_promotes_has_a_review_agent(self) -> None:
+        stage = initiative_endpoints.InitiativeStage
+        with self.assertRaisesRegex(ValueError, 'review agent'):
+            stage.model_validate(
+                fact('deployed:production', review_agent='reviewer')
+            )
+        found = stage.model_validate(
+            fact('deployed:production', promote=True, review_agent='reviewer')
+        )
+        self.assertEqual(found.review_agent, 'reviewer')
+
 
 class CandidatesTestCase(unittest.TestCase):
     def candidates(self, found: Work) -> list[initiative_promote.Candidate]:
@@ -140,6 +167,54 @@ class CandidatesTestCase(unittest.TestCase):
         found = work(staging=MERGED)
         found.pull_requests[PR.format(1)].state = 'open'
         self.assertEqual(self.candidates(found), [])
+
+
+def releasing(released: datetime.datetime | None, sha: str = SHA) -> Work:
+    """A merged pull request of ``lib``, which releases and does not
+    deploy, with its newest release at ``released``."""
+    found = Work(
+        {PR.format(1): PullRequest({'lib'}, 'merged', MERGED, MERGED, sha)}
+    )
+    found.released['lib'] = released or initiative_facts.NEVER
+    return found
+
+
+class ReleasesTestCase(unittest.TestCase):
+    def test_no_release_since_the_merge(self) -> None:
+        for released in (None, MERGED - HOUR):
+            with self.subTest(released=released):
+                [found] = initiative_promote.releases(
+                    releasing(released), TASK
+                )
+                self.assertEqual(
+                    (found.project_id, found.sha, found.source, found.target),
+                    ('lib', SHA, '', ''),
+                )
+                self.assertIsNone(found.source_state)
+                self.assertTrue(found.is_release)
+
+    def test_only_the_newest_merge_of_a_project(self) -> None:
+        found = releasing(None)
+        found.pull_requests[PR.format(2)] = PullRequest(
+            {'lib'}, 'merged', MERGED + HOUR, MERGED + HOUR, 'b' * 40
+        )
+        task = {**TASK, 'pr_urls': [PR.format(2), PR.format(1)]}
+        [newest] = initiative_promote.releases(found, task)
+        self.assertEqual(newest.sha, 'b' * 40)
+
+    def test_nothing_to_release(self) -> None:
+        # A release since the merge: the facts move the ticket.
+        self.assertEqual(
+            initiative_promote.releases(releasing(MERGED), TASK), []
+        )
+        # No merge commit.
+        self.assertEqual(
+            initiative_promote.releases(releasing(None, sha=''), TASK), []
+        )
+        # The project does not release.
+        found = releasing(None)
+        del found.released['lib']
+        self.assertEqual(initiative_promote.releases(found, TASK), [])
 
 
 class CheckTestCase(unittest.IsolatedAsyncioTestCase):
@@ -217,6 +292,19 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn('imbi-workflows deployed', await self.check() or '')
         self.shipped = True
         self.assertIsNone(await self.check())
+
+    async def test_a_release_has_no_environments_to_check(self) -> None:
+        later = deployment('production', MERGED + HOUR, by='jane')
+        self.candidate = dataclasses.replace(
+            self.candidate,
+            source='',
+            target='',
+            source_state=None,
+            target_state=state(later),
+        )
+        self.assertIsNone(await self.check())
+        self.props['archived'] = True
+        self.assertIn('archived', await self.check() or '')
 
 
 ROW = {
@@ -322,6 +410,16 @@ class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidate.source_state, self.states[0])
         self.assertEqual(candidate.target_state, target)
 
+    async def test_a_release(self) -> None:
+        row = {**ROW, 'from_environment': '', 'to_environment': ''}
+        self.assertIsNone(await initiative_promote.recheck(self.db, row))
+        candidate = self.check.await_args.args[2]
+        self.assertIsNone(candidate.source_state)
+        self.assertIsNone(candidate.target_state)
+        typing.cast(
+            'mock.AsyncMock', deployment_nodes.current_and_latest_from_state
+        ).assert_not_awaited()
+
     async def test_nothing_in_the_source(self) -> None:
         self.states = []
         self.assertIn(
@@ -329,6 +427,186 @@ class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
             await initiative_promote.recheck(self.db, ROW),
         )
         self.check.assert_not_awaited()
+
+
+class _Pool:
+    """Records each statement."""
+
+    def __init__(self) -> None:
+        self.sql: list[tuple[str, typing.Any]] = []
+
+    @contextlib.asynccontextmanager
+    async def connection(self) -> abc.AsyncGenerator[mock.Mock]:
+        conn = mock.Mock()
+        conn.execute = mock.AsyncMock(
+            side_effect=lambda sql, params=None: self.sql.append((sql, params))
+        )
+        yield conn
+
+
+class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
+    """The review agent of the stage reviews each new commit before Imbi
+    queues it."""
+
+    async def asyncSetUp(self) -> None:
+        self.db = mock.Mock()
+        self.db.pool = _Pool()
+        self.row: dict[str, typing.Any] | None = None
+        self.review: dict[str, typing.Any] = {
+            'short_id': 'T-2',
+            'status': 'queued',
+            'outcome': None,
+            'structured_output': None,
+        }
+        self.tasks = mock.Mock()
+        self.tasks.note_promotion = mock.AsyncMock()
+        self.tasks.get = mock.AsyncMock(
+            side_effect=lambda _, short_id: {
+                'T-1': {'owner': 'jane@x.com'}
+            }.get(short_id, self.review if short_id == 'T-2' else None)
+        )
+        self.queue = mock.AsyncMock()
+        self.make_task = mock.AsyncMock(return_value=(self.review, True))
+        for target, name, value in (
+            (
+                initiative_promote,
+                '_row',
+                mock.AsyncMock(side_effect=lambda *_: self.row),
+            ),
+            (initiative_promote, 'check', mock.AsyncMock(return_value=None)),
+            (initiative_promote, 'queue', self.queue),
+            (tickets_api, 'may_create', mock.AsyncMock(return_value=True)),
+            (tickets_api, 'make_task', self.make_task),
+        ):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        [self.candidate] = initiative_promote.candidates(
+            work(staging=MERGED), TASK, 'staging', 'production'
+        )
+
+    async def consider(self) -> dict[str, typing.Any]:
+        await initiative_promote._consider(  # pyright: ignore[reportPrivateUsage]
+            self.db,
+            self.tasks,
+            models.PromotionPolicy(),
+            self.candidate,
+            'org',
+            'rev-id',
+            'reviewer',
+        )
+        return self.tasks.note_promotion.await_args.args[2]
+
+    def reviewed(self, outcome: str, **result: typing.Any) -> None:
+        self.row = {
+            'id': uuid.uuid4(),
+            'status': 'reviewing',
+            'review_task_id': 'T-2',
+        }
+        self.review.update(
+            status='closed', outcome=outcome, structured_output=result or None
+        )
+
+    async def test_a_new_commit_is_reviewed(self) -> None:
+        note = await self.consider()
+        self.assertEqual(note['status'], 'reviewing')
+        self.queue.assert_not_awaited()
+        args = self.make_task.await_args.args
+        data, origin, key, owner = args[4], args[5], args[6], args[7]
+        self.assertEqual(data.agent_slug, 'reviewer')
+        self.assertEqual(data.project_ids, ['web'])
+        self.assertIn(f'to_ref: {SHA}', data.description)
+        self.assertEqual(origin.kind, 'promotion_review')
+        self.assertEqual(key, f'web:production:{SHA}')
+        self.assertEqual(owner, 'jane@x.com')
+        self.assertEqual(args[9], initiative_promote.REVIEW_SCHEMA)
+        self.assertEqual(args[10], 'T-1')
+        [(sql, params)] = self.db.pool.sql
+        self.assertIn("'reviewing'", sql)
+        self.assertEqual(params[-1], 'T-2')
+
+    async def test_the_agent_owns_the_review_after_the_owner(self) -> None:
+        typing.cast('mock.AsyncMock', tickets_api.may_create).side_effect = (
+            lambda _, __, owner: owner != 'jane@x.com'
+        )
+        with mock.patch.object(
+            agents_api,
+            'service_account_slug',
+            mock.AsyncMock(return_value='reviewer-sa'),
+        ):
+            await self.consider()
+        self.assertEqual(self.make_task.await_args.args[7], 'reviewer-sa')
+
+    async def test_a_refusal_of_the_store_holds_it(self) -> None:
+        self.make_task.side_effect = tickets.ParentNotFound('T-1')
+        note = await self.consider()
+        self.assertEqual(note['status'], 'held')
+        self.assertIn('ParentNotFound', note['reason'])
+        self.assertEqual(self.db.pool.sql, [])
+
+    async def test_an_open_review_waits(self) -> None:
+        self.row = {
+            'id': uuid.uuid4(),
+            'status': 'reviewing',
+            'review_task_id': 'T-2',
+        }
+        self.assertEqual((await self.consider())['status'], 'reviewing')
+        self.assertEqual(self.db.pool.sql, [])
+        self.make_task.assert_not_awaited()
+
+    async def test_a_safe_change_is_queued(self) -> None:
+        self.reviewed(
+            'done_acted', safe=True, classification='A fix.', blockers=[]
+        )
+        self.assertEqual((await self.consider())['status'], 'queued')
+        [(_, params)] = self.db.pool.sql
+        self.assertEqual(params[:2], ('queued', None))
+
+    async def test_a_change_that_is_not_safe_is_declined(self) -> None:
+        self.reviewed(
+            'done_acted',
+            safe=False,
+            classification='Adds a setting.',
+            blockers=[{'kind': 'new_setting_without_default', 'detail': 'X'}],
+        )
+        note = await self.consider()
+        self.assertEqual(note['status'], 'declined')
+        self.assertEqual(
+            note['reason'],
+            'Adds a setting. Blockers: new_setting_without_default: X',
+        )
+        [(_, params)] = self.db.pool.sql
+        self.assertEqual(params[0], 'declined')
+
+    async def test_a_failed_review_is_declined(self) -> None:
+        self.reviewed('failed_external')
+        note = await self.consider()
+        self.assertEqual(note['status'], 'declined')
+        self.assertIn('failed_external', note['reason'])
+
+    async def test_a_declined_one_is_not_reviewed_or_queued_again(
+        self,
+    ) -> None:
+        self.row = {
+            'id': uuid.uuid4(),
+            'status': 'declined',
+            'reason': 'Adds a setting.',
+            'updated_at': initiative_promote._now()
+            - datetime.timedelta(days=1),  # pyright: ignore[reportPrivateUsage]
+        }
+        note = await self.consider()
+        self.assertEqual(
+            (note['status'], note['reason']), ('declined', 'Adds a setting.')
+        )
+        self.make_task.assert_not_awaited()
+        self.queue.assert_not_awaited()
+
+    async def test_a_held_one_is_not_reviewed_again(self) -> None:
+        # It passed its review before the claim held it.
+        self.row = {'id': uuid.uuid4(), 'status': 'held', 'reason': 'x'}
+        self.assertEqual((await self.consider())['status'], 'queued')
+        self.make_task.assert_not_awaited()
+        self.queue.assert_awaited_once()
 
 
 class PlanTestCase(ProcessTestCase):
