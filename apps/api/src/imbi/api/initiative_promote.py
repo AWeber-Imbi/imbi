@@ -83,7 +83,7 @@ _COLUMNS: typing.LiteralString = (
 
 _NEWEST_RELEASE: typing.LiteralString = """
 MATCH (p:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
-WHERE r.tag IS NOT NULL
+WHERE r.tag IS NOT NULL AND r.tag <> {tag}
 RETURN max(r.created_at) AS created_at
 """
 
@@ -661,7 +661,11 @@ async def recheck(db: graph.Graph, row: Row) -> str | None:
     if not row['to_environment']:
         # A release made since Imbi queued this one is newer: cutting this
         # one now would tag an older commit after it.
-        if await _released_since(db, row['project_id'], row['created_at']):
+        # Not its own tag: a cut whose result was lost made that one.
+        own = str(row['state'].get('tag') or '')
+        if await _released_since(
+            db, row['project_id'], own, row['created_at']
+        ):
             return 'the project has a newer release'
     else:
         found = await deployment_nodes.current_and_latest_from_state(
@@ -687,10 +691,12 @@ async def recheck(db: graph.Graph, row: Row) -> str | None:
 
 
 async def _released_since(
-    db: graph.Graph, project_id: str, since: datetime.datetime
+    db: graph.Graph, project_id: str, own: str, since: datetime.datetime
 ) -> bool:
     found = await db.execute(
-        _NEWEST_RELEASE, {'project_id': project_id}, ['created_at']
+        _NEWEST_RELEASE,
+        {'project_id': project_id, 'tag': own},
+        ['created_at'],
     )
     newest = graph.parse_agtype(found[0]['created_at']) if found else None
     return (

@@ -448,6 +448,21 @@ class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.check.assert_not_awaited()
 
+    async def test_its_own_release_is_not_newer(self) -> None:
+        # The cut made 1.5.0, and its result was lost.
+        row = {
+            **ROW,
+            'from_environment': '',
+            'to_environment': '',
+            'state': {'tag': '1.5.0'},
+        }
+        self.db.execute = mock.AsyncMock(return_value=[{'created_at': None}])
+        self.assertIsNone(await initiative_promote.recheck(self.db, row))
+        self.assertEqual(
+            self.db.execute.await_args.args[1],
+            {'project_id': 'web', 'tag': '1.5.0'},
+        )
+
     async def test_nothing_in_the_source(self) -> None:
         self.states = []
         self.assertIn(
