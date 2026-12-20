@@ -193,6 +193,19 @@ class ReleasesTestCase(unittest.TestCase):
                 self.assertIsNone(found.source_state)
                 self.assertTrue(found.is_release)
 
+    def test_by_the_time_of_the_merge(self) -> None:
+        # The commit is older than the last release; the merge is not.
+        found = Work(
+            {
+                PR.format(1): PullRequest(
+                    {'lib'}, 'merged', MERGED, MERGED - 2 * HOUR, SHA
+                )
+            }
+        )
+        found.released['lib'] = MERGED - HOUR
+        [candidate] = initiative_promote.releases(found, TASK)
+        self.assertEqual(candidate.sha, SHA)
+
     def test_only_the_newest_merge_of_a_project(self) -> None:
         found = releasing(None)
         found.pull_requests[PR.format(2)] = PullRequest(
@@ -316,6 +329,7 @@ ROW = {
     'to_environment': 'production',
     'sha': SHA,
     'state': {},
+    'created_at': MERGED,
 }
 
 
@@ -412,6 +426,9 @@ class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_release(self) -> None:
         row = {**ROW, 'from_environment': '', 'to_environment': ''}
+        self.db.execute = mock.AsyncMock(
+            return_value=[{'created_at': (MERGED - HOUR).isoformat()}]
+        )
         self.assertIsNone(await initiative_promote.recheck(self.db, row))
         candidate = self.check.await_args.args[2]
         self.assertIsNone(candidate.source_state)
@@ -419,6 +436,17 @@ class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
         typing.cast(
             'mock.AsyncMock', deployment_nodes.current_and_latest_from_state
         ).assert_not_awaited()
+
+    async def test_a_release_after_a_newer_one(self) -> None:
+        row = {**ROW, 'from_environment': '', 'to_environment': ''}
+        self.db.execute = mock.AsyncMock(
+            return_value=[{'created_at': (MERGED + HOUR).isoformat()}]
+        )
+        self.assertEqual(
+            await initiative_promote.recheck(self.db, row),
+            'the project has a newer release',
+        )
+        self.check.assert_not_awaited()
 
     async def test_nothing_in_the_source(self) -> None:
         self.states = []

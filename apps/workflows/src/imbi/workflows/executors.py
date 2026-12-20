@@ -1596,7 +1596,13 @@ class Executors:
         base = await self._deployments_path(
             call.organization_id, params.project_id
         )
-        found = await self.api.request('GET', base + _path('promote-status'))
+        path = base + _path('promote-status')
+        if not params.environment:
+            # A release has no deployment for the fallback to find, so it
+            # reads the record of its own tag, which no other promote
+            # writes over.
+            path += '?' + urllib.parse.urlencode({'tag': state['tag']})
+        found = await self.api.request('GET', path)
         ours = (
             found.get('artifact_run_id') == artifact
             if artifact

@@ -136,6 +136,7 @@ class ReleaseOnlyTestCase(unittest.IsolatedAsyncioTestCase):
             'tag': '1.5.0'
         }
         self.paths: list[str] = []
+        self.status: dict[str, typing.Any] = {}
 
         async def request(
             method: str,
@@ -155,6 +156,8 @@ class ReleaseOnlyTestCase(unittest.IsolatedAsyncioTestCase):
                     'notes_markdown': '- Add things',
                     'degraded': False,
                 }
+            if '/promote-status' in path:
+                return self.status
             if path.endswith('/releases/cut'):
                 self.cuts.append(json)
                 if isinstance(self.cut, executors.StepError):
@@ -246,6 +249,22 @@ class ReleaseOnlyTestCase(unittest.IsolatedAsyncioTestCase):
         outcome = await self.run_twice()
         self.assertIsNotNone(outcome.resume_at)
         self.assertEqual(outcome.state['artifact_run_id'], 'a1')
+
+    async def test_a_build_reads_the_status_of_its_tag(self) -> None:
+        self.cut = {
+            'tag': '1.5.0',
+            'phase': 'building',
+            'artifact_run_id': 'a1',
+        }
+        self.status = {
+            'status': 'success',
+            'tag': '1.5.0',
+            'artifact_run_id': 'a1',
+        }
+        self.call.state = (await self.run_twice()).state or {}
+        outcome = await self.steps.run(self.call)
+        self.assertEqual(promotions.result(outcome)['status'], 'succeeded')
+        self.assertIn('promote-status?tag=1.5.0', self.paths[-1])
 
     def test_both_environments_or_neither(self) -> None:
         params = {'project_id': 'lib', 'commit': SHA}

@@ -342,14 +342,18 @@ function RoleInput({
 
 function Row({
   children,
+  htmlFor,
   label,
 }: {
   children: React.ReactNode
+  htmlFor?: string
   label: string
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-secondary w-32 text-[13px]">{label}</span>
+      <label className="text-secondary w-32 text-[13px]" htmlFor={htmlFor}>
+        {label}
+      </label>
       {children}
     </div>
   )
@@ -530,10 +534,11 @@ function StageFields({
         </Row>
       )}
       {stage.promote && (
-        <Row label="Reviewed by agent">
+        <Row htmlFor={`stage-${at}-review-agent`} label="Reviewed by agent">
           <Combobox
             className="h-9 w-64"
             disabled={disabled}
+            id={`stage-${at}-review-agent`}
             onChange={(v) => onChange({ ...stage, review_agent: v || null })}
             options={[{ label: 'No review', value: '' }, ...agents]}
             value={stage.review_agent ?? ''}

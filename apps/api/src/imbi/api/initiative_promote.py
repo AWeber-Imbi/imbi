@@ -78,8 +78,14 @@ RETURN properties(p) AS props, collect(pt.slug) AS types
 _COLUMNS: typing.LiteralString = (
     'id, organization_id, project_id, from_environment, to_environment,'
     ' sha, status, attempt, state, output, reason, review_task_id, due_at,'
-    ' updated_at'
+    ' created_at, updated_at'
 )
+
+_NEWEST_RELEASE: typing.LiteralString = """
+MATCH (p:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
+WHERE r.tag IS NOT NULL
+RETURN max(r.created_at) AS created_at
+"""
 
 #: What the review agent of a stage returns.
 REVIEW_SCHEMA = agent_step.output_schema(
@@ -212,9 +218,11 @@ def releases(work: initiative_facts.Work, task: Row) -> list[Candidate]:
     for pr, project in _merged(work, task):
         if not pr.sha:
             continue
-        if work.released.get(project, pr.commit_at) >= pr.commit_at:
+        # As the released fact: by the time of the merge, not of the
+        # commit, which can be older.
+        if work.released.get(project, pr.merged_at) >= pr.merged_at:
             continue  # It does not release, or the facts move it.
-        if project not in newest or pr.commit_at > newest[project].commit_at:
+        if project not in newest or pr.merged_at > newest[project].merged_at:
             newest[project] = pr
     return [
         Candidate(
@@ -476,6 +484,7 @@ async def _review(
             " VALUES (%s, %s, %s, %s, %s, 'reviewing', %s)"
             ' ON CONFLICT (organization_id, project_id, sha, to_environment)'
             " DO UPDATE SET status = 'reviewing',"
+            ' from_environment = EXCLUDED.from_environment,'
             ' review_task_id = EXCLUDED.review_task_id, reason = NULL,'
             ' updated_at = clock_timestamp()'
             ' WHERE promotions.review_task_id IS NULL'
@@ -649,7 +658,12 @@ async def claim(db: graph.Graph) -> Row | None:
 async def recheck(db: graph.Graph, row: Row) -> str | None:
     """Why Imbi must not ship the claimed promotion now, or ``None``."""
     states: dict[str, State] = {}
-    if row['to_environment']:  # A release has no environments.
+    if not row['to_environment']:
+        # A release made since Imbi queued this one is newer: cutting this
+        # one now would tag an older commit after it.
+        if await _released_since(db, row['project_id'], row['created_at']):
+            return 'the project has a newer release'
+    else:
         found = await deployment_nodes.current_and_latest_from_state(
             db, [row['project_id']]
         )
@@ -669,6 +683,22 @@ async def recheck(db: graph.Graph, row: Row) -> str | None:
             states.get(row['from_environment']),
             states.get(row['to_environment']),
         ),
+    )
+
+
+async def _released_since(
+    db: graph.Graph, project_id: str, since: datetime.datetime
+) -> bool:
+    found = await db.execute(
+        _NEWEST_RELEASE, {'project_id': project_id}, ['created_at']
+    )
+    newest = graph.parse_agtype(found[0]['created_at']) if found else None
+    return (
+        bool(newest)
+        and deployment_nodes.as_utc(
+            datetime.datetime.fromisoformat(str(newest))
+        )
+        >= since
     )
 
 
