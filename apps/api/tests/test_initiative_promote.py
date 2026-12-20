@@ -458,10 +458,11 @@ class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
         }
         self.db.execute = mock.AsyncMock(return_value=[{'created_at': None}])
         self.assertIsNone(await initiative_promote.recheck(self.db, row))
-        self.assertEqual(
-            self.db.execute.await_args.args[1],
-            {'project_id': 'web', 'tag': '1.5.0'},
-        )
+        query, params = self.db.execute.await_args.args[:2]
+        self.assertEqual(params, {'project_id': 'web', 'tag': '1.5.0'})
+        # shortcut: checks the query text only; a DB test with stored
+        # releases would prove the filter, add one with the next DB tests.
+        self.assertIn('r.tag <> {tag}', query)
 
     async def test_nothing_in_the_source(self) -> None:
         self.states = []
