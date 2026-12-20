@@ -397,8 +397,10 @@ async def _consider(
         reason = await check(db, policy, c)
         if reason is not None:
             note = c.note('held', reason)
-        elif row is None and agent_id is not None:
-            # Only a new commit: a held or refused row passed its review.
+        elif agent_id is not None and (
+            row is None or not row['review_task_id']
+        ):
+            # A row from before the stage had its agent is reviewed too.
             note = await _review(db, tasks, c, org_slug, agent_id, agent_slug)
         else:
             await queue(db, c)
@@ -473,7 +475,11 @@ async def _review(
             ' from_environment, to_environment, sha, status, review_task_id)'
             " VALUES (%s, %s, %s, %s, %s, 'reviewing', %s)"
             ' ON CONFLICT (organization_id, project_id, sha, to_environment)'
-            ' DO NOTHING',
+            " DO UPDATE SET status = 'reviewing',"
+            ' review_task_id = EXCLUDED.review_task_id, reason = NULL,'
+            ' updated_at = clock_timestamp()'
+            ' WHERE promotions.review_task_id IS NULL'
+            " AND promotions.status IN ('held', 'refused')",
             (
                 c.organization_id,
                 c.project_id,
@@ -557,7 +563,11 @@ async def _reviewed(
         status, reason = 'declined', _declined(task, result)
     async with db.pool.connection() as conn:
         await conn.execute(
+            # As queue(): a refused or held row that was reviewed later
+            # starts a new try.
             'UPDATE tickets.promotions SET status = %s, reason = %s,'
+            " attempt = attempt + 1, state = '{}'::jsonb, output = NULL,"
+            ' claim = NULL, claimed_at = NULL,'
             ' due_at = clock_timestamp(), updated_at = clock_timestamp()'
             " WHERE id = %s AND status = 'reviewing'",
             (status, reason, row['id']),

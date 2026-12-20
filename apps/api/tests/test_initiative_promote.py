@@ -603,10 +603,28 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_held_one_is_not_reviewed_again(self) -> None:
         # It passed its review before the claim held it.
-        self.row = {'id': uuid.uuid4(), 'status': 'held', 'reason': 'x'}
+        self.row = {
+            'id': uuid.uuid4(),
+            'status': 'held',
+            'reason': 'x',
+            'review_task_id': 'T-2',
+        }
         self.assertEqual((await self.consider())['status'], 'queued')
         self.make_task.assert_not_awaited()
         self.queue.assert_awaited_once()
+
+    async def test_a_held_one_with_no_review_is_reviewed(self) -> None:
+        # Imbi held it before the stage had its review agent.
+        self.row = {
+            'id': uuid.uuid4(),
+            'status': 'held',
+            'reason': 'x',
+            'review_task_id': None,
+        }
+        self.assertEqual((await self.consider())['status'], 'reviewing')
+        self.queue.assert_not_awaited()
+        [(sql, _)] = self.db.pool.sql
+        self.assertIn('DO UPDATE', sql)
 
 
 class PlanTestCase(ProcessTestCase):
