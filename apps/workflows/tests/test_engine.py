@@ -3059,6 +3059,7 @@ class ReleaseStepTestCase(EngineTestCase):
             ship['output'],
             {
                 'deployment_id': 'r1',
+                'deployment_run_id': 'r1',
                 'status': 'success',
                 'tag': '1.4.0',
                 'release_notes': 'Notes.',
@@ -3250,6 +3251,7 @@ class ReleaseStepTestCase(EngineTestCase):
             'environment': self.env,
             'from_environment': 'testing',
             'artifact_run_id': artifact,
+            'deployment_run_id': 'd1',
             'error': error,
         }
 
@@ -3273,6 +3275,7 @@ class ReleaseStepTestCase(EngineTestCase):
             ship['output'],
             {
                 'deployment_id': 'a1',
+                'deployment_run_id': 'd1',
                 'status': 'success',
                 'tag': '1.4.0',
                 'release_notes': 'Notes.',
@@ -3391,6 +3394,7 @@ class ReleaseStepTestCase(EngineTestCase):
             ship['output'],
             {
                 'deployment_id': 'r1',
+                'deployment_run_id': 'r1',
                 'status': 'failure',
                 'tag': '1.4.0',
                 'release_notes': 'Notes.',
@@ -3449,6 +3453,7 @@ class ReleaseStepTestCase(EngineTestCase):
                     ship['output'],
                     {
                         'deployment_id': '',
+                        'deployment_run_id': None,
                         'status': 'refused',
                         'tag': '1.4.0',
                         'release_notes': 'Notes.',

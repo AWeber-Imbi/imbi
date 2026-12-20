@@ -735,6 +735,62 @@ tickets then follow no process. The activity of each ticket shows where a fact
 would move it, and which decisions it would not have. When you clear the
 setting, each open ticket enters the process.
 
+#### Imbi promotes
+
+A stage that waits for `deployed` can promote: select **Imbi promotes**
+(`promote`). A stage before it must wait for `deployed` to a different
+environment. When the work of a ticket runs in that environment, Imbi promotes
+the commit that it runs to the environment of the stage. The fact then moves
+the ticket on, as for a deployment by a person.
+
+Each minute, after the facts move the tickets, Imbi checks each commit that a
+ticket in such a stage waits for.
+The activity of the ticket shows each result one time:
+
+| Result | Meaning |
+|---|---|
+| Queued | The checks passed. imbi-workflows ships the commit with the code of the `release` step |
+| Waits | A check failed. Imbi checks again each minute, also for a queued promotion that failed the check before it shipped |
+| Refused | The promote route refused the promotion. Imbi tries again after 15 minutes |
+| Failed | The release or the deployment failed. Imbi does not try the commit again |
+
+A promotion waits when:
+
+- The project is archived, its type is not in the policy, or it opted out.
+- The newest deployment to the source environment did not succeed.
+- Another principal deployed to the target environment after the source got
+  the commit. This can be a rollback, so a person must promote. A deployment
+  that a promotion of Imbi started does not hold the next promotion only when
+  Imbi matches the run of the deployment to the run that the promotion
+  recorded. A later redeployment of the same commit has a different run, so
+  it holds the promotion. When Imbi did not record the run, the deployment
+  also holds the next promotion.
+
+Imbi runs these checks again when imbi-workflows takes a queued promotion,
+before the release starts. A promotion that fails them waits, and Imbi
+queues it again when the checks pass.
+
+The promote route refuses a promotion when the target environment has
+`can_promote` or `allow_autonomous` off, the commit has an open release
+blocker, a promotion of the project is building or deploying, CI fails on the
+commit, a release period is on, a gate waits, or the environment needs an
+approval.
+
+Imbi promotes as the `imbi-workflows` service account, so the controls of
+autonomous deployments, the release periods, the gates, and the approvals of
+environments apply. Imbi promotes one commit to one environment one time.
+
+The policy of the organization is `promotion` on the organization. Only a
+person with `initiative:process` can change it:
+
+| Field | Meaning |
+|---|---|
+| `project_types` | The slugs of the project types that Imbi promotes. Empty: all |
+| `opt_out_fact` | A project fact. A project whose value is `false` opted out |
+| `principals` | The principals that deploy for Imbi. A deployment by one of them does not hold a promotion. A deployment by `imbi-workflows` holds it, unless Imbi promoted that commit |
+
+An initiative that only records does not promote.
+
 #### A gate stops the deployment
 
 A gate before a stage that waits for `deployed` stops each deployment and

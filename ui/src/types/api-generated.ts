@@ -14140,7 +14140,9 @@ export interface paths {
          *         403: The ``swarm`` settings are not the defaults and the caller
          *             lacks ``swarm_source:write``, or the
          *             ``initiative_weights`` are not the defaults and the caller
-         *             is not a person with ``initiative:weights``.
+         *             is not a person with ``initiative:weights``, or the
+         *             ``promotion`` policy is not the default and the caller is
+         *             not a person with ``initiative:process``.
          *         409: Organization with slug already exists.
          */
         post: operations["create_organization_api_organizations__post"];
@@ -14635,6 +14637,56 @@ export interface paths {
          */
         put: operations["set_prompt_default_label_api_prompts__namespace___slug__default_label_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Promotion
+         * @description Claim the promotion that is due first, for imbi-workflows. A claim
+         *     with no result in 10 minutes opens again.
+         *
+         *     Raises:
+         *         403: The caller is not imbi-workflows with
+         *             ``initiative:promote``.
+         */
+        post: operations["claim_promotion_api_promotions_claims_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/{promotion_id}/claims/{claim_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish Promotion
+         * @description Record what the release step did with a claimed promotion.
+         *
+         *     Raises:
+         *         403: The caller is not imbi-workflows with
+         *             ``initiative:promote``.
+         *         404: The claim is not open: it timed out, or it has a result.
+         */
+        post: operations["finish_promotion_api_promotions__promotion_id__claims__claim_id__result_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -22151,6 +22203,12 @@ export interface components {
              * @description For ``decision``: the earlier stage that a ticket goes to after a no. ``null``: it closes.
              */
             on_no?: string | null;
+            /**
+             * Promote
+             * @description For the fact ``deployed``: Imbi promotes the work from the environment of the ``deployed`` stage before this one, when the checks of the organization pass (ADR 0039).
+             * @default false
+             */
+            promote: boolean;
         };
         /** InitiativeStatusSet */
         InitiativeStatusSet: {
@@ -24391,6 +24449,7 @@ export interface components {
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
             initiative_weights?: components["schemas"]["InitiativeWeights"];
+            promotion?: components["schemas"]["PromotionPolicy"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -24442,6 +24501,7 @@ export interface components {
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
             initiative_weights?: components["schemas"]["InitiativeWeights"];
+            promotion?: components["schemas"]["PromotionPolicy"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -26276,12 +26336,54 @@ export interface components {
             artifact_run_id?: string | null;
             /** Artifact Run Url */
             artifact_run_url?: string | null;
+            /** Deployment Run Id */
+            deployment_run_id?: string | null;
             /** Error */
             error?: string | null;
             /** Requested By */
             requested_by?: string | null;
             /** Updated At */
             updated_at?: string | null;
+        };
+        /**
+         * PromotionClaim
+         * @description A promotion to ship: release ``sha``, which ``from_environment``
+         *     runs, to ``to_environment``.
+         */
+        PromotionClaim: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Claim
+             * Format: uuid
+             * @description Give it back with the result.
+             */
+            claim: string;
+            /** Organization Id */
+            organization_id: string;
+            /** Project Id */
+            project_id: string;
+            /** From Environment */
+            from_environment: string;
+            /** To Environment */
+            to_environment: string;
+            /** Sha */
+            sha: string;
+            /**
+             * Attempt
+             * @description One more for each try after a refusal. Put it in the idempotency key.
+             */
+            attempt: number;
+            /**
+             * State
+             * @description The state of the release step from its last call.
+             */
+            state: {
+                [key: string]: unknown;
+            };
         };
         /**
          * PromotionOption
@@ -26312,6 +26414,46 @@ export interface components {
              * @default false
              */
             to_allow_autonomous: boolean;
+        };
+        /**
+         * PromotionPolicy
+         * @description Which projects Imbi promotes for the stages of a process
+         *     (ADR 0039). The controls of ADR 0017 apply as well.
+         */
+        PromotionPolicy: {
+            /** Project Types */
+            project_types?: string[];
+            /** Opt Out Fact */
+            opt_out_fact?: string | null;
+            /** Principals */
+            principals?: string[];
+        };
+        /**
+         * PromotionResult
+         * @description What the release step did with a claim.
+         */
+        PromotionResult: {
+            /**
+             * Status
+             * @description ``running``: call the step again at ``resume_at`` with ``state``. ``refused``: Imbi refused the promotion, and checks it again later.
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "refused";
+            /** State */
+            state?: {
+                [key: string]: unknown;
+            };
+            /** Resume At */
+            resume_at?: string | null;
+            /**
+             * Output
+             * @description The output of the release step.
+             */
+            output?: {
+                [key: string]: unknown;
+            } | null;
+            /** Reason */
+            reason?: string | null;
         };
         /**
          * PromptCreate
@@ -33820,6 +33962,7 @@ export interface components {
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
             initiative_weights?: components["schemas"]["InitiativeWeights"];
+            promotion?: components["schemas"]["PromotionPolicy"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -33883,6 +34026,7 @@ export interface components {
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
             initiative_weights?: components["schemas"]["InitiativeWeights"];
+            promotion?: components["schemas"]["PromotionPolicy"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -34271,6 +34415,7 @@ export interface components {
             field_groups: components["schemas"]["FieldGroup"][];
             stage_targets?: components["schemas"]["StageTargets"];
             initiative_weights?: components["schemas"]["InitiativeWeights"];
+            promotion?: components["schemas"]["PromotionPolicy"];
             /**
              * Opslog Ticket Required
              * @default []
@@ -56642,6 +56787,67 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PromptResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    claim_promotion_api_promotions_claims_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionClaim"];
+                };
+            };
+            /** @description No promotion is due. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    finish_promotion_api_promotions__promotion_id__claims__claim_id__result_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotion_id: string;
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionResult"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

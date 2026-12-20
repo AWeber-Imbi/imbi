@@ -486,6 +486,7 @@ function StageFields({
                 ...stage,
                 environment: null,
                 fact: v as InitiativeStage['fact'],
+                promote: false,
               })
             }
             options={Object.entries(FACTS).map(([value, label]) => ({
@@ -503,6 +504,27 @@ function StageFields({
               value={stage.environment ?? ''}
             />
           )}
+        </Row>
+      )}
+      {stage.fact === 'deployed' && (
+        <Row label="">
+          <label className="text-primary flex items-start gap-2 text-sm">
+            <Checkbox
+              checked={stage.promote ?? false}
+              className="mt-0.5"
+              disabled={disabled}
+              onCheckedChange={(v) =>
+                onChange({ ...stage, promote: v === true })
+              }
+            />
+            <span>
+              Imbi promotes
+              <span className="text-tertiary block text-[12.5px]">
+                From the environment of the deploy stage before this one, when
+                the checks of the organization pass.
+              </span>
+            </span>
+          </label>
         </Row>
       )}
       {decision ? (

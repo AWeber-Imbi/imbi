@@ -168,6 +168,18 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     has no spending cap until a person sets one. For the status digest of
     the PM agent, set `IMBI_INTERNAL_SLACKBOT_URL` on imbi-api, and set
     the `slack_channel` of each initiative that gets one.
+15. A stage that waits for `deployed` can now promote (ADR 0039). After you
+    deploy, run `imbi-api setup-permissions` and then
+    `imbi-api setup-service-accounts`. They add `initiative:promote` and give
+    it to the `imbi-workflows` role. At the first start, Imbi adds the table
+    `tickets.promotions`. Deploy imbi-api before imbi-workflows: the
+    promotion loop of imbi-workflows claims promotions through imbi-api.
+    Nothing changes until a person selects **Imbi promotes** on a stage.
+    Imbi promotes as the `imbi-workflows` service account. If another
+    process also promotes, for example a Deploybee workflow, add
+    `imbi-workflows` to the principals that it trusts, or it can hold on a
+    promotion by Imbi. See
+    [Imbi promotes](../admin/tickets.md#imbi-promotes).
 
 ## 2.87.0
 

@@ -588,7 +588,9 @@ async def create_organization(
         403: The ``swarm`` settings are not the defaults and the caller
             lacks ``swarm_source:write``, or the
             ``initiative_weights`` are not the defaults and the caller
-            is not a person with ``initiative:weights``.
+            is not a person with ``initiative:weights``, or the
+            ``promotion`` policy is not the default and the caller is
+            not a person with ``initiative:process``.
         409: Organization with slug already exists.
 
     """
@@ -604,6 +606,8 @@ async def create_organization(
         )
     if org.initiative_weights != models.InitiativeWeights():
         _check_initiative_weights(auth)
+    if org.promotion != models.PromotionPolicy():
+        _check_promotion(auth)
     now = datetime.datetime.now(datetime.UTC)
     org.created_at = now
     org.updated_at = now
@@ -639,6 +643,21 @@ def _check_initiative_weights(auth: permissions.AuthContext) -> None:
         )
 
 
+def _check_promotion(auth: permissions.AuthContext) -> None:
+    """Raise 403 unless the caller is a person with ``initiative:process``.
+    The policy says which projects Imbi deploys with no person
+    (ADR 0039), so an agent cannot widen it."""
+    if auth.user is None or not (
+        auth.is_admin
+        or permissions.holds('initiative:process', auth.permissions)
+    ):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Changing the promotion policy requires a person with '
+            'initiative:process',
+        )
+
+
 def _default_settings(org_data: dict[str, typing.Any]) -> None:
     """Fill the settings that a stored organization can lack, and parse
     the ones that the graph stores as JSON strings."""
@@ -652,6 +671,9 @@ def _default_settings(org_data: dict[str, typing.Any]) -> None:
     ).model_dump()
     org_data['initiative_weights'] = models.InitiativeWeights.model_validate(
         org_data.get('initiative_weights') or {}
+    ).model_dump()
+    org_data['promotion'] = models.PromotionPolicy.model_validate(
+        org_data.get('promotion') or {}
     ).model_dump()
     org_data['opslog_ticket_required'] = (
         org_data.get('opslog_ticket_required') or []
@@ -862,6 +884,7 @@ async def _persist_organization(
     keep_stage_targets: bool = False,
     keep_initiative_weights: bool = False,
     keep_opslog_ticket_required: bool = False,
+    keep_promotion: bool = False,
 ) -> dict[str, typing.Any]:
     """Execute the Cypher SET + count queries to update an organization.
 
@@ -888,6 +911,8 @@ async def _persist_organization(
             as ``keep_timezone`` does.
         keep_opslog_ticket_required: Keep the stored
             ``opslog_ticket_required``, as ``keep_timezone`` does.
+        keep_promotion: Keep the stored ``promotion`` policy, as
+            ``keep_timezone`` does.
 
     Returns:
         Organization dict with relationship counts.
@@ -926,6 +951,8 @@ async def _persist_organization(
             ' THEN n.stage_targets ELSE {stage_targets} END,'
             ' n.initiative_weights = CASE WHEN {keep_initiative_weights}'
             ' THEN n.initiative_weights ELSE {initiative_weights} END,'
+            ' n.promotion = CASE WHEN {keep_promotion}'
+            ' THEN n.promotion ELSE {promotion} END,'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -953,6 +980,8 @@ async def _persist_organization(
             ' THEN n.stage_targets ELSE {stage_targets} END,'
             ' n.initiative_weights = CASE WHEN {keep_initiative_weights}'
             ' THEN n.initiative_weights ELSE {initiative_weights} END,'
+            ' n.promotion = CASE WHEN {keep_promotion}'
+            ' THEN n.promotion ELSE {promotion} END,'
             ' n.swarm = CASE WHEN {keep_swarm}'
             ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
@@ -974,6 +1003,7 @@ async def _persist_organization(
         'field_groups': props['field_groups'],
         'stage_targets': props['stage_targets'],
         'initiative_weights': props['initiative_weights'],
+        'promotion': props['promotion'],
         'swarm': props['swarm'],
         'slack_team_id': props.get('slack_team_id'),
         'timezone': props['timezone'],
@@ -983,6 +1013,7 @@ async def _persist_organization(
         'keep_stage_targets': keep_stage_targets,
         'keep_initiative_weights': keep_initiative_weights,
         'keep_opslog_ticket_required': keep_opslog_ticket_required,
+        'keep_promotion': keep_promotion,
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
         'org_id': org_id,
@@ -1088,6 +1119,7 @@ async def _persist_organization(
                 'stage_targets': keep_stage_targets,
                 'initiative_weights': keep_initiative_weights,
                 'opslog_ticket_required': keep_opslog_ticket_required,
+                'promotion': keep_promotion,
             },
         )
     org_dict['relationships'] = build_relationships(
@@ -1193,6 +1225,9 @@ async def patch_organization(
     )
     if not keep_initiative_weights:
         _check_initiative_weights(auth)
+    keep_promotion = org.promotion == existing.promotion
+    if not keep_promotion:
+        _check_promotion(auth)
     org.created_at = existing.created_at
     org.updated_at = datetime.datetime.now(datetime.UTC)
     return await _persist_organization(
@@ -1210,6 +1245,7 @@ async def patch_organization(
         keep_opslog_ticket_required=(
             org.opslog_ticket_required == existing.opslog_ticket_required
         ),
+        keep_promotion=keep_promotion,
     )
 
 

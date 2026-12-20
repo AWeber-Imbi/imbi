@@ -105,6 +105,15 @@ class Work:
             ]
         )
     )
+    #: What each project and environment serves, and its newest
+    #: deployment.
+    states: dict[tuple[str, str], deployment_nodes.EnvironmentReleaseState] = (
+        dataclasses.field(
+            default_factory=dict[
+                tuple[str, str], deployment_nodes.EnvironmentReleaseState
+            ]
+        )
+    )
 
 
 def _reached(work: Work, pr: PullRequest, key: str) -> bool | None:
@@ -331,6 +340,7 @@ async def _read_deployments(
 
     for state in states:
         place = (state.project_id, str(state.environment.get('slug')))
+        work.states[place] = state
         if state.current:
             work.serving[place] = commit_at(state.current)
         if state.latest.event.status == 'failed' and state.latest.id:
@@ -373,7 +383,12 @@ async def commit_times(
 
 
 async def reconcile(db: graph.Graph, tasks: tickets.TicketStore) -> None:
-    """Move each ticket that a fact moves, or record the move."""
+    """Move each ticket that a fact moves, or record the move. Then
+    queue the promotions that their stages ask for
+    (:mod:`imbi.api.initiative_promote`)."""
+    # It imports this module.
+    from imbi.api import initiative_promote
+
     waiting = sorted(
         await tasks.waits_for_facts(), key=lambda t: t['organization_id']
     )
@@ -398,6 +413,9 @@ async def reconcile(db: graph.Graph, tasks: tickets.TicketStore) -> None:
             continue
         for task in found:
             await _observe(tasks, work, task)
+        # The stages of the rows are from before the moves: a ticket that
+        # reached a stage that promotes is planned in the next round.
+        await initiative_promote.plan(db, tasks, org_id, work, found)
 
 
 def _keys(table: list[Row]) -> set[str]:

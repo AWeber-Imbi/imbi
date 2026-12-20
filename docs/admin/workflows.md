@@ -1690,7 +1690,9 @@ when the step fails after its retries, or with the reason in `error`:
 | `commit_has_several_tags: <tags>` | The commit has more than one tag |
 | Imbi's reason | For example an open release blocker or a failing CI |
 
-**Output:** `deployment_id`, `status`, `tag`, `release_notes`, `degraded`
+**Output:** `deployment_id`, `deployment_run_id` (the run of the
+deployment that the step started, when Imbi knows it; with a Release workflow,
+`deployment_id` is the build), `status`, `tag`, `release_notes`, `degraded`
 (the draft was made without the model), and `error`.
 
 ### Rollback

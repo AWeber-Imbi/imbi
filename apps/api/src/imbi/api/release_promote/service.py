@@ -105,6 +105,9 @@ class PromoteStatus(pydantic.BaseModel):
     from_environment: str | None = None
     artifact_run_id: str | None = None
     artifact_run_url: str | None = None
+    #: The ``external_run_id`` of the ``Deployment`` that the promote
+    #: started, when the watcher knows it.
+    deployment_run_id: str | None = None
     error: str | None = None
     requested_by: str | None = None
     updated_at: datetime.datetime | None = None
@@ -165,6 +168,7 @@ def _set_status_of(node: typing.LiteralString) -> typing.LiteralString:
         f' {node}.promote_from_environment = {{from_environment}},'
         f' {node}.promote_run_id = {{run_id}},'
         f' {node}.promote_run_url = {{run_url}},'
+        f' {node}.promote_deployment_run_id = {{deployment_run_id}},'
         f' {node}.promote_error = {{error}}'
     )
 
@@ -188,6 +192,7 @@ def _status_params(
     from_environment: str,
     artifact_run_id: str = '',
     artifact_run_url: str = '',
+    deployment_run_id: str = '',
     requested_by: str,
     error: str = '',
 ) -> dict[str, typing.Any]:
@@ -202,6 +207,7 @@ def _status_params(
         'from_environment': from_environment,
         'run_id': artifact_run_id,
         'run_url': artifact_run_url,
+        'deployment_run_id': deployment_run_id,
         'error': error[:_MAX_ERROR_LEN],
     }
 
@@ -217,6 +223,7 @@ async def set_status(
     from_environment: str = '',
     artifact_run_id: str = '',
     artifact_run_url: str = '',
+    deployment_run_id: str = '',
     requested_by: str = '',
     error: str = '',
     retry: bool = True,
@@ -267,6 +274,7 @@ async def set_status(
         from_environment=from_environment,
         artifact_run_id=artifact_run_id,
         artifact_run_url=artifact_run_url,
+        deployment_run_id=deployment_run_id,
         requested_by=requested_by,
         error=error,
     ) | {'owner': owner, 'while_status': while_status or ''}
@@ -401,6 +409,7 @@ _RETURN_STATUS: typing.LiteralString = """
            n.promote_from_environment AS from_environment,
            n.promote_run_id AS run_id,
            n.promote_run_url AS run_url,
+           n.promote_deployment_run_id AS deployment_run_id,
            n.promote_error AS error
 """
 
@@ -436,6 +445,7 @@ async def read_status(
         'from_environment',
         'run_id',
         'run_url',
+        'deployment_run_id',
         'error',
     ]
     records = await db.execute(query, params, keys)
@@ -461,6 +471,7 @@ async def read_status(
         from_environment=_opt_str(row['from_environment']),
         artifact_run_id=_opt_str(row['run_id']),
         artifact_run_url=_opt_str(row['run_url']),
+        deployment_run_id=_opt_str(row['deployment_run_id']),
         error=_opt_str(row['error']),
         requested_by=_opt_str(row['requested_by']),
         updated_at=_opt_dt(row['at']),
@@ -537,6 +548,7 @@ async def _mark(
     *,
     error: str = '',
     run_url: str | None = None,
+    deployment_run_id: str = '',
 ) -> None:
     """Persist *state*, carrying the job's identity on every write."""
     try:
@@ -550,6 +562,7 @@ async def _mark(
             from_environment=job.from_environment,
             artifact_run_id=job.run_id,
             artifact_run_url=run_url if run_url is not None else job.run_url,
+            deployment_run_id=deployment_run_id,
             requested_by=job.requested_by,
             error=error,
             owner=job.requested_at,
@@ -1000,9 +1013,12 @@ async def _watch_rollout(
                     f'fixed.'
                 ),
                 run_url=build_run_url,
+                deployment_run_id=run_id,
             )
             return 'deploy_failed'
-        await mark('deploying', run_url=build_run_url)
+        await mark(
+            'deploying', run_url=build_run_url, deployment_run_id=run_id
+        )
         await napper(interval)
         interval = min(interval * POLL_BACKOFF, DEPLOY_POLL_MAX_SECONDS)
         run = await project_deployments.poll_promote_rollout(
@@ -1035,11 +1051,12 @@ async def _watch_rollout(
                 f'fixed.'
             ),
             run_url=build_run_url,
+            deployment_run_id=run_id,
         )
         return 'deploy_failed'
 
     await _close_deployment(
         db, job, run_id=run_id, status='success', note='rollout succeeded'
     )
-    await mark('success', run_url=build_run_url)
+    await mark('success', run_url=build_run_url, deployment_run_id=run_id)
     return 'success'

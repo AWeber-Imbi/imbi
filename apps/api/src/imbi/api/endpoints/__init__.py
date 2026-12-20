@@ -31,6 +31,7 @@ from .operations_log import operations_log_router
 from .organizations import organizations_router
 from .plugin_entities import plugin_entities_router
 from .plugins import plugins_router
+from .promotions import promotions_router
 from .prompts import prompts_router
 from .roles import roles_router
 from .sa_api_keys import sa_api_keys_router
@@ -66,6 +67,7 @@ prefixed_routers: list[fastapi.APIRouter] = [
     plugin_entities_router,
     plugins_router,
     prompts_router,
+    promotions_router,
     roles_router,
     sa_api_keys_router,
     scoring_policies_router,

@@ -316,6 +316,7 @@ it.
 | `initiative:cancel` | Cancel an initiative | yes |  |  |  |  |  |  |  |  |
 | `initiative:weights` | Change the weights of the initiative levels, and turn on, turn off, or pause the PM agent | yes |  |  |  |  |  |  |  |  |
 | `initiative:plan` | Claim and finish the work of the PM agent, for imbi-pm | yes |  |  |  |  |  |  |  |  |
+| `initiative:promote` | Claim and finish the promotions of the stages of processes, for imbi-workflows | yes |  |  |  |  |  | yes |  |  |
 | `memory:read` | View agent memory | yes | yes | yes | yes |  |  |  |  |  |
 | `memory:write` | Edit and revert agent memory | yes | yes |  |  |  |  |  |  |  |
 | `memory:admin` | Edit the files of agents, and remove memory with its history | yes |  |  |  |  |  |  |  |  |

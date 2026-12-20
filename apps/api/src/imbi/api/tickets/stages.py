@@ -100,6 +100,21 @@ def fact_key(stage: Row) -> str | None:
     return str(stage['fact'])
 
 
+def promotion(table: abc.Sequence[Row], at: int) -> tuple[str, str] | None:
+    """The environments that Imbi promotes the work of a ticket in the
+    place ``at`` from and to, when the stage promotes: the environment of
+    the ``deployed`` stage before it, and its own."""
+    if not 0 <= at < len(table) or not table[at].get('promote'):
+        return None
+    before = (
+        str(stage['environment'])
+        for stage in reversed(table[:at])
+        if stage['exit'] == 'fact' and stage['fact'] == 'deployed'
+    )
+    source = next(before, None)
+    return None if source is None else (source, str(table[at]['environment']))
+
+
 def true_keys(facts: Facts) -> list[str]:
     """The facts to keep. One that does not apply is not kept, so it is
     new when it becomes true."""

@@ -187,6 +187,15 @@ class RunWatchTests(unittest.IsolatedAsyncioTestCase):
             ['deploying', 'deploying', 'deploying', 'success'],
             harness.states(),
         )
+        # The run of the deployment, for a promotion of a stage
+        # (ADR 0039), once the watcher knows it.
+        self.assertEqual(
+            ['', '99', '99', '99'],
+            [
+                call.kwargs['deployment_run_id']
+                for call in harness.set_status.await_args_list
+            ],
+        )
 
     async def test_releasable_only_skips_the_deploy_phase(self) -> None:
         db = mock.AsyncMock()

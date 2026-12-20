@@ -6083,6 +6083,58 @@ class TicketStore:
             skipped = {*stages.skipped(table, task), *gates}
             await _enter(write, process, to, actor, skipped=skipped)
 
+    @_retry_deadlock
+    async def note_promotion(
+        self, organization_id: str, short_id: str, promotion: Row, actor: Actor
+    ) -> None:
+        """Record what became of the promotion that the stage of the
+        ticket asks for: queued, held and why, refused, failed, or
+        shipped. A repeat of the last one for the same promotion is not
+        recorded."""
+        # A ticket can have one promotion for each project and commit.
+        same = pg_json.Jsonb(
+            {
+                k: promotion.get(k)
+                for k in (
+                    'project_id',
+                    'from_environment',
+                    'environment',
+                    'sha',
+                )
+            }
+        )
+        # Each round asks again: look before the ticket is locked.
+        if (
+            await self._last_promotion(organization_id, short_id, same)
+            == promotion
+        ):
+            return
+        async with self._write(organization_id, short_id) as write:
+            last = await _fetch_one(
+                write.conn,
+                'SELECT payload FROM tickets.events WHERE ticket_id = %s'
+                " AND type = 'stage.promotion' AND payload @> %s"
+                ' ORDER BY seq DESC LIMIT 1',
+                (write.task['id'], same),
+            )
+            if last is None or last['payload'] != promotion:
+                await write.event('stage.promotion', promotion, actor)
+
+    async def _last_promotion(
+        self, organization_id: str, short_id: str, same: pg_json.Jsonb
+    ) -> Row | None:
+        async with self._pool.connection() as conn:
+            row = await _fetch_one(
+                conn,
+                'SELECT e.payload FROM tickets.events AS e'
+                ' JOIN tickets.tickets AS t ON t.id = e.ticket_id'
+                ' WHERE t.organization_id = %s AND t.short_id = %s'
+                " AND e.type = 'stage.promotion' AND e.payload @> %s"
+                ' ORDER BY e.seq DESC LIMIT 1',
+                (organization_id, short_id, same),
+            )
+            return row['payload'] if row else None
+
 
 async def _last_observed(conn: Conn, ticket_id: uuid.UUID) -> Row | None:
     row = await _fetch_one(

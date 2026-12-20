@@ -28,7 +28,14 @@ from imbi.common import (
 from imbi.common.plugins import registry as plugin_registry
 from imbi.common.prompts import pool as prompt_pool
 from imbi.common.workflows import script_runner
-from imbi.workflows import bindings, engine, executors, settings, store
+from imbi.workflows import (
+    bindings,
+    engine,
+    executors,
+    promotions,
+    settings,
+    store,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -66,14 +73,17 @@ async def engine_lifespan() -> abc.AsyncGenerator[engine.Engine]:
             ) as scripts,
         ):
             runs = store.Store(pool, worker_id)
-            steps = executors.Executors(
-                executors.Api(client, config), db, config, runs, scripts
-            )
+            api = executors.Api(client, config)
+            steps = executors.Executors(api, db, config, runs, scripts)
             runner = engine.Engine(runs, steps, config)
             reconciler = bindings.Reconciler(pool, client, steps, config)
             listener = asyncio.create_task(runner.listen(reconciler.notify))
             loop = asyncio.create_task(runner.run_forever(stop))
             sync = asyncio.create_task(reconciler.run_forever(stop))
+            # The promotions of processes (ADR 0039).
+            promote = asyncio.create_task(
+                promotions.Promoter(api, steps, config).run_forever(stop)
+            )
             try:
                 yield runner
             finally:
@@ -85,10 +95,10 @@ async def engine_lifespan() -> abc.AsyncGenerator[engine.Engine]:
                 stop.set()
                 runner.notify()
                 await asyncio.wait({loop}, timeout=SHUTDOWN_DRAIN_TIMEOUT)
-                for task in (loop, listener, sync):
+                for task in (loop, listener, sync, promote):
                     task.cancel()
                 await asyncio.gather(
-                    loop, listener, sync, return_exceptions=True
+                    loop, listener, sync, promote, return_exceptions=True
                 )
                 await executors.drain_spend_writes(
                     max(0.0, deadline - asyncio.get_running_loop().time())

@@ -1434,3 +1434,47 @@ checked_at = "TIMESTAMP WITH TIME ZONE NOT NULL"
 
 [tables.primary_key]
 columns = ["project_id"]
+
+# The promotions that the stages of processes ask for (ADR 0039). One row
+# for each commit of a project and environment, so Imbi never ships one
+# twice. imbi-workflows claims a due row and ships it with the code of
+# the release step; `state` keeps that step's state between its calls.
+[[tables]]
+name = "promotions"
+constraints = [
+  "CONSTRAINT promotions_status_check CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'refused', 'held'))",
+]
+
+[tables.columns]
+id = "UUID NOT NULL DEFAULT gen_random_uuid()"
+organization_id = "TEXT NOT NULL"
+project_id = "TEXT NOT NULL"
+from_environment = "TEXT NOT NULL"
+to_environment = "TEXT NOT NULL"
+sha = "TEXT NOT NULL"
+status = "TEXT NOT NULL DEFAULT 'queued'"
+# One more for each try after a refusal. It is in the idempotency key.
+attempt = "INTEGER NOT NULL DEFAULT 1"
+state = "JSONB NOT NULL DEFAULT '{}'::jsonb"
+output = "JSONB"
+reason = "TEXT"
+# The external_run_id of the Deployment that the promotion started.
+deployment_run_id = "TEXT"
+due_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+claim = "UUID"
+claimed_at = "TIMESTAMP WITH TIME ZONE"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "promotions_commit_key"
+columns = ["organization_id", "project_id", "sha", "to_environment"]
+unique = true
+
+# The claim: open rows by due time.
+[[tables.indexes]]
+name = "promotions_due_idx"
+columns = ["status", "due_at"]
