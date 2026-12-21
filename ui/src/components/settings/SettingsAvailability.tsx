@@ -21,16 +21,19 @@ export function SettingsAvailability() {
     'availability',
     parseAvailability,
   )
-  const [draft, setDraft] = useState<Availability | null>(null)
+  // Only the fields edited here. A save applies them to the stored
+  // value, so a retry after a 409 keeps the fields changed elsewhere. An
+  // edited time off list replaces the stored list.
+  const [draft, setDraft] = useState<null | Partial<Availability>>(null)
   const [saving, setSaving] = useState(false)
-  const shown = draft ?? value
+  const shown = { ...value, ...draft }
   const change = (fields: Partial<Availability>) =>
-    setDraft({ ...shown, ...fields })
+    setDraft({ ...draft, ...fields })
   const save = async () => {
     if (!draft) return
     setSaving(true)
     try {
-      await update(() => draft)
+      await update((stored) => ({ ...stored, ...draft }))
       setDraft(null)
       toast.success('Availability saved')
     } catch (err) {

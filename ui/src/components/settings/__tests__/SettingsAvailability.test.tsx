@@ -48,4 +48,22 @@ describe('SettingsAvailability', () => {
     finish()
     expect(await screen.findByDisplayValue('UTC')).toBeEnabled()
   })
+
+  it('saves only the edited fields onto the stored value', async () => {
+    pref.update.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    render(<SettingsAvailability />)
+    const zone = screen.getByLabelText('Time zone')
+    await user.clear(zone)
+    await user.type(zone, 'Europe/Berlin')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    // A retry after a 409 applies the change to the new stored value.
+    const apply = pref.update.mock.calls[0][0]
+    const off = [{ end: '2026-12-26', start: '2026-12-24' }]
+    const stored = parseAvailability({ time_off: off, timezone: 'UTC' })
+    expect(apply(stored)).toEqual({
+      ...stored,
+      timezone: 'Europe/Berlin',
+    })
+  })
 })

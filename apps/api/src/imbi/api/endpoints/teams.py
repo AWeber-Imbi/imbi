@@ -580,8 +580,13 @@ def key_conflicts(key: str | None) -> abc.Generator[None]:
             ) from e
 
 
-async def _team_id(db: graph.Graph, org_id: str, slug: str) -> str:
-    found = await teams.ids_by_slug(db, org_id, [slug])
+async def _team_id(
+    db: graph.Graph,
+    org_id: str,
+    slug: str,
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
+) -> str:
+    found = await teams.ids_by_slug(db, org_id, [slug], conn)
     if slug not in found:
         raise fastapi.HTTPException(
             status_code=404, detail=f'Team with slug {slug!r} not found'
@@ -698,7 +703,9 @@ async def set_team_review_limit(
     """
     # The lock of delete_team: no limit for a team that is deleted.
     async with deploy_approvals.team_lock(db, org_slug, slug) as conn:
-        team_id = await _team_id(db, org_id, slug)
+        # On the lock's connection: a second one could wait on a full
+        # pool while this one holds the lock.
+        team_id = await _team_id(db, org_id, slug, conn)
         return TeamReviewQueue.model_validate(
             await reviews.write(
                 conn, org_id, team_id, data.review_limit, auth.principal_name
