@@ -603,11 +603,14 @@ class SecretStore:
         organization_id: str,
         agent_id: str,
         project_ids: abc.Sequence[str] = (),
+        *,
+        org_wide: bool = True,
     ) -> list[Row]:
         """The references that an agent can request for a command in a
         task of ``project_ids``: an enabled grant for the agent and all
         the projects, with ``environment`` delivery, on an enabled binding
-        that allows it. The same rules as :func:`broker.evaluate`.
+        that allows it. The same rules as :func:`broker.evaluate`, with
+        its ``org_wide``.
 
         Each row has the ``reference``, the ``description`` and
         ``allowed_fields`` of its binding, and the ``purposes`` of those
@@ -630,6 +633,7 @@ class SecretStore:
                 'org': organization_id,
                 'agent': agent_id,
                 'projects': list(project_ids),
+                'org_wide': org_wide,
             },
         )
 

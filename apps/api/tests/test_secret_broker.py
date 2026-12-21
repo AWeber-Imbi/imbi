@@ -420,6 +420,39 @@ class CreateResolutionTestCase(secret_support.SecretCase):
             self.request(),
         )
 
+    async def test_pm_analysis_ticket_refuses_an_organization_grant(
+        self,
+    ) -> None:
+        task_id = await self.add_task(project=None)
+        context = self.context(project_ids=(), task_id=task_id)
+        await self.store.update(
+            'grants', self.org, self.grant['id'], {'project_ids': []}
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET origin_kind = %s WHERE id = %s',
+                (task_store.PM_ANALYSIS_ORIGIN, task_id),
+            )
+        # The grant is not a candidate, so it is not offered either.
+        error = await self._denied('secret_access_denied', context)
+        self.assertEqual(error.reason, 'no_grant')
+        self.assertEqual(
+            await self.store.agent_references(
+                self.org, self.agent, org_wide=False
+            ),
+            [],
+        )
+        self.assertTrue(
+            await self.store.agent_references(self.org, self.agent)
+        )
+        # Any other ticket with no projects gets the grant.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET origin_kind = %s WHERE id = %s',
+                (task_store.PM_ORIGIN, task_id),
+            )
+        await self.broker.create_resolution(context, self.request())
+
     async def test_two_grants_are_ambiguous(self) -> None:
         await self.add_grant([self.binding['id']])
         error = await self._denied('secret_access_denied')

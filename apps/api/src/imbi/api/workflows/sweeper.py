@@ -294,8 +294,9 @@ async def sweep_once(
     With ``tasks`` and ``swarm_store``, cancel the swarm runs of
     ``run_swarm`` steps that ended. With ``tasks`` and ``db``, move the
     tickets of initiatives by their facts (:mod:`imbi.api.
-    initiative_facts`), and send the checks of the gates before a merge
-    (:mod:`imbi.api.merge_checks`).
+    initiative_facts`), apply the proposals of the PM agent whose apply
+    stopped (:func:`imbi.api.pm_proposals.retry`), and send the checks of
+    the gates before a merge (:mod:`imbi.api.merge_checks`).
     """
     result = SweepResult()
     if not await _try_sweep_lock():
@@ -322,10 +323,7 @@ async def sweep_once(
                     'ticket_state_changed retry failed', exc_info=True
                 )
         if db is not None and (found := db()) is not None:
-            try:
-                await initiative_facts.reconcile(found, tasks)
-            except Exception:  # noqa: BLE001 -- the next round tries again
-                LOGGER.warning('Initiative facts failed', exc_info=True)
+            await _initiatives(found, tasks)
     await _retry_outboxes(deployments, releases)
     after: tuple[str, uuid.UUID] | None = None
     while page := await store.unarchived(after, PAGE_SIZE):
@@ -340,6 +338,22 @@ async def sweep_once(
     if result != SweepResult():
         LOGGER.info('Workflow run sweep: %s', result)
     return result
+
+
+async def _initiatives(db: graph.Graph, tasks: tickets.TicketStore) -> None:
+    """Move the tickets of initiatives by their facts, and apply the
+    proposals of the PM agent whose apply stopped."""
+    # Imported here: it imports the endpoints, which import this package.
+    from imbi.api import pm_proposals
+
+    try:
+        await initiative_facts.reconcile(db, tasks)
+    except Exception:  # noqa: BLE001 -- the next round tries again
+        LOGGER.warning('Initiative facts failed', exc_info=True)
+    try:
+        await pm_proposals.retry(db, tasks)
+    except Exception:  # noqa: BLE001 -- the next round tries again
+        LOGGER.warning('PM proposal retry failed', exc_info=True)
 
 
 async def _merge_checks(db: graph.Graph, tasks: tickets.TicketStore) -> None:

@@ -1819,12 +1819,19 @@ async def _decide(
     auth: permissions.AuthContext,
     *,
     accept: bool,
+    cleared: frozenset[int] = frozenset(),
 ) -> Row:
     row = await _initiative(db, org_id, key)
     by = _may_decide(auth, row)
     try:
         found = await pm_proposals.decide(
-            db, org_id, row['id'], proposal_id, by, accept=accept
+            db,
+            org_id,
+            row['id'],
+            proposal_id,
+            by,
+            accept=accept,
+            cleared=cleared,
         )
     except pm_proposals.NotPending as e:
         raise fastapi.HTTPException(
@@ -1859,11 +1866,17 @@ async def accept_initiative_proposal(
         409: The proposal was decided already.
 
     """
-    found = await _decide(org_id, key, proposal_id, db, auth, accept=True)
+    found = await _decide(
+        org_id,
+        key,
+        proposal_id,
+        db,
+        auth,
+        accept=True,
+        cleared=frozenset(data.cleared),
+    )
     return InitiativeProposal.model_validate(
-        await pm_proposals.apply(
-            db, store, org_slug, org_id, found, frozenset(data.cleared)
-        )
+        await pm_proposals.apply(db, store, org_slug, org_id, found)
     )
 
 

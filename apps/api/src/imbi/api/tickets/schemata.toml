@@ -640,6 +640,20 @@ CREATE INDEX IF NOT EXISTS tickets_custom_fields_idx ON tickets.tickets
   USING GIN (custom_fields);
 """
 
+# The proposals that `pm_proposals.retry` applies again, which the sweep
+# reads each minute (#1620). Empty when no apply stopped. A partial
+# index, so a step makes it; the WHERE is the text of the query.
+[[steps]]
+name = "initiative-proposals-pending-index"
+after_tables = true
+when = "SELECT to_regclass('tickets.initiative_proposals_pending_idx') IS NULL"
+sql = """
+CREATE INDEX IF NOT EXISTS initiative_proposals_pending_idx
+  ON tickets.initiative_proposals (decided_at)
+  WHERE status = 'applied' AND initiative_id IS NOT NULL
+    AND actions @> '[{"state": "pending"}]';
+"""
+
 # One row per ticket.
 #
 # `last_seq` is the sequence number of the newest event. An event write

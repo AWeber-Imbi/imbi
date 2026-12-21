@@ -6,7 +6,7 @@ import uuid
 from unittest import mock
 
 from apps.api.tests.endpoints import test_pm_agent
-from imbi.api import models
+from imbi.api import models, pm_proposals
 from imbi.api.auth import permissions
 
 Row = dict[str, typing.Any]
@@ -359,3 +359,154 @@ class ApprovalTests(PMProposalTestCase):
     async def test_no_such_proposal(self) -> None:
         response = await self.decide({'id': uuid.uuid4()}, 'reject')
         self.assertEqual(response.status_code, 404, response.text)
+
+    async def accept_only(
+        self, proposal: Row, cleared: frozenset[int] = frozenset()
+    ) -> Row:
+        """Accept the proposal, with no apply, as when imbi-api stops
+        after the decision commits. Return the proposal row."""
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT initiative_id FROM tickets.initiative_proposals'
+                ' WHERE id = %s',
+                (proposal['id'],),
+            )
+            row = await cursor.fetchone()
+        assert row is not None
+        found = await pm_proposals.decide(
+            self.graph,
+            self.org,
+            row[0],
+            uuid.UUID(proposal['id']),
+            self.email,
+            accept=True,
+            cleared=cleared,
+        )
+        assert found is not None
+        return found
+
+    async def retry(self, proposal: Row) -> list[Row]:
+        """Make the decision 10 minutes old, run the retry, and return
+        the actions."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.initiative_proposals SET decided_at ='
+                " now() - interval '10 minutes' WHERE id = %s",
+                (proposal['id'],),
+            )
+        await pm_proposals.retry(self.graph, self.store)
+        return (await self.proposals())[0]['actions']
+
+    async def test_a_retry_makes_a_ticket_after_its_prerequisite(
+        self,
+    ) -> None:
+        # imbi-api stopped after the first ticket: the retry makes the
+        # second, which requires the first ("#1").
+        await self.turn(propose_only=True)
+        proposal = await self.propose(
+            _ticket(part='Part 1'),
+            _ticket(part='Part 2', prerequisites='#1'),
+        )
+        accepted = await self.accept_only(proposal)
+        make = pm_proposals._make  # pyright: ignore[reportPrivateUsage]
+        calls: list[int] = []
+
+        async def stop_at_second(*args: typing.Any) -> str:
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError('imbi-api stopped')
+            return await make(*args)
+
+        with (
+            mock.patch.object(pm_proposals, '_make', stop_at_second),
+            self.assertRaises(RuntimeError),
+        ):
+            await pm_proposals.apply(
+                self.graph, self.store, self.org, self.org, accepted
+            )
+        stopped = (await self.proposals())[0]['actions']
+        self.assertEqual([a['state'] for a in stopped], ['applied', 'pending'])
+        self.assertEqual(await self.pm_tickets(), 1)
+        first, second = await self.retry(proposal)
+        self.assertEqual(second['state'], 'applied', second)
+        self.assertEqual(first['ticket'], stopped[0]['ticket'])
+        relations = await self.get(f'{second["ticket"]}/relations')
+        self.assertEqual(
+            [t['short_id'] for t in relations['requires']],
+            [first['ticket']],
+        )
+        self.assertEqual(await self.pm_tickets(), 2)
+
+    async def test_a_retry_applies_what_a_stop_left(self) -> None:
+        # imbi-api stopped after the decision committed, before the
+        # apply: the sweep applies the actions later (#1620).
+        await self.turn(propose_only=True)
+        proposal = await self.propose(
+            _ticket(part='Part 1'),
+            _ticket(part='Part 2', prerequisites='#1'),
+            _ticket(part='Part 3'),
+        )
+        await self.accept_only(proposal, frozenset({2}))
+
+        async def retry() -> list[Row]:
+            await pm_proposals.retry(self.graph, self.store)
+            return (await self.proposals())[0]['actions']
+
+        # The apply of a new decision can still run.
+        await retry()
+        self.assertEqual(await self.pm_tickets(), 0)
+
+        async def update(sql: str) -> None:
+            async with self.pool.connection() as conn:
+                await conn.execute(sql, (proposal['id'],))
+
+        await update(
+            'UPDATE tickets.initiative_proposals'
+            " SET decided_at = now() - interval '10 minutes' WHERE id = %s"
+        )
+        actions = await retry()
+        self.assertEqual(
+            [a['state'] for a in actions], ['applied', 'applied', 'cleared']
+        )
+        self.assertEqual(await self.pm_tickets(), 2)
+        # A stop after the first action: the second one uses the ticket
+        # of the first, and its key gives the same ticket again.
+        await update(
+            'UPDATE tickets.initiative_proposals SET actions = jsonb_set('
+            """actions, '{1,state}', '"pending"') WHERE id = %s"""
+        )
+        # An apply that runs holds the lock: the retry does not wait for
+        # it, and skips the proposal. A later round applies it.
+        key = f'pm-proposal-apply:{proposal["id"]}'
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'SELECT pg_advisory_lock(hashtextextended(%s, 0))', (key,)
+            )
+            await conn.commit()
+            try:
+                held = await retry()
+            finally:
+                await conn.execute(
+                    'SELECT pg_advisory_unlock(hashtextextended(%s, 0))',
+                    (key,),
+                )
+        self.assertEqual(held[1]['state'], 'pending')
+        # An apply that fails under the lock releases it.
+        row = (await self.proposals())[0] | {'id': uuid.UUID(proposal['id'])}
+        with (
+            mock.patch.object(
+                pm_proposals, '_apply', side_effect=RuntimeError('stop')
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await pm_proposals.apply(
+                self.graph, self.store, self.org, self.org, row
+            )
+        # The ticket that the key made is not a new ticket, so the limit
+        # does not refuse it.
+        response = await self.patch('LEADS', ticket_limit=1)
+        self.assertEqual(response.status_code, 200, response.text)
+        again = await retry()
+        self.assertEqual(again[1]['state'], 'applied', again[1])
+        self.assertEqual(again[1]['ticket'], actions[1]['ticket'])
+        self.assertEqual(await self.pm_tickets(), 2)

@@ -18,6 +18,7 @@ import datetime
 import decimal
 import hashlib
 import json
+import logging
 import re
 import typing
 import uuid
@@ -29,11 +30,20 @@ import pydantic
 from psycopg import rows
 from psycopg.types import json as pg_json
 
-from imbi.api import agent_requests, initiatives, pm_claims, teams, tickets
+from imbi.api import (
+    agent_requests,
+    clickhouse_orgs,
+    initiatives,
+    pm_claims,
+    teams,
+    tickets,
+)
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.preferences import availability
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, relational
+
+LOGGER = logging.getLogger(__name__)
 
 type Row = dict[str, typing.Any]
 type Conn = psycopg.AsyncConnection[typing.Any]
@@ -86,6 +96,10 @@ def _split(value: str) -> list[str]:
     return [part for part in (p.strip() for p in value.split(',')) if part]
 
 
+_NewTicketKind = typing.Literal['create_ticket', 'create_analysis_ticket']
+_NEW_TICKET_KINDS = typing.get_args(_NewTicketKind)
+
+
 class NewTicket(pydantic.BaseModel):
     """A ``create_ticket`` or ``create_analysis_ticket`` action (PRD F5).
     Other fields are refused: the PM agent does not set the owner, an
@@ -93,7 +107,7 @@ class NewTicket(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(extra='forbid')
 
-    action: typing.Literal['create_ticket', 'create_analysis_ticket']
+    action: _NewTicketKind
     title: str = pydantic.Field(min_length=1, max_length=200)
     description: str = pydantic.Field(
         min_length=1, max_length=tickets_api.MAX_TEXT_LENGTH
@@ -615,11 +629,13 @@ async def decide(
     by: str,
     *,
     accept: bool,
+    cleared: frozenset[int] = frozenset(),
 ) -> Row | None:
     """Accept or reject a pending proposal for the person ``by``. A
-    rejected proposal's pending actions become ``rejected``. Return the
-    proposal; the caller applies an accepted one. None: no such
-    proposal.
+    rejected proposal's pending actions become ``rejected``; in an
+    accepted one, the pending actions at the indexes in ``cleared``
+    become ``cleared``. Return the proposal; the caller applies an
+    accepted one. None: no such proposal.
 
     Raises:
         NotPending: A person decided it already.
@@ -642,10 +658,13 @@ async def decide(
         if row['status'] != 'pending':
             raise NotPending(str(proposal_id))
         actions = row['actions']
-        if not accept:
-            for item in actions:
-                if item['state'] == 'pending':
-                    item['state'] = 'rejected'
+        for index, item in enumerate(actions):
+            if item['state'] != 'pending':
+                continue
+            if not accept:
+                item['state'] = 'rejected'
+            elif index in cleared:
+                item['state'] = 'cleared'
         await cursor.execute(
             'UPDATE tickets.initiative_proposals SET status = %s,'
             ' decided_by = %s, decided_at = now(), actions = %s'
@@ -666,17 +685,53 @@ async def apply(
     org_slug: str,
     org_id: str,
     proposal: Row,
-    cleared: frozenset[int] = frozenset(),
 ) -> Row:
-    """Apply the pending actions of the proposal, except the indexes in
-    ``cleared``, in order. Save the result of each action when it is
-    done. Return the proposal with the result of each action.
+    """Apply the pending actions of the proposal in order. Save the
+    result of each action when it is done. Return the proposal with the
+    result of each action.
 
-    ponytail: the actions apply after the decision commits. When imbi-api
-    stops between two actions, the actions that are not done stay
-    ``pending`` in an applied proposal; the idempotency keys make a retry
-    safe if one is added (#1620).
+    The actions apply after the decision commits. When imbi-api stops
+    between two actions, the actions that are not done stay ``pending``
+    in an applied proposal, and :func:`retry` applies them.
+
+    One apply of a proposal runs at a time, under a Postgres advisory
+    lock on its id. It reads the proposal again under the lock, so it
+    does not do an action that an earlier apply did. No caller waits
+    for the lock: when another apply holds it, return the proposal and
+    do nothing; that apply or a later :func:`retry` does the actions.
     """
+    key = f'pm-proposal-apply:{proposal["id"]}'
+    # A transaction lock on its own connection, open for the whole
+    # apply: a commit, a rollback, or an error releases it.
+    async with (
+        db.pool.connection() as conn,
+        conn.transaction(),
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(
+            'SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))'
+            ' AS held',
+            (key,),
+        )
+        locked = await cursor.fetchone()
+        if not (locked and locked['held']):
+            return proposal
+        await cursor.execute(
+            'SELECT * FROM tickets.initiative_proposals WHERE id = %s',
+            (proposal['id'],),
+        )
+        proposal = await cursor.fetchone() or proposal
+        return await _apply(db, store, org_slug, org_id, proposal)
+
+
+async def _apply(
+    db: graph.Graph,
+    store: tickets.TicketStore,
+    org_slug: str,
+    org_id: str,
+    proposal: Row,
+) -> Row:
+    """Apply the pending actions of the proposal; see :func:`apply`."""
     actions: list[Row] = proposal['actions']
     # A recommendation is never pending, so each pending action makes or
     # changes a ticket, or records a conflict.
@@ -687,17 +742,19 @@ async def apply(
         for action in [_ACTIONS.validate_python(item['action'])]
         if isinstance(action, NewTicket | _TicketAction | Conflict)
     }
+    # On a retry, the tickets that the earlier apply made.
+    made: dict[int, str] = {
+        index: item['ticket']
+        for index, item in enumerate(actions)
+        if item['state'] == 'applied'
+        and item['action'].get('action') in _NEW_TICKET_KINDS
+    }
     async with db.pool.connection() as conn:
         initiative = await _initiative(conn, org_id, proposal['initiative_id'])
         if initiative is None:  # pragma: no cover - the rows go with it
             return proposal
-    made: dict[int, str] = {}
     for index, action in pending.items():
         item = actions[index]
-        if index in cleared:
-            item['state'] = 'cleared'
-            proposal = await _save(db, org_id, proposal, actions)
-            continue
         # The check again, with the tickets as they are now: a decision
         # can come after the initiative starts to wait, or after a
         # ticket moves to another initiative, and an earlier action can
@@ -715,6 +772,20 @@ async def apply(
                     db, initiative, others[action.other], proposal, action
                 )
                 item['state'] = 'applied'
+            proposal = await _save(db, org_id, proposal, actions)
+            continue
+        # A ticket that its key made before, on a retry or for the same
+        # spec version: no admission check, so it uses no capacity again.
+        if isinstance(action, NewTicket) and (
+            existing := await store.find_by_idempotency_key(
+                org_id,
+                _origin_kind(action),
+                str(initiative['id']),
+                idempotency_key(initiative['id'], action),
+            )
+        ):
+            made[index] = item['ticket'] = str(existing['short_id'])
+            item['state'] = 'applied'
             proposal = await _save(db, org_id, proposal, actions)
             continue
         async with db.pool.connection() as conn:
@@ -755,6 +826,39 @@ async def apply(
     return proposal
 
 
+async def retry(db: graph.Graph, store: tickets.TicketStore) -> None:
+    """Apply the pending actions of each applied proposal that was
+    decided more than 5 minutes ago: imbi-api stopped before its apply
+    was done. The apply lock skips a proposal that another apply holds,
+    and the next round tries it again. A new ticket is never made twice:
+    its idempotency key has a unique index in Postgres.
+    """
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(
+            'SELECT * FROM tickets.initiative_proposals'
+            " WHERE status = 'applied' AND initiative_id IS NOT NULL"
+            " AND decided_at < now() - interval '5 minutes'"
+            """ AND actions @> '[{"state": "pending"}]'"""
+        )
+        found = await cursor.fetchall()
+    if not found:
+        return
+    slugs = {
+        org_id: slug for slug, org_id in await clickhouse_orgs.org_slug_ids(db)
+    }
+    for proposal in found:
+        org_id = proposal['organization_id']
+        try:
+            await apply(db, store, slugs[org_id], org_id, proposal)
+        except Exception:  # noqa: BLE001 -- the next round tries again
+            LOGGER.warning(
+                'Retry of proposal %s failed', proposal['id'], exc_info=True
+            )
+
+
 async def _save(
     db: graph.Graph, org_id: str, proposal: Row, actions: list[Row]
 ) -> Row:
@@ -771,6 +875,13 @@ async def _save(
             (pg_json.Jsonb(actions), proposal['id']),
         )
         return await cursor.fetchone() or proposal
+
+
+def _origin_kind(new: NewTicket) -> str:
+    """The origin kind of the ticket of an action."""
+    if new.action == 'create_analysis_ticket':
+        return ticket_store.PM_ANALYSIS_ORIGIN
+    return ticket_store.PM_ORIGIN
 
 
 def idempotency_key(initiative_id: uuid.UUID, new: NewTicket) -> str:
@@ -843,9 +954,7 @@ async def _make(
 
     """
     analysis = new.action == 'create_analysis_ticket'
-    kind = (
-        ticket_store.PM_ANALYSIS_ORIGIN if analysis else ticket_store.PM_ORIGIN
-    )
+    kind = _origin_kind(new)
     origin = tickets_api.TaskOrigin(
         kind,
         str(initiative['id']),
