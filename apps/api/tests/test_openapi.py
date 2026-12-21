@@ -1007,3 +1007,18 @@ class ApplicationDocumentTestCase(unittest.TestCase):
         self.assertEqual(mixed, [])
         untagged = [key for key, op in self.operations if not op.get('tags')]
         self.assertEqual(untagged, [])
+
+    def test_initiative_reads_are_tools_that_need_the_read(self) -> None:
+        # The assistant and the Slack bot answer about initiatives with
+        # these tools, as the person who asks (PRD I1, I2). imbi-mcp does
+        # not offer them to a caller without the permission.
+        reads = {
+            key: op
+            for key, op in self.operations
+            if key.startswith('GET ') and 'Initiatives' in op['tags']
+        }
+        self.assertGreaterEqual(len(reads), 7)
+        for key, op in reads.items():
+            with self.subTest(key):
+                self.assertNotIn('x-imbi-ai-tool', op)
+                self.assertEqual(op['x-imbi-permission'], ['initiative:read'])

@@ -702,3 +702,8 @@ class WorkNextTests(OrderTestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual((await targets())[tickets['HIGH']], 6)
+        # A caller without initiative:read gets no factor (PRD I2).
+        self.permissions = set(self.permissions) - {'initiative:read'}
+        self.assertEqual(set((await targets()).values()), {24})
+        body = (await self.client.get(self.url('todo'))).json()
+        self.assertIsNone(body['targets']['by_level'])
