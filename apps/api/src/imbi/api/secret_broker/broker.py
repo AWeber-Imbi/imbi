@@ -820,7 +820,8 @@ async def _check_task(conn: Conn, context: ResolutionContext) -> Row:
     task = await _fetch_one(
         conn,
         'SELECT organization_id, agent_id, status, ai_provider_id,'
-        ' period_started_at FROM tickets.tickets WHERE id = %s FOR UPDATE',
+        ' period_started_at, origin_kind FROM tickets.tickets'
+        ' WHERE id = %s FOR UPDATE',
         (context.task_id,),
     )
     if task is None or (
@@ -1155,6 +1156,16 @@ class Broker:
                     request.ttl_seconds,
                     target,
                 )
+                # An analysis ticket of the PM agent skips the process of
+                # its initiative, so a grant for the whole organization
+                # does not apply to it (#1620).
+                if (
+                    task['origin_kind'] == task_store.PM_ANALYSIS_ORIGIN
+                    and not decision.grant['project_ids']
+                ):
+                    raise providers.BrokerError(
+                        'secret_access_denied', 'organization_grant_refused'
+                    )
             row = await _fetch_one(
                 conn,
                 'INSERT INTO secrets.resolutions (id, organization_id,'

@@ -1183,6 +1183,9 @@ itself.
   Accept with `POST .../initiatives/{key}/proposals/{id}/accept` and the
   body `{"cleared": [1]}` to skip the action at index 1, or reject with
   `POST .../proposals/{id}/reject`. Agents cannot call these routes.
+  When imbi-api stops before it applies all the actions of an applied
+  proposal, the sweep of the workflow runs applies the rest 5 minutes
+  after the decision. The key of each ticket prevents a second ticket.
 - **The tickets:** the owner is the person in the `product-owner` role of
   the initiative, else the person who made the initiative. The service
   account of imbi-pm makes them, not a person. Imbi makes one ticket for

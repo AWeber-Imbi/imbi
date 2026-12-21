@@ -471,8 +471,10 @@ Audit also shows a denied request, which has no resolution.
 A denied request names the reason, for example `no_grant`. Check
 that the grant includes the agent or workflow, the binding, the purpose,
 and the delivery mode, and that the project is in the grant's project list
-or the list is empty. The event of a workflow's request has the workflow,
-the run, and the node key of the step.
+or the list is empty. An analysis ticket of the PM agent cannot use a
+grant with an empty project list: the reason is
+`organization_grant_refused`. The event of a workflow's request has the
+workflow, the run, and the node key of the step.
 
 See [ADR 0022](../api/adr/0022-agent-harness-and-secrets-broker.md) for the
 design.
