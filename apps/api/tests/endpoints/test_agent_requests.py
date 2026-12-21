@@ -109,7 +109,7 @@ class AgentRequestTestCase(test_pm_proposals.PMProposalTestCase):
             tickets.Actor('agent', answer_task['agent_id'], 'harness'),
             output,
         )
-        await agent_requests.answered(self.store, closed)
+        await agent_requests.answered(self.graph, self.store, closed)
 
     async def answer_task(self) -> Row:
         """The one ticket of an agent approver."""

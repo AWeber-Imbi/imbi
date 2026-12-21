@@ -1037,7 +1037,7 @@ async def open_agent_task_request(
     tasks_api.check_payload_size('The request', data.model_dump(mode='json'))
     answerer = await agent_requests.route(db, store, task, data.kind)
     kind, who = answerer or (None, None)
-    sla, escalation = await _request_routing(db, org_slug, task)
+    sla, escalation = await agent_requests.request_routing(db, org_slug, task)
     if not agent_requests.for_person(answerer):
         sla = None  # no person waits, so no team channel
     try:
@@ -1085,42 +1085,6 @@ async def open_agent_task_request(
         request=tasks_api.RequestResponse.model_validate(request),
         task=task_state(row),
     )
-
-
-async def _request_routing(
-    db: graph.Graph, org_slug: str, task: dict[str, typing.Any]
-) -> tuple[datetime.timedelta | None, dict[str, typing.Any]]:
-    """Return the agent's response SLA and where a request of ``task``
-    goes after it.
-
-    The channel is the team channel of the first project of the ticket,
-    else the agent's Slack channel, else the agent team's channel. This
-    is best effort: when the graph fails, there is no SLA and no
-    channel. Then the request goes to the person only, or, when no
-    person is on the ticket, to nobody in Slack. It is still stored and
-    shows in the UI.
-    """
-    try:
-        row, channel = await owners.route(db, task, task['agent_id'])
-    except Exception:
-        LOGGER.exception(
-            'Could not route the requests of %s', task['short_id']
-        )
-        row, channel = {}, None
-    try:
-        sla = _parse_settings(row.get('settings')).response_sla
-    except Exception:
-        # Keep the channel: it does not depend on the settings.
-        LOGGER.exception(
-            'Could not read the agent settings for %s', task['short_id']
-        )
-        sla = None
-    escalation = {
-        'org_slug': org_slug,
-        'agent_name': row.get('name'),
-        'slack_channel': channel,
-    }
-    return (models.parse_duration(sla) if sla else None), escalation
 
 
 def _check_structured_output(

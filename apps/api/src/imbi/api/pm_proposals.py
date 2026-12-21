@@ -29,7 +29,7 @@ import pydantic
 from psycopg import rows
 from psycopg.types import json as pg_json
 
-from imbi.api import initiatives, pm_claims, teams, tickets
+from imbi.api import agent_requests, initiatives, pm_claims, teams, tickets
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, relational
@@ -917,12 +917,15 @@ async def _on_ticket(
         elif isinstance(action, TicketChange):
             await _change(db, store, org_slug, task, action, actor, changes)
         elif isinstance(action, RequestAnswer) and action.to_person:
-            if not await store.request_to_person(
+            if not await agent_requests.to_person(
+                db,
+                store,
+                org_slug,
                 task['organization_id'],
                 short_id,
                 action.request,
+                'pm',
                 actor,
-                only_from='pm',
             ):
                 raise _Failed('The request is not an open question for you')
             changes['request'] = {'from': 'pm', 'to': 'person'}

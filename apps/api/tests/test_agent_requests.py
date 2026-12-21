@@ -212,7 +212,7 @@ class OnCloseTests(unittest.IsolatedAsyncioTestCase):
                 ('human', 'closed', 1),
             ):
                 await agent_requests._on_close(
-                    {'origin_kind': kind, 'status': status}, False
+                    mock.Mock(), {'origin_kind': kind, 'status': status}, False
                 )
                 self.assertEqual(answered.call_count, calls)
 
@@ -243,7 +243,18 @@ class InstructionTests(unittest.TestCase):
 class AfterOpenTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_fallback_returns_the_new_rows(self) -> None:
         store = mock.AsyncMock()
-        new = ({'short_id': 'T-1', 'last_seq': 9}, {'answerer_kind': None})
+        new = (
+            {
+                'short_id': 'T-1',
+                'title': 'Fix',
+                'owner': 'al@example.com',
+                'assignee_kind': 'agent',
+                'assignee': None,
+                'last_seq': 9,
+            },
+            dict.fromkeys(announce.FIELDS)
+            | {'id': 'r-1', 'answerer_kind': None},
+        )
         store.request_to_person.return_value = new
         task = {**TASK, 'owner': 'al@example.com', 'title': 'Fix'}
         request = {
@@ -254,15 +265,28 @@ class AfterOpenTests(unittest.IsolatedAsyncioTestCase):
             'kind': 'approval',
             'artifact_digests': None,
         }
-        with mock.patch.object(
-            agent_requests.agent_refs,
-            'slugs_by_id',
-            mock.AsyncMock(side_effect=RuntimeError('graph down')),
+        with (
+            mock.patch.object(
+                agent_requests.agent_refs,
+                'slugs_by_id',
+                mock.AsyncMock(side_effect=RuntimeError('graph down')),
+            ),
+            mock.patch.object(
+                agent_requests,
+                'request_routing',
+                mock.AsyncMock(return_value=(None, {'org_slug': 'acme'})),
+            ),
+            mock.patch.object(agent_requests.valkey, 'get_client'),
+            mock.patch.object(agent_requests.announce, 'publish') as publish,
         ):
             found = await agent_requests.after_open(
                 mock.Mock(), store, 'acme', task, request, nobody=False
             )
         self.assertEqual(found, new)
+        # The person that gets it gets it in Slack too, as at the open.
+        sent = publish.await_args.args[1]
+        self.assertEqual(sent['org_slug'], 'acme')
+        self.assertEqual(sent['short_id'], 'T-1')
 
     async def test_no_change_keeps_the_rows(self) -> None:
         request = {'status': 'open', 'answerer_kind': 'person'}

@@ -25,6 +25,8 @@ a person, or a lost runner, answers the request or gives it to a person
 """
 
 import contextlib
+import datetime
+import functools
 import json
 import logging
 import re
@@ -36,8 +38,9 @@ from psycopg import rows
 
 from imbi.api import agent_refs, tickets
 from imbi.api.endpoints import tickets as tickets_api
+from imbi.api.tickets import announce, owners
 from imbi.api.tickets import store as ticket_store
-from imbi.common import graph
+from imbi.common import graph, models, valkey
 
 LOGGER = logging.getLogger(__name__)
 
@@ -171,6 +174,8 @@ async def _ask_agent(
             'kind': ORIGIN,
             'ticket': short_id,
             'request': str(request['id']),
+            # For the Slack message when a person gets the request.
+            'org_slug': org_slug,
             # The agent approves what the request showed it.
             'digests': request['artifact_digests'],
         },
@@ -209,7 +214,9 @@ async def _ask_agent(
             short_id,
             exc_info=True,
         )
-        return await to_person(store, org_id, short_id, request['id'], 'agent')
+        return await to_person(
+            db, store, org_slug, org_id, short_id, request['id'], 'agent'
+        )
     return None
 
 
@@ -252,7 +259,9 @@ def _untrusted(text: str, source: str) -> str:
 
 
 async def to_person(
+    db: graph.Graph,
     store: tickets.TicketStore,
+    org_slug: str,
     organization_id: str,
     short_id: str,
     request_id: uuid.UUID,
@@ -260,18 +269,69 @@ async def to_person(
     actor: tickets.Actor = tickets.IMBI,
 ) -> tuple[Row, Row] | None:
     """Give the request to the person in the approver role of the
-    initiative, else to the person on the ticket. Return the task and
-    the request; ``None`` when nothing changed. A closed ticket withdrew
-    its requests."""
+    initiative, else to the person on the ticket, and send it to that
+    person in Slack, as at the open. Return the task and the request;
+    ``None`` when nothing changed. A closed ticket withdrew its
+    requests."""
     try:
-        return await store.request_to_person(
+        changed = await store.request_to_person(
             organization_id, short_id, request_id, actor, only_from=only_from
         )
     except (tickets.TaskNotFound, tickets.TaskClosed):
         return None
+    if changed is not None:
+        task, request = changed
+        _, routing = await request_routing(db, org_slug, task)
+        await announce.publish(
+            valkey.get_client(), announce.entry(task, request, routing)
+        )
+    return changed
 
 
-async def answered(store: tickets.TicketStore, answer_task: Row) -> None:
+async def request_routing(
+    db: graph.Graph, org_slug: str, task: Row
+) -> tuple[datetime.timedelta | None, Row]:
+    """Return the agent's response SLA and where a request of ``task``
+    goes after it.
+
+    The channel is the team channel of the first project of the ticket,
+    else the agent's Slack channel, else the agent team's channel. This
+    is best effort: when the graph fails, there is no SLA and no
+    channel. Then the request goes to the person only, or, when no
+    person is on the ticket, to nobody in Slack. It is still stored and
+    shows in the UI.
+    """
+    try:
+        row, channel = await owners.route(db, task, task['agent_id'])
+    except Exception:
+        LOGGER.exception(
+            'Could not route the requests of %s', task['short_id']
+        )
+        row, channel = {}, None
+    try:
+        raw = row.get('settings')
+        sla = (
+            models.AgentSettings.model_validate_json(raw)
+            if isinstance(raw, str)
+            else models.AgentSettings.model_validate(raw or {})
+        ).response_sla
+    except Exception:
+        # Keep the channel: it does not depend on the settings.
+        LOGGER.exception(
+            'Could not read the agent settings for %s', task['short_id']
+        )
+        sla = None
+    escalation = {
+        'org_slug': org_slug,
+        'agent_name': row.get('name'),
+        'slack_channel': channel,
+    }
+    return (models.parse_duration(sla) if sla else None), escalation
+
+
+async def answered(
+    db: graph.Graph, store: tickets.TicketStore, answer_task: Row
+) -> None:
     """The ticket of an agent approver closed: resolve its request with
     its structured output, as that agent. A person answers when the
     agent gave no answer or ``needs_person``, or when Imbi refuses its
@@ -309,21 +369,36 @@ async def answered(store: tickets.TicketStore, answer_task: Row) -> None:
                 request_id,
                 exc_info=True,
             )
-    await to_person(store, org_id, short_id, request_id, 'agent')
+    await to_person(
+        db,
+        store,
+        str(origin['org_slug']),
+        org_id,
+        short_id,
+        request_id,
+        'agent',
+    )
 
 
-async def _on_close(task: Row, _outbox: bool) -> None:
+async def _on_close(db: graph.Graph, task: Row, _outbox: bool) -> None:
     """A change hook: the close of the ticket of an agent approver."""
     if task['origin_kind'] == ORIGIN and task['status'] == 'closed':
-        await answered(tickets.TicketStore(tickets.pool()), task)
+        await answered(db, tickets.TicketStore(tickets.pool()), task)
 
 
 @contextlib.asynccontextmanager
 async def hook() -> abc.AsyncGenerator[None]:
     """Answer each request whose agent approver ticket closes, however
-    it closes."""
-    ticket_store.register_change_hook(_on_close, status_only=True)
+    it closes. Put it after the lifespan of the graph."""
+    # Imported here: imbi.api.lifespans imports much of the app.
+    from imbi.api import lifespans
+
+    db = lifespans.get_graph()
+    if db is None:
+        raise RuntimeError('the graph is not open')
+    on_close = functools.partial(_on_close, db)
+    ticket_store.register_change_hook(on_close, status_only=True)
     try:
         yield
     finally:
-        ticket_store.unregister_change_hook(_on_close)
+        ticket_store.unregister_change_hook(on_close)
