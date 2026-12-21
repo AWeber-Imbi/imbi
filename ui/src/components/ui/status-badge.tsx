@@ -26,15 +26,15 @@ export type StatusKind =
 
 const KINDS: Record<
   StatusKind,
-  { icon: LucideIcon; variant: BadgeProps['variant'] }
+  { icon: LucideIcon; text: string; variant: BadgeProps['variant'] }
 > = {
-  danger: { icon: CircleX, variant: 'danger' },
-  info: { icon: Info, variant: 'info' },
-  neutral: { icon: CircleMinus, variant: 'neutral' },
-  pending: { icon: Clock, variant: 'neutral' },
-  running: { icon: LoaderCircle, variant: 'info' },
-  success: { icon: CircleCheck, variant: 'success' },
-  warning: { icon: TriangleAlert, variant: 'warning' },
+  danger: { icon: CircleX, text: 'text-danger', variant: 'danger' },
+  info: { icon: Info, text: 'text-info', variant: 'info' },
+  neutral: { icon: CircleMinus, text: 'text-tertiary', variant: 'neutral' },
+  pending: { icon: Clock, text: 'text-tertiary', variant: 'neutral' },
+  running: { icon: LoaderCircle, text: 'text-info', variant: 'info' },
+  success: { icon: CircleCheck, text: 'text-success', variant: 'success' },
+  warning: { icon: TriangleAlert, text: 'text-warning', variant: 'warning' },
 }
 
 /** A Badge in the color of its status, with the status icon. */
@@ -69,7 +69,8 @@ export function StatusDot({
   return (
     <>
       <span className={cn('status-dot', className)} {...props} />
-      <StatusIcon status={status} />
+      {/* The icon takes the status color, not the text color of the row. */}
+      <StatusIcon className={KINDS[status].text} status={status} />
     </>
   )
 }
@@ -79,7 +80,18 @@ export function StatusDot({
  * shows it only in a color vision mode, so that a status does not show its
  * meaning by color alone.
  */
-export function StatusIcon({ status }: { status: StatusKind }) {
+export function StatusIcon({
+  className,
+  status,
+}: {
+  className?: string
+  status: StatusKind
+}) {
   const Icon = KINDS[status].icon
-  return <Icon aria-hidden className="status-icon size-3 shrink-0" />
+  return (
+    <Icon
+      aria-hidden
+      className={cn('status-icon size-3 shrink-0', className)}
+    />
+  )
 }

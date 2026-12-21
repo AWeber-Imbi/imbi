@@ -49,7 +49,9 @@ describe('StatusBadge', () => {
       'data-bar',
       'T-1',
     )
-    expect(container.querySelector('svg.status-icon')).toBeInTheDocument()
+    expect(container.querySelector('svg.status-icon')).toHaveClass(
+      'text-danger',
+    )
   })
 
   it('has an icon for a neutral status', () => {
