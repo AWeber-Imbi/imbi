@@ -75,14 +75,26 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Next release
+## 2.87.0
 
-1. After you deploy, run `imbi-api setup-permissions`. It adds
+1. Deploy imbi-slackbot immediately before imbi-api. A request or a
+   handoff can now have no recipient, and the slackbot of 2.86.0 cannot
+   read it.
+2. Behavior change: the service account of an agent owns a ticket that a
+   workflow makes for the agent when no person started or caused the run.
+   Before, the person who activated the workflow owned it. Requests and
+   reviews of such a ticket go to the Slack channel of a team. See
+   [Tickets that an agent owns](../admin/tickets.md#tickets-that-an-agent-owns).
+    - Before you deploy, find the workflows that use the `owner` of a
+      ticket as an email address. The owner can now be the slug of a
+      service account.
+    - Tickets that exist keep their owner.
+3. After you deploy, run `imbi-api setup-permissions`. It adds
    `initiative:override`, which lets an administrator move a ticket past the
    approver of a stage (ADR 0039), and `initiative:plan`, which lets imbi-pm
    claim the work of the PM agent (ADR 0040). Only the Administrator role
    gets them.
-2. At the first start, Imbi adds the table `tickets.initiative_proposals`,
+4. At the first start, Imbi adds the table `tickets.initiative_proposals`,
    and the column `propose_only` to `tickets.pm_agents` and to
    `tickets.initiatives`. Propose only is on for each organization, also
    one that turned on the PM agent before. Turn it off with
@@ -94,33 +106,33 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    had the prompt before, add a version from
    `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
    the prompt CMS.
-3. At the first start, Imbi adds the columns `stages` to
+5. At the first start, Imbi adds the columns `stages` to
    `tickets.initiatives`, `approves` and `stage` to `tickets.sessions`, and
    `deciding` and `work_schema` to `tickets.tickets`. Set the stages
    of an initiative only when all the pods have the new release: a pod of the
    earlier release does not stop a ticket at a gate.
-4. The guidance of an initiative now replaces the base prompt of the
+6. The guidance of an initiative now replaces the base prompt of the
    organization for the agents that work its tickets. Before, Imbi only
    kept it. Examine the initiatives that have guidance.
-5. At the first start, Imbi adds the columns `facts` and `skipped_gates`
+7. At the first start, Imbi adds the columns `facts` and `skipped_gates`
    to `tickets.tickets`, and `record_only` to `tickets.initiatives`. A stage
    that waits for a fact moves the tickets each minute. To compare it with the
    workflows that do this now, first select **Only record** in the process.
-6. Before you deploy, run `imbi-api setup-clickhouse` from the image of the
+8. Before you deploy, run `imbi-api setup-clickhouse` from the image of the
    new release, in a one-off container with the environment of imbi-api. It
    adds the column `head_sha` to `pull_requests`. An approval of an open pull
    request that Imbi stored before the pull request synced again does not
    count: approve the pull request again after it syncs. A gate now refuses a
    deployment or a release that has a change with no approval.
-7. At the first start, Imbi adds the table `tickets.merge_checks`. Before you
+9. At the first start, Imbi adds the table `tickets.merge_checks`. Before you
    set a gate before a merge, give the GitHub App of Imbi **Commit statuses:
    Read and write**, and accept the new permission on each installation.
-8. At the first start, Imbi adds the table `tickets.deploy_approvals`. An
+10. At the first start, Imbi adds the table `tickets.deploy_approvals`. An
    environment needs a deploy approval only after a person sets its
    **Approval Team**, so nothing changes until you do. Set it only after
    every imbi-api replica runs this release: an older replica does not
    check the approval.
-9. Workflow `slack` steps now post through imbi-slackbot. **Before you
+11. Workflow `slack` steps now post through imbi-slackbot. **Before you
    deploy imbi-api**, do these steps:
     - If imbi-slackbot does not run, deploy it and connect it to Slack:
       see [Settings](../slackbot/index.md#settings) and
@@ -142,22 +154,21 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    with a line that names the workflow and links to the run. Text written
    in Slack mrkdwn renders differently: `*bold*` is now italic, so change
    it to `**bold**`.
-9. At each start, imbi-api gives each team membership that has no join time
+12. At each start, imbi-api gives each team membership that has no join time
    the time of the start. After the deploy, the approvals of team members
    from before the upgrade do not count: the members must approve the
    pending commits again.
-
-10. After you deploy, run `imbi-api setup-permissions`. It adds the
+13. After you deploy, run `imbi-api setup-permissions`. It adds the
    permissions of agent memory (ADR 0036). Each person role can view
    memory, and the Developer role can edit it. Only the Administrator role
    can edit the files of agents, and remove a file with its history. A
    person needs no permission for their own folder.
-11. Deploy imbi-api before the new agent runner image. An agent uses
+14. Deploy imbi-api before the new agent runner image. An agent uses
    memory only when its settings turn it on. See
    [Memory](../admin/agents.md#memory).
-12. Deploy imbi-api before imbi-workflows. The engine runs the new
+15. Deploy imbi-api before imbi-workflows. The engine runs the new
     `memory_read` and `memory_edit` steps through imbi-api.
-13. A new service, `imbi-pm`, does the work of the PM agent (ADR 0040). It
+16. A new service, `imbi-pm`, does the work of the PM agent (ADR 0040). It
     is optional: without it, the wakes of the PM agent wait, and nothing
     else changes. After you deploy imbi-api, run `imbi-api setup-prompts`.
     It adds the `imbi-pm/plan` prompt. Then run `imbi-api setup-permissions`
@@ -170,13 +181,13 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     give it the role. It skips `imbi-pm` with a warning, or fails when
     `IMBI_PM_SA_CLIENT_SECRET` is set. In `all` mode, only imbi-pm stays
     off.
-14. At the first start, Imbi adds the columns `spending_cap`, `pm_cost`,
+17. At the first start, Imbi adds the columns `spending_cap`, `pm_cost`,
     `ticket_limit`, and `slack_channel` to `tickets.initiatives`, and
     `ticket_limit` to `tickets.pm_agents` (20 by default). An initiative
     has no spending cap until a person sets one. For the status digest of
     the PM agent, set `IMBI_INTERNAL_SLACKBOT_URL` on imbi-api, and set
     the `slack_channel` of each initiative that gets one.
-15. A stage that waits for `deployed` can now promote (ADR 0039). After you
+18. A stage that waits for `deployed` can now promote (ADR 0039). After you
     deploy, run `imbi-api setup-permissions` and then
     `imbi-api setup-service-accounts`. They add `initiative:promote` and give
     it to the `imbi-workflows` role. At the first start, Imbi adds the table
@@ -188,21 +199,21 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     `imbi-workflows` to the principals that it trusts, or it can hold on a
     promotion by Imbi. See
     [Imbi promotes](../admin/tickets.md#imbi-promotes).
-16. A stage that waits for `released` can now promote, and a stage that
+19. A stage that waits for `released` can now promote, and a stage that
     promotes can have a review agent (ADR 0039). At the first start, Imbi
     adds the column `review_task_id` to `tickets.promotions` and the
     statuses `reviewing` and `declined` to its check. Deploy imbi-api
     before imbi-workflows: the new imbi-workflows needs the `kind` of a
-    claim (item 18). Only the release step of the new imbi-workflows can
+    claim (item 21). Only the release step of the new imbi-workflows can
     cut a release, so select **Imbi releases** only after both run the
     new release. Nothing changes until a person selects **Imbi releases**
     or a review agent on a stage.
-17. **Behavior change: a promotion whose deployment fails is now
+20. **Behavior change: a promotion whose deployment fails is now
     `failed`.** Before, imbi-workflows marked it `succeeded` when the deploy
     step ran but the deployment failed. Now the promotion fails, with the
     status of the deployment as its reason. Deploy the new imbi-workflows,
-    after imbi-api (item 18), to get this fix.
-18. Agents, workflows, and people can report checks on a ticket
+    after imbi-api (item 21), to get this fix.
+21. Agents, workflows, and people can report checks on a ticket
     (`POST /organizations/{org}/tickets/{short_id}/checks`, or the new
     **Report check** workflow step, D9). After you
     deploy, run `imbi-api setup-permissions`. It adds `ticket:check` and
@@ -223,7 +234,7 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     new release: an older imbi-workflows ships a rollback as a promotion
     of the same commit. See
     [Signals and checks](../admin/tickets.md#signals-and-checks).
-19. The PM agent can assign and hand off tickets of an initiative with
+22. The PM agent can assign and hand off tickets of an initiative with
     `change_ticket`, and state a conflict between two initiatives. Its wake
     gives the actual and due shares and the ticket that blocks the most
     others. Deploy imbi-api before imbi-pm: an older imbi-api refuses the
@@ -231,15 +242,14 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     the `imbi-pm/plan` prompt that exists. Add a version from
     `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
     the prompt CMS, or the model does not know the new actions.
-20. At the first start, Imbi adds the column `target` to
+23. At the first start, Imbi adds the column `target` to
     `tickets.initiatives`. An initiative has no target until a person sets
     one. The PM agent gets the coverage of the target in each wake. An
     existing `imbi-pm/plan` prompt does not describe the new field: to
     describe it, copy the new paragraph about `coverage` from the default
     prompt into it. See
     [Targets of an initiative](../admin/tickets.md#targets-of-an-initiative).
-
-21. The packaged prompts of the assistant and the Slack bot now tell the
+24. The packaged prompts of the assistant and the Slack bot now tell the
     model to answer questions about initiatives, the order of work, and
     the log with the read tools of initiatives. Both prompts get that
     section from the new variable `initiatives_section`. `setup-prompts`
@@ -268,8 +278,7 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
       `libraries/common/src/imbi/common/prompts/defaults/imbi-assistant-system.md`
     - `imbi-slackbot/system`, from
       `libraries/common/src/imbi/common/prompts/defaults/imbi-slackbot-system.md`
-
-22. Agent requests on tickets of an initiative can follow its approval
+25. Agent requests on tickets of an initiative can follow its approval
     setting (PRD H10). At the first start, Imbi adds the columns
     `answerer_kind` and `answerer` to `tickets.requests`, with the index
     `requests_person_open_idx`, and the column `agents_answer_requests`
@@ -279,9 +288,8 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     each approval request at once, and the PM agent answers each
     question. With the PM agent off or paused, the person on the ticket
     answers the question. Add a new version of the `imbi-pm/plan` prompt
-    again, as in item 19, for the `answer_request` action.
-
-23. At the first start, Imbi adds the table `tickets.team_review_limits`
+    again, as in item 22, for the `answer_request` action.
+26. At the first start, Imbi adds the table `tickets.team_review_limits`
     and the index `tickets_team_status_idx` on `tickets.tickets`. Writes
     to tickets wait until the index build finishes, and the build time
     grows with the size of the table. To avoid the wait on a large
@@ -297,8 +305,7 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     `people`. Add a version of the `imbi-pm/plan` prompt from
     `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md`
     in the prompt CMS. Deploy imbi-api before imbi-pm.
-
-24. Behavior change: `GET /events/` and `GET /events/{event_id}` move to
+27. Behavior change: `GET /events/` and `GET /events/{event_id}` move to
     `GET /organizations/{org_slug}/events/` and
     `GET /organizations/{org_slug}/events/{event_id}` (#1536). They return
     only the events of that organization. Before, they returned the events
@@ -310,21 +317,24 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     before that column stays hidden. Change a client that calls the old
     paths. Run `imbi-api setup-permissions` to update the description of
     `admin:events:read`.
-
-## 2.87.0
-
-1. Deploy imbi-api and imbi-slackbot at the same time. A request or a
-   handoff can now have no recipient, and the slackbot of 2.86.0 cannot
-   read it.
-2. Behavior change: the service account of an agent owns a ticket that a
-   workflow makes for the agent when no person started or caused the run.
-   Before, the person who activated the workflow owned it. Requests and
-   reviews of such a ticket go to the Slack channel of a team. See
-   [Tickets that an agent owns](../admin/tickets.md#tickets-that-an-agent-owns).
-    - Before you deploy, find the workflows that use the `owner` of a
-      ticket as an email address. The owner can now be the slug of a
-      service account.
-    - Tickets that exist keep their owner.
+28. Behavior change: a value that a template prints in a `slack` step is now
+    escaped (#1639). Markdown in a payload or in agent output shows as plain
+    text. Examine the workflows that depend on it.
+29. Behavior change: a caller without `initiative:read` (a custom role, a
+    service account, or the account of an agent) no longer gets the
+    initiative fields and events of a ticket. The `initiative` filter and
+    `tickets/{id}/place` return 403. Give the permission to each role that
+    needs these.
+30. Behavior change: without `memory:read`, the payload of a child workflow
+    run is empty, and grouped ticket lists hide its subject.
+31. Behavior change: a release cut returns 409 when the tag already names
+    another commit.
+32. Behavior change: to delegate from a ticket that an agent owns, the
+    service account of the agent needs `ticket:create`.
+33. At the first start, writes to `tickets.events` wait until the new indexes
+    of item 21 build.
+34. Saved **Schedule** filter values with the old words no longer match. Set
+    the filter again.
 
 ## 2.86.0
 
