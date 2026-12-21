@@ -11,6 +11,7 @@ from fastapi import testclient
 
 from apps.api.tests import support
 from imbi.api import models as api_models
+from imbi.api.auth import organizations
 from imbi.api.auth import permissions as api_permissions
 from imbi.api.endpoints import events
 from imbi.common import graph
@@ -199,10 +200,10 @@ class RowToResponseTests(unittest.TestCase):
         self.assertIn('invalid JSON', out['metadata']['__error__'])
 
 
-class GlobalListTests(_EventsTestBase):
+class OrgListTests(_EventsTestBase):
     def test_list_returns_200(self) -> None:
         self.mock_query.return_value = [_row()]
-        response = self.client.get('/events/')
+        response = self.client.get('/organizations/eng/events/')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(len(body['data']), 1)
@@ -217,7 +218,7 @@ class GlobalListTests(_EventsTestBase):
         row = _row()
         row['payload'] = {'title': b'fix \x91thing\x92'}
         self.mock_query.return_value = [row]
-        response = self.client.get('/events/')
+        response = self.client.get('/organizations/eng/events/')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body['data'][0]['payload']['title'], 'fix �thing�')
@@ -225,7 +226,7 @@ class GlobalListTests(_EventsTestBase):
     def test_list_with_filters(self) -> None:
         self.mock_query.return_value = [_row()]
         response = self.client.get(
-            '/events/',
+            '/organizations/eng/events/',
             params={
                 'project_id': 'p1',
                 'type': 'project-change',
@@ -242,19 +243,33 @@ class GlobalListTests(_EventsTestBase):
     def test_list_filters_by_webhook_id_through_metadata(self) -> None:
         self.mock_query.return_value = [_row()]
         response = self.client.get(
-            '/events/', params={'type': 'webhook', 'webhook_id': 'wh-1'}
+            '/organizations/eng/events/',
+            params={'type': 'webhook', 'webhook_id': 'wh-1'},
         )
         self.assertEqual(response.status_code, 200)
         sql, params = self.mock_query.await_args.args
         self.assertEqual(params['webhook_id'], 'wh-1')
         self.assertIn('metadata.webhook_id', sql)
 
+    def test_list_is_scoped_to_the_organization(self) -> None:
+        self.mock_query.return_value = []
+        response = self.client.get(
+            '/organizations/eng/events/', params={'webhook_id': 'wh-1'}
+        )
+        self.assertEqual(response.status_code, 200)
+        sql, params = self.mock_query.await_args.args
+        self.assertEqual(params['organization_id'], 'org-1')
+        # The inner page query and the outer JSON read both filter.
+        self.assertEqual(
+            sql.count('organization_id = {organization_id:String}'), 2
+        )
+
     def test_list_filters_by_event_type_through_metadata(self) -> None:
         """``event_type`` filters on ``metadata.event_type`` so the
         webhook-history view can narrow within ``type=webhook``."""
         self.mock_query.return_value = [_row()]
         response = self.client.get(
-            '/events/',
+            '/organizations/eng/events/',
             params={'type': 'webhook', 'event_type': 'pull_request'},
         )
         self.assertEqual(response.status_code, 200)
@@ -267,7 +282,7 @@ class GlobalListTests(_EventsTestBase):
 
     def test_list_reads_from_events_table(self) -> None:
         self.mock_query.return_value = []
-        response = self.client.get('/events/')
+        response = self.client.get('/organizations/eng/events/')
         self.assertEqual(response.status_code, 200)
         sql = self.mock_query.await_args.args[0]
         self.assertIn('FROM events WHERE', sql)
@@ -280,7 +295,7 @@ class GlobalListTests(_EventsTestBase):
         # pick the page keys from the light ``(recorded_at, id)`` columns
         # in a subquery, then read the JSON only for those rows.
         self.mock_query.return_value = []
-        response = self.client.get('/events/')
+        response = self.client.get('/organizations/eng/events/')
         self.assertEqual(response.status_code, 200)
         sql = self.mock_query.await_args.args[0]
         # Outer query reads the heavy JSON columns exactly once...
@@ -298,7 +313,7 @@ class GlobalListTests(_EventsTestBase):
     def test_list_with_since_until(self) -> None:
         self.mock_query.return_value = []
         response = self.client.get(
-            '/events/',
+            '/organizations/eng/events/',
             params={
                 'since': '2026-03-01T00:00:00Z',
                 'until': '2026-04-01T00:00:00Z',
@@ -311,7 +326,9 @@ class GlobalListTests(_EventsTestBase):
         self.assertIn('recorded_at <', sql)
 
     def test_list_with_invalid_since_returns_400(self) -> None:
-        response = self.client.get('/events/', params={'since': 'garbage'})
+        response = self.client.get(
+            '/organizations/eng/events/', params={'since': 'garbage'}
+        )
         self.assertEqual(response.status_code, 400)
 
     def test_non_admin_without_event_permission_denied(self) -> None:
@@ -330,15 +347,19 @@ class GlobalListTests(_EventsTestBase):
             auth_method='jwt',
             permissions={'project:read'},
         )
-        response = self.client.get('/events/')
+        response = self.client.get('/organizations/eng/events/')
         self.assertEqual(response.status_code, 403)
 
     def test_list_with_invalid_limit_returns_400(self) -> None:
-        response = self.client.get('/events/', params={'limit': 0})
+        response = self.client.get(
+            '/organizations/eng/events/', params={'limit': 0}
+        )
         self.assertEqual(response.status_code, 400)
 
     def test_list_with_too_large_limit_returns_400(self) -> None:
-        response = self.client.get('/events/', params={'limit': 10_000})
+        response = self.client.get(
+            '/organizations/eng/events/', params={'limit': 10_000}
+        )
         self.assertEqual(response.status_code, 400)
 
     def test_list_emits_next_cursor_when_more_rows(self) -> None:
@@ -352,7 +373,9 @@ class GlobalListTests(_EventsTestBase):
             for i in range(3)
         ]
         self.mock_query.return_value = rows
-        response = self.client.get('/events/', params={'limit': 2})
+        response = self.client.get(
+            '/organizations/eng/events/', params={'limit': 2}
+        )
         self.assertEqual(response.status_code, 200)
         body = response.json()
         # Should drop the extra row used for pagination detection
@@ -363,7 +386,9 @@ class GlobalListTests(_EventsTestBase):
 
     def test_list_with_invalid_cursor_returns_400(self) -> None:
         self.mock_query.return_value = []
-        response = self.client.get('/events/', params={'cursor': '!!!'})
+        response = self.client.get(
+            '/organizations/eng/events/', params={'cursor': '!!!'}
+        )
         self.assertEqual(response.status_code, 400)
 
     def test_list_with_valid_cursor_filters_query(self) -> None:
@@ -371,7 +396,9 @@ class GlobalListTests(_EventsTestBase):
         cursor = events.encode_cursor(
             datetime.datetime(2026, 4, 1, tzinfo=datetime.UTC), 'evt-x'
         )
-        response = self.client.get('/events/', params={'cursor': cursor})
+        response = self.client.get(
+            '/organizations/eng/events/', params={'cursor': cursor}
+        )
         self.assertEqual(response.status_code, 200)
         call = self.mock_query.await_args
         sql = call.args[0]
@@ -382,27 +409,31 @@ class GlobalListTests(_EventsTestBase):
 
 
 class GetEventByIdTests(_EventsTestBase):
-    """Tests for the GET /events/{event_id} deep-link endpoint."""
+    """Tests for the GET /organizations/{org_slug}/events/{event_id}
+    deep-link endpoint."""
 
     def test_returns_event_when_found(self) -> None:
         self.mock_query.return_value = [_row(entry_id='evt-deep-link')]
-        response = self.client.get('/events/evt-deep-link')
+        response = self.client.get('/organizations/eng/events/evt-deep-link')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body['id'], 'evt-deep-link')
 
     def test_reads_from_events_table(self) -> None:
         self.mock_query.return_value = [_row(entry_id='evt-1')]
-        response = self.client.get('/events/evt-1')
+        response = self.client.get('/organizations/eng/events/evt-1')
         self.assertEqual(response.status_code, 200)
         sql = self.mock_query.await_args.args[0]
         self.assertIn('FROM events ', sql)
         params = self.mock_query.await_args.args[1]
         self.assertEqual(params['event_id'], 'evt-1')
+        # An event of another organization is not found.
+        self.assertIn('organization_id = {organization_id:String}', sql)
+        self.assertEqual(params['organization_id'], 'org-1')
 
     def test_returns_404_when_not_found(self) -> None:
         self.mock_query.return_value = []
-        response = self.client.get('/events/nope')
+        response = self.client.get('/organizations/eng/events/nope')
         self.assertEqual(response.status_code, 404)
 
     def test_tolerates_non_utf8_bytes_in_payload(self) -> None:
@@ -411,7 +442,7 @@ class GetEventByIdTests(_EventsTestBase):
         row = _row(entry_id='evt-1')
         row['payload'] = {'title': b'fix \x91thing\x92'}
         self.mock_query.return_value = [row]
-        response = self.client.get('/events/evt-1')
+        response = self.client.get('/organizations/eng/events/evt-1')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body['payload']['title'], 'fix �thing�')
@@ -431,11 +462,24 @@ class GetEventByIdTests(_EventsTestBase):
             auth_method='jwt',
             permissions={'project:read'},
         )
-        response = self.client.get('/events/evt-1')
+        response = self.client.get('/organizations/eng/events/evt-1')
         self.assertEqual(response.status_code, 403)
 
 
 class ProjectScopedListTests(_EventsTestBase):
+    def test_project_of_another_organization_is_not_found(self) -> None:
+        # Org A's slug with the project id of org B: the project is not
+        # in org A, so the route returns 404 and reads no events.
+        del self.test_app.dependency_overrides[
+            organizations.member_project_org_id
+        ]
+        self.mock_db.execute.return_value = []
+        response = self.client.get(
+            '/organizations/eng/projects/org-b-project/events/'
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        self.mock_query.assert_not_awaited()
+
     def test_list_for_project(self) -> None:
         self.mock_query.return_value = [_row()]
         response = self.client.get('/organizations/eng/projects/p1/events/')
@@ -444,6 +488,7 @@ class ProjectScopedListTests(_EventsTestBase):
         params = call.args[1]
         # forced filter overrides query filter
         self.assertEqual(params['project_id'], 'p1')
+        self.assertEqual(params['organization_id'], 'org-1')
 
     def test_link_header_omits_cursor_in_first(self) -> None:
         self.mock_query.return_value = []

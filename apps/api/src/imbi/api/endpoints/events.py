@@ -3,7 +3,8 @@
 System-generated events (project attribute changes, etc.) are written here
 internally. These are read-only from the API's perspective.
 
-The global router lives at /events; the project-scoped router is mounted at
+The organization router is mounted at /organizations/{org_slug}/events;
+the project-scoped router at
 /organizations/{org_slug}/projects/{project_id}/events.
 """
 
@@ -18,7 +19,7 @@ import fastapi.encoders
 import fastapi.responses
 import pydantic
 
-from imbi.api.auth import permissions
+from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints._pagination import (
     build_link_header,
     decode_cursor,
@@ -27,7 +28,7 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.common import clickhouse
 
-events_router = fastapi.APIRouter(prefix='/events', tags=['Events'])
+events_org_router = fastapi.APIRouter(tags=['Events'])
 events_project_router = fastapi.APIRouter(tags=['Events'])
 
 DEFAULT_LIMIT: int = 50
@@ -117,6 +118,7 @@ def _events_response(body: object) -> fastapi.responses.JSONResponse:
 
 
 _FILTER_FIELDS: tuple[str, ...] = (
+    'organization_id',
     'project_id',
     'type',
     'attributed_to',
@@ -203,12 +205,19 @@ async def _list_impl(
     # A naive ``SELECT ..., payload ... ORDER BY recorded_at LIMIT n`` thus
     # forces ClickHouse to read the full ``payload``/``metadata`` JSON for
     # *every* matching row before sorting and discarding all but the page —
-    # enough to exhaust server memory on a busy project or the global feed.
+    # enough to exhaust server memory on a busy project or organization.
     # Select the page's keys first using only the light ``(recorded_at, id)``
-    # columns, then read the heavy JSON for just those rows.
+    # columns, then read the heavy JSON for just those rows. The outer
+    # query repeats the cheap organization filter, so ClickHouse skips
+    # the rows of other organizations before it reads their JSON.
+    outer = (
+        'organization_id = {organization_id:String} AND '
+        if 'organization_id' in params
+        else ''
+    )
     sql: str = (
-        f'SELECT {_SELECT_COLUMNS} FROM events '  # noqa: S608
-        'WHERE (recorded_at, id) IN ('
+        f'SELECT {_SELECT_COLUMNS} FROM events WHERE {outer}'  # noqa: S608
+        '(recorded_at, id) IN ('
         'SELECT recorded_at, id FROM events WHERE '
         + where
         + ' ORDER BY recorded_at DESC, id DESC LIMIT {row_limit:UInt32})'
@@ -228,9 +237,10 @@ async def _list_impl(
     return response
 
 
-@events_router.get('/', response_model=EventsPage)
+@events_org_router.get('/', response_model=EventsPage)
 async def list_events(
     request: fastapi.Request,
+    org_id: organizations.MemberOrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
@@ -247,22 +257,22 @@ async def list_events(
     since: str | None = None,
     until: str | None = None,
 ) -> fastapi.Response:
-    """List events across every organization (admin / audit feed).
+    """List the events of the organization (admin / audit feed).
 
     ``type`` is the event *category* (e.g. 'webhook'); ``event_type``
     narrows further by the per-source label in
     ``metadata.event_type`` (e.g. 'pull_request', 'push').
     ``webhook_id`` narrows to the deliveries of one webhook.
 
-    Per-project event access lives on the org-scoped router; this
-    endpoint is gated on ``admin:events:read`` because the unscoped
-    cursor would otherwise expose events for projects the caller has
-    no permission on.
+    Per-project event access lives on the project router; this
+    endpoint is gated on ``admin:events:read`` because it exposes
+    events for projects the caller has no permission on.
     """
     return await _list_impl(
         request=request,
         limit=limit,
         cursor=cursor,
+        forced_filters={'organization_id': org_id},
         query_filters={
             'project_id': project_id,
             'type': type,
@@ -275,9 +285,10 @@ async def list_events(
     )
 
 
-@events_router.get('/{event_id}', response_model=EventRecord)
+@events_org_router.get('/{event_id}', response_model=EventRecord)
 async def get_event(
     event_id: str,
+    org_id: organizations.MemberOrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
@@ -285,7 +296,7 @@ async def get_event(
         ),
     ],
 ) -> fastapi.Response:
-    """Fetch a single event by id.
+    """Fetch a single event of the organization by id.
 
     Powers the webhook-history deep-link landing in the admin UI:
     visiting a shared event URL must work even when the event has
@@ -293,8 +304,9 @@ async def get_event(
     """
     rows = await clickhouse.query(
         f'SELECT {_SELECT_COLUMNS} FROM events '  # noqa: S608
-        'WHERE id = {event_id:String}',
-        {'event_id': event_id},
+        'WHERE id = {event_id:String}'
+        ' AND organization_id = {organization_id:String}',
+        {'event_id': event_id, 'organization_id': org_id},
     )
     if not rows:
         raise fastapi.HTTPException(status_code=404, detail='Event not found')
@@ -304,8 +316,8 @@ async def get_event(
 @events_project_router.get('/', response_model=EventsPage)
 async def list_project_events(
     request: fastapi.Request,
-    org_slug: str,
     project_id: str,
+    org_id: organizations.MemberOrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
@@ -321,12 +333,11 @@ async def list_project_events(
     until: str | None = None,
 ) -> fastapi.Response:
     """List events for a specific project."""
-    del org_slug
     return await _list_impl(
         request=request,
         limit=limit,
         cursor=cursor,
-        forced_filters={'project_id': project_id},
+        forced_filters={'project_id': project_id, 'organization_id': org_id},
         query_filters={
             'type': type,
             'attributed_to': attributed_to,

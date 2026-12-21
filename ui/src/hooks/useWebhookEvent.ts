@@ -7,14 +7,14 @@ import { type EventRecord, getEvent } from '@/api/endpoints'
  * in the webhook-history admin view so a shared URL works even when
  * the target event is past the default cursor page.
  */
-export function useWebhookEvent(eventId: string | undefined) {
+export function useWebhookEvent(orgSlug: string, eventId: string | undefined) {
   return useQuery<EventRecord>({
-    enabled: Boolean(eventId),
+    enabled: Boolean(orgSlug && eventId),
     queryFn: ({ signal }) => {
       if (!eventId) throw new Error('eventId is required')
-      return getEvent(eventId, signal)
+      return getEvent(orgSlug, eventId, signal)
     },
-    queryKey: ['webhookEvent', eventId],
+    queryKey: ['webhookEvent', orgSlug, eventId],
     retry: false,
     staleTime: 60_000,
   })

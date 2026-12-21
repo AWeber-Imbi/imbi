@@ -21,6 +21,7 @@ interface SelectedWebhookEventsData {
  * event id appears at most once (with its highest-version metadata).
  */
 export function useInfiniteWebhookEvents(
+  orgSlug: string,
   filters: AdminEventsFilters,
   refetchIntervalMs: false | number,
 ) {
@@ -34,6 +35,7 @@ export function useInfiniteWebhookEvents(
     // Remove the cache entry when no view uses it. Thus a return to a
     // previous filter starts again from one page, and auto-refresh
     // resumes.
+    enabled: !!orgSlug,
     gcTime: 0,
     getNextPageParam: (lastPage, _allPages, lastPageParam) => {
       if (!lastPage.nextCursor) return undefined
@@ -47,10 +49,11 @@ export function useInfiniteWebhookEvents(
           cursor: pageParam as string | undefined,
           filters,
           limit: PAGE_SIZE,
+          orgSlug,
         },
         signal,
       ),
-    queryKey: ['webhookEvents', 'infinite', filters],
+    queryKey: ['webhookEvents', 'infinite', orgSlug, filters],
     // A refetch reloads every loaded page in sequence, so auto-refresh
     // pauses once the user loads older pages. A filter change starts
     // from one page (see gcTime), so auto-refresh resumes.

@@ -290,6 +290,19 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md`
     in the prompt CMS. Deploy imbi-api before imbi-pm.
 
+24. Behavior change: `GET /events/` and `GET /events/{event_id}` move to
+    `GET /organizations/{org_slug}/events/` and
+    `GET /organizations/{org_slug}/events/{event_id}` (#1536). They return
+    only the events of that organization. Before, they returned the events
+    of every organization. These two routes and
+    `GET /organizations/{org_slug}/projects/{project_id}/events/` do not
+    show an event row with no `organization_id`. Run the
+    `clickhouse-org-backfill` maintenance operation to fill it in on the
+    rows of a project. A delivery to a webhook with no integration from
+    before that column stays hidden. Change a client that calls the old
+    paths. Run `imbi-api setup-permissions` to update the description of
+    `admin:events:read`.
+
 ## 2.87.0
 
 1. Deploy imbi-api and imbi-slackbot at the same time. A request or a

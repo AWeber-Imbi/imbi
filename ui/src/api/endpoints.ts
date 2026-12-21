@@ -994,7 +994,12 @@ interface EventsEnvelope {
 }
 
 export const listAdminEvents = async (
-  params: { cursor?: string; filters?: AdminEventsFilters; limit?: number },
+  params: {
+    cursor?: string
+    filters?: AdminEventsFilters
+    limit?: number
+    orgSlug: string
+  },
   signal?: AbortSignal,
 ): Promise<EventsPage> => {
   const query: Record<string, unknown> = { limit: params.limit ?? 100 }
@@ -1005,7 +1010,7 @@ export const listAdminEvents = async (
     }
   }
   const { data, headers } = await apiClient.getWithHeaders<EventsEnvelope>(
-    '/events/',
+    `/organizations/${encodeURIComponent(params.orgSlug)}/events/`,
     query,
     signal,
   )
@@ -1015,9 +1020,13 @@ export const listAdminEvents = async (
   }
 }
 
-export const getEvent = (eventId: string, signal?: AbortSignal) =>
+export const getEvent = (
+  orgSlug: string,
+  eventId: string,
+  signal?: AbortSignal,
+) =>
   apiClient.get<EventRecord>(
-    `/events/${encodeURIComponent(eventId)}`,
+    `/organizations/${encodeURIComponent(orgSlug)}/events/${encodeURIComponent(eventId)}`,
     undefined,
     signal,
   )

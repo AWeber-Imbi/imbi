@@ -374,7 +374,7 @@ it.
 | `me:identities:manage` | Connect, refresh, and disconnect own third-party identities | yes | yes | yes | yes |  |  |  |  |  |
 | `admin:identities:read` | List identity connections across users (audit / support) | yes |  |  |  |  |  |  |  |  |
 | `admin:identities:revoke` | Force-revoke another user's identity connection | yes |  |  |  |  |  |  |  |  |
-| `admin:events:read` | List events across every organization (audit / support) |  |  |  |  |  |  |  |  |  |
+| `admin:events:read` | List the events of the organization (audit / support) |  |  |  |  |  |  |  |  |  |
 | `admin:dashboard:read` | View the admin system-health dashboard |  |  |  |  |  |  |  |  |  |
 | `scheduled_task:read` | View scheduled tasks and their run history | yes | yes | yes | yes | yes |  | yes |  |  |
 | `scheduled_task:create` | Create scheduled tasks | yes | yes |  |  | yes |  | yes |  |  |

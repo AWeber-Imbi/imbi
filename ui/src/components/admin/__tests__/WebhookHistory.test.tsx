@@ -55,6 +55,7 @@ describe('WebhookHistory', () => {
       expect(endpoints.listAdminEvents).toHaveBeenLastCalledWith(
         expect.objectContaining({
           filters: expect.objectContaining({ webhook_id: 'wh-front' }),
+          orgSlug: 'acme',
         }),
         expect.anything(),
       ),

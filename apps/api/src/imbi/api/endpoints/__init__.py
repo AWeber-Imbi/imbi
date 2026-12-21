@@ -18,7 +18,6 @@ from .blueprints import blueprint_router
 from .client_credentials import client_credentials_router
 from .cves import cves_router
 from .dashboard import dashboard_router
-from .events import events_router
 from .graph_query import graph_query_router
 from .harness import harness_router
 from .iggy_connectors import iggy_connectors_router
@@ -53,7 +52,6 @@ prefixed_routers: list[fastapi.APIRouter] = [
     client_credentials_router,
     cves_router,
     dashboard_router,
-    events_router,
     graph_query_router,
     harness_router,
     iggy_connectors_router,

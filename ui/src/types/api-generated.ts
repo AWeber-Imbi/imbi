@@ -940,60 +940,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/events/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Events
-         * @description List events across every organization (admin / audit feed).
-         *
-         *     ``type`` is the event *category* (e.g. 'webhook'); ``event_type``
-         *     narrows further by the per-source label in
-         *     ``metadata.event_type`` (e.g. 'pull_request', 'push').
-         *     ``webhook_id`` narrows to the deliveries of one webhook.
-         *
-         *     Per-project event access lives on the org-scoped router; this
-         *     endpoint is gated on ``admin:events:read`` because the unscoped
-         *     cursor would otherwise expose events for projects the caller has
-         *     no permission on.
-         */
-        get: operations["list_events_api_events__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events/{event_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Event
-         * @description Fetch a single event by id.
-         *
-         *     Powers the webhook-history deep-link landing in the admin UI:
-         *     visiting a shared event URL must work even when the event has
-         *     aged past the default cursor page.
-         */
-        get: operations["get_event_api_events__event_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/graph/query": {
         parameters: {
             query?: never;
@@ -6659,6 +6605,59 @@ export interface paths {
          *     from the new integration slug and webhook name.
          */
         patch: operations["patch_webhook_api_organizations__org_slug__webhooks__webhook__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/events/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description List the events of the organization (admin / audit feed).
+         *
+         *     ``type`` is the event *category* (e.g. 'webhook'); ``event_type``
+         *     narrows further by the per-source label in
+         *     ``metadata.event_type`` (e.g. 'pull_request', 'push').
+         *     ``webhook_id`` narrows to the deliveries of one webhook.
+         *
+         *     Per-project event access lives on the project router; this
+         *     endpoint is gated on ``admin:events:read`` because it exposes
+         *     events for projects the caller has no permission on.
+         */
+        get: operations["list_events_api_organizations__org_slug__events__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Event
+         * @description Fetch a single event of the organization by id.
+         *
+         *     Powers the webhook-history deep-link landing in the admin UI:
+         *     visiting a shared event URL must work even when the event has
+         *     aged past the default cursor page.
+         */
+        get: operations["get_event_api_organizations__org_slug__events__event_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/organizations/{org_slug}/operations-log/": {
@@ -36263,76 +36262,6 @@ export interface operations {
             };
         };
     };
-    list_events_api_events__get: {
-        parameters: {
-            query?: {
-                limit?: number;
-                cursor?: string | null;
-                project_id?: string | null;
-                type?: string | null;
-                event_type?: string | null;
-                attributed_to?: string | null;
-                webhook_id?: string | null;
-                since?: string | null;
-                until?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventsPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_event_api_events__event_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventRecord"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
     run_graph_query_api_admin_graph_query_post: {
         parameters: {
             query?: never;
@@ -41408,8 +41337,8 @@ export interface operations {
             };
             header?: never;
             path: {
-                org_slug: string;
                 project_id: string;
+                org_slug: string;
             };
             cookie?: never;
         };
@@ -45087,6 +45016,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_events_api_organizations__org_slug__events__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                project_id?: string | null;
+                type?: string | null;
+                event_type?: string | null;
+                attributed_to?: string | null;
+                webhook_id?: string | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventsPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_event_api_organizations__org_slug__events__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventRecord"];
                 };
             };
             /** @description Validation Error */

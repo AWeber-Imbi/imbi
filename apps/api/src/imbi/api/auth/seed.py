@@ -954,12 +954,12 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'identities:revoke',
         "Force-revoke another user's identity connection",
     ),
-    # Cross-organization event feed
+    # Organization event feed
     (
         'admin:events:read',
         'admin',
         'events:read',
-        'List events across every organization (audit / support)',
+        'List the events of the organization (audit / support)',
     ),
     # System health dashboard
     (

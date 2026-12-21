@@ -340,7 +340,7 @@ class RouteTests(AgentApiTestCase):
             'workflow runs': ('POST', f'{org}/workflows/x/runs'),
             'prompts': ('POST', '/prompts/'),
             'global lists': ('GET', '/users/'),
-            'events by id': ('GET', '/events/e1'),
+            'events by id': ('GET', f'{org}/events/e1'),
             'operations log edits': ('PATCH', f'{org}/operations-log/x'),
             'blueprint writes': ('POST', '/blueprints/'),
             'rescore': ('POST', '/scoring/rescore'),
@@ -509,9 +509,7 @@ class OrganizationTokenTests(AgentApiTestCase):
         self.assert_refused(await self.call('GET', '/prompts/a/b'))
 
     async def test_routes_without_an_organization(self) -> None:
-        for path in ('/users/', '/events/e1'):
-            with self.subTest(path=path):
-                self.assert_refused(await self.call('GET', path))
+        self.assert_refused(await self.call('GET', '/users/'))
 
     async def test_organization_list_has_only_the_token_organization(
         self,

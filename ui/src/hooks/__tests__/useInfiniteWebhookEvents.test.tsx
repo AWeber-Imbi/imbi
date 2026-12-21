@@ -36,7 +36,8 @@ describe('useInfiniteWebhookEvents', () => {
     // Polling stays off while pages load, so a poll cannot race the
     // second page.
     const { rerender, result } = renderHook(
-      ({ filters, interval }) => useInfiniteWebhookEvents(filters, interval),
+      ({ filters, interval }) =>
+        useInfiniteWebhookEvents('acme', filters, interval),
       {
         initialProps: { filters: filterA, interval: false as false | number },
         wrapper,
@@ -51,7 +52,7 @@ describe('useInfiniteWebhookEvents', () => {
       expect(
         client
           .getQueryCache()
-          .find({ queryKey: ['webhookEvents', 'infinite', filterA] }),
+          .find({ queryKey: ['webhookEvents', 'infinite', 'acme', filterA] }),
       ).toBeUndefined(),
     )
 
