@@ -112,6 +112,7 @@ class Promoter:
         }
         if kind == 'rollback':
             params['target'] = 'last_healthy'
+            params['avoid_commit'] = claim['sha']
         else:
             params['from_environment'] = claim['from_environment']
             params['commit'] = claim['sha']

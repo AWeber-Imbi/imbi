@@ -100,24 +100,13 @@ WHERE r.tag IS NOT NULL AND r.tag <> {tag}
 RETURN max(r.created_at) AS created_at
 """
 
-#: The columns that start a new try of a promotion.
+#: The columns that start a new try of the promotion ``p``. Qualified:
+#: in ``ON CONFLICT DO UPDATE``, ``attempt`` alone is ambiguous.
 _NEW_TRY: typing.LiteralString = (
-    " attempt = attempt + 1, state = '{}'::jsonb, output = NULL,"
+    " attempt = p.attempt + 1, state = '{}'::jsonb, output = NULL,"
     ' claim = NULL, claimed_at = NULL, due_at = clock_timestamp(),'
     ' updated_at = clock_timestamp()'
 )
-
-#: The latest report of each check of the tickets of the ``ticket`` CTE,
-#: by name.
-_LATEST_CHECKS: typing.LiteralString = """
-latest AS (
-  SELECT DISTINCT ON (e.ticket_id, e.payload->>'name')
-         e.ticket_id, e.seq, e.at, e.payload
-    FROM tickets.events AS e
-   WHERE e.ticket_id IN (SELECT id FROM ticket)
-     AND e.type = 'check.reported'
-   ORDER BY e.ticket_id, e.payload->>'name', e.seq DESC)
-"""
 
 #: The failed checks of the tickets, each with the promotions of its
 #: ticket: a check holds each promotion of its commit (:func:`_holding`).
@@ -127,7 +116,7 @@ WITH ticket AS (
   SELECT id, short_id FROM tickets.tickets
    WHERE organization_id = %s AND short_id = ANY(%s)),
 """  # noqa: S608 - constants
-    + _LATEST_CHECKS
+    + ticket_store.LATEST_CHECKS
     + """
 SELECT t.short_id, l.payload,
        (SELECT coalesce(jsonb_agg(DISTINCT jsonb_build_object(
@@ -152,7 +141,7 @@ WITH ticket AS (
    WHERE t.organization_id = %s AND t.status <> 'closed'
      AND s.type = 'stage.promotion' AND s.payload @> %s),
 """  # noqa: S608 - constants
-    + _LATEST_CHECKS
+    + ticket_store.LATEST_CHECKS
     + """
 SELECT l.payload FROM latest AS l WHERE l.payload->>'verdict' = 'fail'
 """
@@ -167,7 +156,7 @@ WITH ticket AS (
   SELECT id, short_id, organization_id FROM tickets.tickets
    WHERE organization_id = %s AND short_id = ANY(%s)),
 """  # noqa: S608 - constants
-    + _LATEST_CHECKS
+    + ticket_store.LATEST_CHECKS
     + """
 SELECT t.short_id, p.id, p.project_id, p.to_environment, p.sha,
        jsonb_agg(l.payload ORDER BY l.seq) AS checks
@@ -186,7 +175,15 @@ SELECT t.short_id, p.id, p.project_id, p.to_environment, p.sha,
   JOIN latest AS l
     ON l.ticket_id = t.id AND l.payload->>'verdict' = 'fail'
    AND l.payload->>'environment' = p.to_environment
-   AND l.at > p.updated_at
+   -- Not updated_at: the worker records the success after its last poll.
+   -- claim() checks the row again until the deploy is sent, so a check
+   -- that failed before the last claim held the row.
+   AND l.at > p.created_at
+   -- A check with a sha is for that commit only (versioning.same_commit).
+   AND (coalesce(l.payload->>'sha', '') = ''
+        OR (p.sha <> ''
+            AND (starts_with(lower(p.sha), lower(l.payload->>'sha'))
+                 OR starts_with(lower(l.payload->>'sha'), lower(p.sha)))))
  WHERE NOT EXISTS (
        SELECT 1 FROM tickets.events AS f
         WHERE f.ticket_id = t.id AND f.type = 'stage.check_failed'
@@ -420,16 +417,13 @@ def _holding(checks: abc.Iterable[Row], candidate: Candidate) -> list[str]:
     a ``sha`` holds only the promotion of that commit."""
     c = candidate
     serving = c.source_state.current if c.source_state else None
-    shas = [
-        sha.lower()
-        for sha in (c.sha, initiative_facts.sha_of(serving) if serving else '')
-        if sha
-    ]
+    shas = [c.sha, initiative_facts.sha_of(serving) if serving else '']
     return sorted(
         {
             str(k['name'])
             for k in checks
-            if not k.get('sha') or any(s.startswith(k['sha']) for s in shas)
+            if not k.get('sha')
+            or any(versioning.same_commit(s, k['sha']) for s in shas)
         }
     )
 
@@ -647,7 +641,17 @@ async def _consider(
     slug, ``None`` when it is not in the organization."""
     c = candidate
     row = await _row(db, c)
-    if row is not None and row['kind'] == 'rollback':
+    if (
+        row is not None
+        and row['kind'] == 'rollback'
+        and row['status'] == 'held'
+    ):
+        note = c.note(
+            'held',
+            f'Imbi did not roll it back from {c.target}: {row["reason"]}. '
+            'A person must promote it',
+        )
+    elif row is not None and row['kind'] == 'rollback':
         note = c.note(
             'held',
             f'Imbi rolled it back from {c.target} after a check failed, so '
@@ -836,9 +840,9 @@ async def _reviewed(
         await conn.execute(
             # As queue(): a refused or held row that was reviewed later
             # starts a new try.
-            'UPDATE tickets.promotions SET status = %s, reason = %s,'  # noqa: S608
+            'UPDATE tickets.promotions AS p SET status = %s, reason = %s,'  # noqa: S608
             + _NEW_TRY
-            + " WHERE id = %s AND status = 'reviewing'",
+            + " WHERE p.id = %s AND p.status = 'reviewing'",
             (status, reason, row['id']),
         )
     return c.note(status, reason)
@@ -900,17 +904,19 @@ async def claim(db: graph.Graph) -> Row | None:
     claim with no result after :data:`CLAIM_TIMEOUT` opens again.
 
     Until the release step sent the deployment, the checks of
-    :func:`check` run again. A promotion that fails them is ``held``, and
-    the next one is claimed. After the send (``run_id`` or
+    :func:`check` run again, or for a rollback those of
+    :func:`_recheck_rollback`. A promotion that fails them is ``held``,
+    and the next one is claimed. After the send (``run_id`` or
     ``artifact_run_id`` in ``state``), they do not run: the target can
     show our own deployment before ``deployment_run_id`` is recorded."""
     while (row := await _claim(db)) is not None:
-        # A rollback must not wait for the checks of a promotion.
-        if row['kind'] == 'rollback' or (
-            {'run_id', 'artifact_run_id'} & row['state'].keys()
-        ):
+        if {'run_id', 'artifact_run_id'} & row['state'].keys():
             return row
-        reason = await recheck(db, row)
+        # A rollback must not wait for the checks of a promotion.
+        if row['kind'] == 'rollback':
+            reason = await _recheck_rollback(db, row)
+        else:
+            reason = await recheck(db, row)
         if reason is None:
             return row
         await _hold(db, row, reason)
@@ -951,6 +957,29 @@ async def recheck(db: graph.Graph, row: Row) -> str | None:
         await _policy(db, row['organization_id']),
         candidate,
         await _promotion_checks(db, candidate),
+    )
+
+
+async def _recheck_rollback(db: graph.Graph, row: Row) -> str | None:
+    """Why Imbi must not roll back now, or ``None``. Imbi rolls back only
+    the failed commit: when the environment serves another release now,
+    such as one that a person deployed after it, a rollback can deploy
+    the failed commit again over it."""
+    found = await deployment_nodes.current_and_latest_from_state(
+        db, [row['project_id']]
+    )
+    env = row['to_environment']
+    current = next(
+        (s.current for s in found if s.environment.get('slug') == env), None
+    )
+    if current is not None and versioning.same_commit(
+        initiative_facts.sha_of(current), row['sha']
+    ):
+        return None
+    sha = versioning.short_committish(row['sha'])
+    return (
+        f'{env} serves {_label(current)} now, not {sha}, so Imbi does not '
+        'roll back'
     )
 
 

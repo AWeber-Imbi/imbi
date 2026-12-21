@@ -1737,6 +1737,7 @@ Deploys an earlier version of a project again.
 | `environment` | An environment slug | Required |
 | `target` | `last_healthy`, `previous`, or `version` | `last_healthy` |
 | `version` | The tag or commit. Required when `target` is `version` | None |
+| `avoid_commit` | For `last_healthy` and `previous`: a commit that the rollback never deploys | None |
 
 - `last_healthy`: the newest successful release that is not the release of
   the newest attempt.

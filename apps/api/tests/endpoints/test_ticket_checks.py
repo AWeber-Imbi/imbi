@@ -93,6 +93,28 @@ class CheckTests(test_agent_task_harness.HarnessTestCase):
 
     async def test_a_closed_ticket(self) -> None:
         """A deploy that closed the ticket can still fail its checks."""
-        await self.as_user('POST', 'T-1/cancel')
+        response = await self.as_user('POST', 'T-1/cancel')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['status'], 'closed')
         response = await self.report()
         self.assertEqual(response.status_code, 201, response.text)
+
+    async def test_an_archived_ticket(self) -> None:
+        """The check goes after the archived events, as a reply does."""
+        response = await self.as_user('POST', 'T-1/cancel')
+        self.assertEqual(response.json()['status'], 'closed')
+        async with self.store._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET log_archived_at = NOW()'
+                " WHERE organization_id = %s AND short_id = 'T-1'",
+                (self.org,),
+            )
+        task = await self.store.get(self.org, 'T-1')
+        assert task is not None
+        response = await self.report()
+        self.assertEqual(response.status_code, 201, response.text)
+        after = await self.store.get(self.org, 'T-1')
+        assert after is not None
+        self.assertIsNone(after['log_archived_at'])
+        self.assertEqual(after['archived_seq'], task['last_seq'])
+        self.assertEqual(response.json()['seq'], task['last_seq'] + 1)

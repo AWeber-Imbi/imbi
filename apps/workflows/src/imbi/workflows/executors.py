@@ -1398,6 +1398,7 @@ class Executors:
                 params.project_id,
                 params.environment,
                 params.target,
+                params.avoid_commit or '',
             )
         return await self._deployment(
             call,
@@ -1413,13 +1414,15 @@ class Executors:
         project_id: str,
         environment: str,
         target: str,
+        avoid_commit: str = '',
     ) -> str:
         """Return the release to roll back to.
 
         ``environment`` is a slug in the organization.
         ``last_healthy``: the newest release that succeeded, other than
         the release of the newest attempt. ``previous``: the release
-        that succeeded before the one that serves now.
+        that succeeded before the one that serves now. Never a release of
+        ``avoid_commit``.
         """
         found = await _values(
             self.db,
@@ -1433,17 +1436,16 @@ class Executors:
         )
         found.sort(key=lambda d: str(d['at']), reverse=True)
         releases = [str(d['tag'] or d['committish']) for d in found]
-        succeeded = [
-            str(d['tag'] or d['committish'])
-            for d in found
-            if d['status'] == 'success'
-        ]
+        succeeded = [d for d in found if d['status'] == 'success']
+        labels = [str(d['tag'] or d['committish']) for d in succeeded]
         if target == 'last_healthy':
             avoid = releases[0] if releases else None
         else:
-            avoid = succeeded[0] if succeeded else None
-        for candidate in succeeded:
-            if candidate != avoid:
+            avoid = labels[0] if labels else None
+        for d, candidate in zip(succeeded, labels, strict=True):
+            if candidate != avoid and not versioning.same_commit(
+                str(d['committish'] or ''), avoid_commit
+            ):
                 return candidate
         raise StepError('no_release_to_roll_back_to', retry=False)
 

@@ -9066,7 +9066,10 @@ export interface paths {
          *     the actor. A failed check holds the promotions of the ticket, and a
          *     check that fails after Imbi promoted the work sends the ticket back
          *     (ADR 0039). The ticket can be closed: a deploy that closed it can
-         *     still fail its checks.
+         *     still fail its checks. Imbi watches a ticket that its deploy closed
+         *     for 24 hours. After that time, or on a ticket that Imbi did not
+         *     close, Imbi records the check, but the check does not send the ticket
+         *     back.
          *
          *     Raises:
          *         403: The caller has no ``ticket:check``.

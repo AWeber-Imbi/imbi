@@ -2946,6 +2946,54 @@ class RollbackTestCase(EngineTestCase):
             ],
         )
 
+    async def test_last_healthy_avoids_the_failed_commit(self) -> None:
+        # The newest attempt is not the failed commit, which still serves.
+        project = f'proj-{uuid.uuid4().hex[:8]}'
+        env = f'env-{uuid.uuid4().hex[:8]}'
+        self.addAsyncCleanup(self._delete_nodes, project, env)
+        await self.graph.execute(
+            """
+            CREATE (p:Project {{id: {project}, slug: {project}}})
+            CREATE (e:Environment {{id: {env}, slug: {env}}})
+            WITH p, e
+            MATCH (o:Organization {{id: {org}}})
+            CREATE (e)-[:BELONGS_TO]->(o)
+            WITH p, e
+            UNWIND [['1.0.0', 'aaaaaaa', 'success', '2026-01-01'],
+                    ['1.1.0', 'bbbbbbb', 'success', '2026-02-01'],
+                    ['1.2.0', 'ccccccc', 'failure', '2026-03-01']] AS row
+            CREATE (r:Release {{id: {project} + row[0], tag: row[0],
+                                committish: row[1]}})
+            CREATE (d:Deployment {{id: {project} + '-' + row[0],
+                                   status: row[2], created_at: row[3]}})
+            CREATE (d)-[:BELONGS_TO]->(p)
+            CREATE (d)-[:TARGETS]->(e)
+            CREATE (r)-[:HAS_DEPLOYMENT]->(d)
+            RETURN count(d) AS n
+            """,
+            {'project': project, 'env': env, 'org': self.org},
+            ['n'],
+        )
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'undo',
+                    'rollback',
+                    {
+                        'project_id': project,
+                        'environment': env,
+                        'target': 'last_healthy',
+                        'avoid_commit': 'b' * 40,
+                    },
+                ),
+            ],
+            [_edge('start', 'undo')],
+        )
+        run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(self.api.bodies[0]['ref_label'], '1.0.0')
+
     async def _delete_nodes(self, project: str, env: str) -> None:
         await self.graph.execute(
             """

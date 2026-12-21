@@ -458,6 +458,18 @@ _PR_URLS: typing.LiteralString = (
     ' AS pr_urls'
 )
 
+#: The latest report of each check of the tickets of the ``ticket`` CTE,
+#: by name.
+LATEST_CHECKS: typing.LiteralString = """
+latest AS (
+  SELECT DISTINCT ON (e.ticket_id, e.payload->>'name')
+         e.ticket_id, e.seq, e.at, e.payload
+    FROM tickets.events AS e
+   WHERE e.ticket_id IN (SELECT id FROM ticket)
+     AND e.type = 'check.reported'
+   ORDER BY e.ticket_id, e.payload->>'name', e.seq DESC)
+"""
+
 #: Whether the tickets of an initiative follow its stages.
 _IN_FORCE: typing.LiteralString = (
     " (stages <> '[]'::jsonb AND NOT record_only)"
@@ -4939,7 +4951,9 @@ class TicketStore:
     ) -> Row:
         """Write a ``check.reported`` event, and return it. The ticket can
         be closed: a deploy that closed it can still fail its checks
-        (:meth:`closed_by_facts`).
+        (:meth:`waits_for_facts`). When the log of the ticket is archived,
+        the event goes after the archived events, as in
+        :meth:`reply_changed`.
 
         Raises:
             TaskNotFound: No such task.
@@ -4948,6 +4962,13 @@ class TicketStore:
         async with self._write(
             organization_id, short_id, closed=None
         ) as write:
+            if write.task['log_archived_at'] is not None:
+                await write.update(
+                    {
+                        'log_archived_at': None,
+                        'archived_seq': write.task['last_seq'],
+                    }
+                )
             return await write.event('check.reported', payload, actor)
 
     async def open_request(
@@ -6214,6 +6235,24 @@ class TicketStore:
             done, sent = await cursor.fetchone() or (0, 0)
             if done:
                 return
+            # The caller read the checks before the lock: a later report
+            # can pass now.
+            cursor = await write.conn.execute(
+                'WITH ticket AS (SELECT %s::uuid AS id),'  # noqa: S608
+                + LATEST_CHECKS
+                + " SELECT payload FROM latest WHERE payload->>'verdict' ="
+                " 'fail' AND payload->>'environment' = %s"
+                " AND payload->>'name' = ANY(%s) ORDER BY seq",
+                (
+                    write.task['id'],
+                    failure['environment'],
+                    [c['name'] for c in failure['checks']],
+                ),
+            )
+            failing = [row[0] for row in await cursor.fetchall()]
+            if not failing:
+                return
+            failure = {**failure, 'checks': failing}
             if failure['action'] == 'rollback':
                 # The key has the kind: one rollback for each deployment.
                 await write.conn.execute(

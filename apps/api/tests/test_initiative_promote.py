@@ -352,6 +352,19 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn('error-rate', await self.check() or '')
 
+    async def test_a_full_sha_holds_a_short_commit(self) -> None:
+        short = SHA[:7]
+        self.candidate = dataclasses.replace(
+            self.candidate,
+            sha=short,
+            source_state=state(deployment('staging', MERGED, sha=short)),
+        )
+        self.failed = [
+            {'name': 'error-rate', 'verdict': 'fail', 'sha': SHA},
+            {'name': 'smoke', 'verdict': 'fail', 'sha': 'b' * 40},
+        ]
+        self.assertEqual(await self.check(), 'checks failed: error-rate')
+
     async def test_a_release_has_no_environments_to_check(self) -> None:
         later = deployment('production', MERGED + HOUR, by='jane')
         self.candidate = dataclasses.replace(
@@ -391,6 +404,7 @@ class ClaimTestCase(unittest.IsolatedAsyncioTestCase):
         for name, side_effect in (
             ('_claim', lambda *_: self.rows.pop(0)),
             ('recheck', lambda *_: self.reasons.pop(0)),
+            ('_recheck_rollback', lambda *_: self.reasons.pop(0)),
             (
                 '_hold',
                 lambda _, row, reason: self.held.append((row['id'], reason)),
@@ -428,11 +442,20 @@ class ClaimTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await initiative_promote.claim(self.db))
         self.assertEqual(self.held, [(ROW['id'], 'the project is archived')])
 
-    async def test_a_rollback_is_not_checked(self) -> None:
+    async def test_a_rollback_has_its_own_check(self) -> None:
         row = {**ROW, 'kind': 'rollback'}
         self.rows = [row]
+        self.reasons = [None]
         self.assertIs(await initiative_promote.claim(self.db), row)
-        self.assertEqual(self.held, [])
+        typing.cast(
+            'mock.AsyncMock', initiative_promote.recheck
+        ).assert_not_awaited()
+        self.rows = [row, None]
+        self.reasons = ['production serves 1.3.0 now']
+        self.assertIsNone(await initiative_promote.claim(self.db))
+        self.assertEqual(
+            self.held, [(ROW['id'], 'production serves 1.3.0 now')]
+        )
 
     async def test_not_again_after_the_deployment_is_sent(self) -> None:
         for sent in ('run_id', 'artifact_run_id'):
@@ -529,6 +552,46 @@ class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
             await initiative_promote.recheck(self.db, ROW),
         )
         self.check.assert_not_awaited()
+
+
+class RecheckRollbackTestCase(unittest.IsolatedAsyncioTestCase):
+    """Imbi rolls back only while the environment serves the failed
+    commit."""
+
+    async def asyncSetUp(self) -> None:
+        self.states: list[deployment_nodes.EnvironmentReleaseState] = []
+        patcher = mock.patch.object(
+            deployment_nodes,
+            'current_and_latest_from_state',
+            mock.AsyncMock(side_effect=lambda *_: self.states),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.row = {**ROW, 'kind': 'rollback', 'sha': SHA[:7]}
+
+    async def recheck(self) -> str | None:
+        return await initiative_promote._recheck_rollback(  # pyright: ignore[reportPrivateUsage]
+            mock.Mock(), self.row
+        )
+
+    async def test_it_serves_the_failed_commit(self) -> None:
+        self.states = [
+            state(deployment('staging', MERGED, sha='c' * 40)),
+            state(deployment('production', MERGED)),
+        ]
+        self.assertIsNone(await self.recheck())
+
+    async def test_a_person_deployed_another_release(self) -> None:
+        later = deployment('production', MERGED + HOUR, sha='b' * 40)
+        self.states = [state(later)]
+        self.assertEqual(
+            await self.recheck(),
+            'production serves bbbbbbb now, not aaaaaaa, so Imbi does not '
+            'roll back',
+        )
+
+    async def test_nothing_is_deployed(self) -> None:
+        self.assertIn('serves nothing now', await self.recheck() or '')
 
 
 class _Pool:
@@ -664,8 +727,10 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
             'done_acted', safe=True, classification='A fix.', blockers=[]
         )
         self.assertEqual((await self.consider())['status'], 'queued')
-        [(_, params)] = self.db.pool.sql
+        [(sql, params)] = self.db.pool.sql
         self.assertEqual(params[:2], ('queued', None))
+        self.assertIn('tickets.promotions AS p', sql)
+        self.assertIn('attempt = p.attempt + 1', sql)
 
     async def test_a_change_that_is_not_safe_is_declined(self) -> None:
         self.reviewed(
@@ -718,6 +783,23 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(note['status'], 'held')
         self.assertIn('rolled it back', note['reason'])
         self.make_task.assert_not_awaited()
+        self.queue.assert_not_awaited()
+
+    async def test_a_held_rollback_says_why(self) -> None:
+        self.row = {
+            'id': uuid.uuid4(),
+            'kind': 'rollback',
+            'status': 'held',
+            'reason': 'production serves bbbbbbb now',
+            'review_task_id': None,
+        }
+        note = await self.consider()
+        self.assertEqual(note['status'], 'held')
+        self.assertEqual(
+            note['reason'],
+            'Imbi did not roll it back from production: production serves '
+            'bbbbbbb now. A person must promote it',
+        )
         self.queue.assert_not_awaited()
 
     async def test_a_held_one_is_not_reviewed_again(self) -> None:
@@ -966,10 +1048,17 @@ class PlanTestCase(ProcessTestCase):
 
     async def claim(self) -> dict[str, typing.Any] | None:
         await self.as_engine()
-        with mock.patch.object(
-            initiative_promote,
-            'recheck',
-            mock.AsyncMock(side_effect=lambda *_: self.reason),
+        with (
+            mock.patch.object(
+                initiative_promote,
+                'recheck',
+                mock.AsyncMock(side_effect=lambda *_: self.reason),
+            ),
+            mock.patch.object(
+                initiative_promote,
+                '_recheck_rollback',
+                mock.AsyncMock(side_effect=lambda *_: self.reason),
+            ),
         ):
             response = await self.client.post('/promotions/claims')
         if response.status_code == 204:
@@ -1238,6 +1327,15 @@ class PlanTestCase(ProcessTestCase):
         await self.report(name='error-rate', verdict='fail', environment='qa')
         await self.sweep()
         self.assertEqual(await self.stage_of(), 'production')
+        # So does a check of another commit.
+        await self.report(
+            name='latency',
+            verdict='fail',
+            sha='b' * 7,
+            environment='production',
+        )
+        await self.sweep()
+        self.assertEqual(await self.stage_of(), 'production')
         await self.report(
             name='error-rate',
             verdict='fail',
@@ -1279,9 +1377,25 @@ class PlanTestCase(ProcessTestCase):
         await self.sweep()
         self.assertIsNone(await self.claim())
 
+    async def test_a_check_before_the_success_is_recorded(self) -> None:
+        # The check fails while the deploy runs, before imbi-workflows
+        # records the success of the promotion.
+        await self.sweep()
+        claim = await self.claim()
+        assert claim
+        await self.report(
+            name='error-rate', verdict='fail', environment='production'
+        )
+        self.assertEqual(await self.finish(claim, status='succeeded'), 204)
+        await self.sweep()
+        self.assertEqual(await self.stage_of(), 'merge')
+
     async def test_send_backs_stop_after_the_limit(self) -> None:
         task = await self.store.get(self.org, self.lead)
         assert task
+        await self.report(
+            name='error-rate', verdict='fail', environment='production'
+        )
 
         async def fail(promotion: str) -> None:
             await self.store.fail_checks(
@@ -1316,6 +1430,21 @@ class PlanTestCase(ProcessTestCase):
         ]
         self.assertEqual(
             [p['stopped'] for p in failed], [False, False, False, True]
+        )
+        # The check passes before the lock: nothing changes.
+        await self.report(
+            name='error-rate', verdict='pass', environment='production'
+        )
+        await fail('passed')
+        self.assertEqual(
+            len(
+                [
+                    e
+                    for e in await self.events(self.lead)
+                    if e['type'] == 'stage.check_failed'
+                ]
+            ),
+            4,
         )
         found = await self.store.get(self.org, self.lead)
         assert found

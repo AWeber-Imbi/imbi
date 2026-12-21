@@ -17,6 +17,13 @@ class Params(pydantic.BaseModel):
     version: str | None = pydantic.Field(
         default=None, description='Required when target is version.'
     )
+    avoid_commit: str | None = pydantic.Field(
+        default=None,
+        description=(
+            'For last_healthy and previous: a commit that the rollback '
+            'never deploys, such as the commit that failed its checks.'
+        ),
+    )
 
     @pydantic.model_validator(mode='after')
     def _version_for_target(self) -> typing.Self:

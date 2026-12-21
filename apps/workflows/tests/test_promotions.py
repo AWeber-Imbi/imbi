@@ -125,6 +125,7 @@ class PromoterTestCase(unittest.IsolatedAsyncioTestCase):
                 'project_id': 'web',
                 'environment': 'production',
                 'target': 'last_healthy',
+                'avoid_commit': 'a' * 40,
             },
         )
         self.assertEqual(call.idempotency_key, f'promotion:{CLAIM["id"]}:2')
