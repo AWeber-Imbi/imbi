@@ -521,7 +521,7 @@ class DeployApprovalTestCase(ProcessTestCase):
             self.graph, self.org, 'production'
         )
         assert team is not None
-        await deploy_approvals.approve(
+        stored = await deploy_approvals.approve(
             self.graph,
             self.org,
             self.org,
@@ -537,6 +537,7 @@ class DeployApprovalTestCase(ProcessTestCase):
             ),
             team.since,
         )
+        self.assertFalse(stored.counts)
         response = await self.client.post(members, json={'email': self.email})
         self.assertEqual(response.status_code, 201, response.text)
         with self.assertRaises(fastapi.HTTPException):

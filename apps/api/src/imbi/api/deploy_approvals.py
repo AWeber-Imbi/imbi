@@ -298,6 +298,7 @@ async def _counting_for(
     org_slug: str,
     team: Team,
     found: list[dict[str, typing.Any]],
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> list[dict[str, typing.Any]]:
     """The approvals of ``found`` that count for the environment of
     ``team``: only approvals of that team since it was set."""
@@ -310,6 +311,7 @@ async def _counting_for(
             for row in found
             if row['team'] == team.slug and row['created_at'] >= team.since
         ],
+        conn,
     )
 
 
@@ -349,10 +351,12 @@ async def approve(
     approval: DeployApproval,
     since: datetime.datetime,
 ) -> DeployApproval:
-    """Store the approval, and return the approval that counts: an
-    approval of the same commit that still counts stays. An override
-    since ``since`` always stays, also when another approval writes at
-    the same time."""
+    """Store the approval, and return the stored approval: an approval
+    of the same commit that still counts stays. An override since
+    ``since`` always stays, also when another approval writes at the
+    same time. ``counts`` of the result uses the rule of the gate, so
+    an approver who left the team before the write gets ``False``."""
+    team = Team(approval.team, since)
     key = (
         project_id,
         approval.environment,
@@ -366,7 +370,8 @@ async def approve(
     ):
         await cursor.execute(_APPROVAL, key)
         kept = await cursor.fetchall()
-        if not await _counting(db, org_slug, approval.team, kept, conn):
+        counting = await _counting_for(db, org_slug, team, kept, conn)
+        if not counting:
             await cursor.execute(
                 'INSERT INTO tickets.deploy_approvals AS a (organization_id,'
                 ' project_id, environment, sha, team, approved_by, reason,'
@@ -386,9 +391,9 @@ async def approve(
             )
             await cursor.execute(_APPROVAL, key)
             kept = await cursor.fetchall()
-    stored = dict(kept[0])
-    del stored['created_at']
-    return DeployApproval(**stored, counts=True)
+            counting = await _counting_for(db, org_slug, team, kept, conn)
+    # The key is unique, so ``kept`` has one row.
+    return DeployApproval(**kept[0], counts=bool(counting))
 
 
 async def assert_approved(
