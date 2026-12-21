@@ -685,6 +685,8 @@ async def apply(
     org_slug: str,
     org_id: str,
     proposal: Row,
+    *,
+    wait: bool = True,
 ) -> Row:
     """Apply the pending actions of the proposal in order. Save the
     result of each action when it is done. Return the proposal with the
@@ -693,7 +695,70 @@ async def apply(
     The actions apply after the decision commits. When imbi-api stops
     between two actions, the actions that are not done stay ``pending``
     in an applied proposal, and :func:`retry` applies them.
+
+    One apply of a proposal runs at a time, under a Postgres advisory
+    lock on its id. It reads the proposal again under the lock, so it
+    does not do an action that an earlier apply did. With ``wait``
+    false, when another apply holds the lock, return the proposal and
+    do nothing.
     """
+    async with _apply_lock(db, proposal['id'], wait=wait) as held:
+        if not held:
+            return proposal
+        async with (
+            db.pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT * FROM tickets.initiative_proposals WHERE id = %s',
+                (proposal['id'],),
+            )
+            proposal = await cursor.fetchone() or proposal
+        return await _apply(db, store, org_slug, org_id, proposal)
+
+
+@contextlib.asynccontextmanager
+async def _apply_lock(
+    db: graph.Graph, proposal_id: uuid.UUID, *, wait: bool
+) -> abc.AsyncGenerator[bool]:
+    """Hold the apply lock of the proposal on one connection; yield
+    whether this caller holds it. The lock goes when the session ends,
+    so a stopped imbi-api does not keep it."""
+    key = f'pm-proposal-apply:{proposal_id}'
+    async with db.pool.connection() as conn:
+        if wait:
+            await conn.execute(
+                'SELECT pg_advisory_lock(hashtextextended(%s, 0))', (key,)
+            )
+            held = True
+        else:
+            cursor = await conn.execute(
+                'SELECT pg_try_advisory_lock(hashtextextended(%s, 0))',
+                (key,),
+            )
+            row = await cursor.fetchone()
+            held = bool(row and row[0])
+        # A session lock: end the transaction, keep the lock.
+        await conn.commit()
+        try:
+            yield held
+        finally:
+            if held:
+                await conn.execute(
+                    'SELECT pg_advisory_unlock(hashtextextended(%s, 0))',
+                    (key,),
+                )
+                await conn.commit()
+
+
+async def _apply(
+    db: graph.Graph,
+    store: tickets.TicketStore,
+    org_slug: str,
+    org_id: str,
+    proposal: Row,
+) -> Row:
+    """Apply the pending actions of the proposal; see :func:`apply`."""
     actions: list[Row] = proposal['actions']
     # A recommendation is never pending, so each pending action makes or
     # changes a ticket, or records a conflict.
@@ -734,6 +799,20 @@ async def apply(
                     db, initiative, others[action.other], proposal, action
                 )
                 item['state'] = 'applied'
+            proposal = await _save(db, org_id, proposal, actions)
+            continue
+        # A ticket that its key made before, on a retry or for the same
+        # spec version: no admission check, so it uses no capacity again.
+        if isinstance(action, NewTicket) and (
+            existing := await store.find_by_idempotency_key(
+                org_id,
+                _origin_kind(action),
+                str(initiative['id']),
+                idempotency_key(initiative['id'], action),
+            )
+        ):
+            made[index] = item['ticket'] = str(existing['short_id'])
+            item['state'] = 'applied'
             proposal = await _save(db, org_id, proposal, actions)
             continue
         async with db.pool.connection() as conn:
@@ -777,13 +856,9 @@ async def apply(
 async def retry(db: graph.Graph, store: tickets.TicketStore) -> None:
     """Apply the pending actions of each applied proposal that was
     decided more than 5 minutes ago: imbi-api stopped before its apply
-    was done. A new ticket is never made twice: its idempotency key has
-    a unique index in Postgres, so a retry gets the ticket that the first
-    apply made.
-
-    shortcut: when Valkey is down, two instances can retry the same
-    proposal at the same time. Then a change, a close, or a rank of an
-    existing ticket can run twice; lock the row if it matters.
+    was done. The apply lock skips a proposal that another apply holds,
+    and the next round tries it again. A new ticket is never made twice:
+    its idempotency key has a unique index in Postgres.
     """
     async with (
         db.pool.connection() as conn,
@@ -804,7 +879,7 @@ async def retry(db: graph.Graph, store: tickets.TicketStore) -> None:
     for proposal in found:
         org_id = proposal['organization_id']
         try:
-            await apply(db, store, slugs[org_id], org_id, proposal)
+            await apply(db, store, slugs[org_id], org_id, proposal, wait=False)
         except Exception:  # noqa: BLE001 -- the next round tries again
             LOGGER.warning(
                 'Retry of proposal %s failed', proposal['id'], exc_info=True
@@ -827,6 +902,13 @@ async def _save(
             (pg_json.Jsonb(actions), proposal['id']),
         )
         return await cursor.fetchone() or proposal
+
+
+def _origin_kind(new: NewTicket) -> str:
+    """The origin kind of the ticket of an action."""
+    if new.action == 'create_analysis_ticket':
+        return ticket_store.PM_ANALYSIS_ORIGIN
+    return ticket_store.PM_ORIGIN
 
 
 def idempotency_key(initiative_id: uuid.UUID, new: NewTicket) -> str:
@@ -899,9 +981,7 @@ async def _make(
 
     """
     analysis = new.action == 'create_analysis_ticket'
-    kind = (
-        ticket_store.PM_ANALYSIS_ORIGIN if analysis else ticket_store.PM_ORIGIN
-    )
+    kind = _origin_kind(new)
     origin = tickets_api.TaskOrigin(
         kind,
         str(initiative['id']),
