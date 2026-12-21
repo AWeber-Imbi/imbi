@@ -22,6 +22,7 @@ import pydantic
 
 from imbi.api import (
     agent_refs,
+    initiative_targets,
     initiatives,
     merge_checks,
     pm_claims,
@@ -313,6 +314,30 @@ def _table(table: list[InitiativeStage]) -> list[InitiativeStage]:
     return table
 
 
+class InitiativeTarget(pydantic.BaseModel):
+    """The projects that the initiative covers (PRD K1): exactly one of
+    a project type and a list of projects. Archived projects are not
+    covered."""
+
+    project_type: _Slug | None = pydantic.Field(
+        default=None, description='The slug of a project type of the org.'
+    )
+    project_ids: (
+        typing.Annotated[list[_Slug], pydantic.AfterValidator(_unique)] | None
+    ) = pydantic.Field(
+        default=None,
+        min_length=1,
+        max_length=1000,
+        description='The ids of projects of the org.',
+    )
+
+    @pydantic.model_validator(mode='after')
+    def _one(self) -> typing.Self:
+        if (self.project_type is None) == (self.project_ids is None):
+            raise ValueError('name a project type or a list of projects')
+        return self
+
+
 class InitiativeWrite(pydantic.BaseModel):
     key: prefixes.Key
     name: _Text = pydantic.Field(min_length=1, max_length=200)
@@ -388,6 +413,12 @@ class InitiativeWrite(pydantic.BaseModel):
         description='The Slack channel ID, such as C0123456789, of the '
         'daily status digest. Invite the Imbi bot to it. ``null``: no '
         'digest.',
+    )
+    target: InitiativeTarget | None = pydantic.Field(
+        default=None,
+        description='The projects that the initiative covers. Its '
+        'coverage counts the covered projects that are done. ``null``: no '
+        'target.',
     )
 
     @pydantic.field_validator('name')
@@ -551,6 +582,27 @@ class InitiativePool(pydantic.BaseModel):
     actual_share: float | None
     due_share: float | None
     by_day: list[StartsOfDay]
+
+
+class CoveredProject(pydantic.BaseModel):
+    id: str
+    slug: str
+    name: str
+    state: initiative_targets.State = pydantic.Field(
+        description='``done``: a ticket of the initiative for it closed as '
+        'done, and none is open. ``open``: a ticket is open. ``closed``: '
+        'each ticket closed, and none as done. ``none``: no ticket yet.'
+    )
+
+
+class InitiativeCoverage(pydantic.BaseModel):
+    """The covered projects that are done, out of all of them (PRD K2)."""
+
+    done: int
+    total: int
+    projects: list[CoveredProject] = pydantic.Field(
+        description='By name. Empty when the initiative has no target.'
+    )
 
 
 class DoneOfDay(pydantic.BaseModel):
@@ -765,7 +817,31 @@ async def _values(
     ):
         if missing:
             raise _unprocessable(f'{kind} {min(missing)!r} is not in the org')
+    if data.target is not None and data.target.model_dump(
+        exclude_none=True
+    ) != (current or {}).get('target'):
+        values['target'] = await _checked_target(
+            db, org_slug, org_id, data.target
+        )
     return _renamed(values, team_ids, agent_ids)
+
+
+async def _checked_target(
+    db: graph.Graph, org_slug: str, org_id: str, target: InitiativeTarget
+) -> Row:
+    """Return ``target`` with project ids for slugs.
+
+    Raises:
+        422: A project or the project type is not in the org.
+
+    """
+    if target.project_type is not None:
+        await tickets_api.require_project_type(db, org_id, target.project_type)
+        return {'project_type': target.project_type}
+    found = await tickets_api.project_slugs(
+        db, org_slug, target.project_ids or []
+    )
+    return {'project_ids': [project_id for project_id, _ in found]}
 
 
 def _require(auth: permissions.AuthContext, needed: str, changed: str) -> None:
@@ -976,6 +1052,22 @@ async def list_initiative_merge_checks(
     """
     row = await _initiative(db, org_id, key)
     return await merge_checks.of_initiative(db, org_slug, org_id, row['id'])
+
+
+@initiatives_router.get('/{key}/coverage')
+async def get_initiative_coverage(
+    org_id: OrgId, key: str, db: graph.Pool, _: ReadAuth
+) -> InitiativeCoverage:
+    """Return each project that the target covers, with its state.
+
+    Raises:
+        404: No such initiative.
+
+    """
+    row = await _initiative(db, org_id, key)
+    return InitiativeCoverage.model_validate(
+        await initiative_targets.coverage(db, org_id, row['id'], row['target'])
+    )
 
 
 @initiatives_router.get('/{key}')
@@ -1343,6 +1435,17 @@ class PMTicket(_PMTicketBase):
     )
 
 
+class PMCoverage(pydantic.BaseModel):
+    """The projects that the target of the initiative covers."""
+
+    done: int
+    total: int
+    no_ticket: list[str] = pydantic.Field(
+        description='The slugs of the covered projects with no ticket in '
+        'the initiative yet, at most 100.'
+    )
+
+
 class PMShare(pydantic.BaseModel):
     """The share of the initiative in one pool, in the last 7 days."""
 
@@ -1415,6 +1518,9 @@ class PMInitiative(pydantic.BaseModel):
         description='By email: the people of the initiative, of its open '
         'tickets, and of the other initiatives who set their working '
         'hours. A person who is not here can still be off.',
+    )
+    coverage: PMCoverage | None = pydantic.Field(
+        default=None, description='``null``: the initiative has no target.'
     )
 
 

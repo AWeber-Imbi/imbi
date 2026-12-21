@@ -31,6 +31,9 @@ for one unit of work:
   who is off. Prefer a person who works now. Imbi gives only some people
   in `people`: a person who is not there can still be off, and Imbi
   can refuse a ticket for them. Agents work at all hours.
+  When the initiative has a target, `coverage` gives the number of the
+  projects that it covers, the number that are done, and the slugs of
+  at most 100 covered projects with no ticket yet.
 - `reasons`: for a wake, the changes since the last wake.
 - `initiatives`: for a pass, each active initiative with its level, its
   target date, and the number of its tickets and open tickets. For a

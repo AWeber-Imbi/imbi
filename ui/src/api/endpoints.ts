@@ -151,6 +151,7 @@ import type {
   IggyTopics,
   IncidentResult,
   Initiative,
+  InitiativeCoverage,
   InitiativeEvent,
   InitiativeNumbers,
   InitiativeProposal,
@@ -4812,6 +4813,18 @@ export const listInitiativeMergeChecks = (
 ) =>
   apiClient.get<MergeCheck[]>(
     `${initiativePath(orgSlug, key)}/merge-checks`,
+    undefined,
+    signal,
+  )
+
+/** The covered projects of the target of an initiative (PRD K2). */
+export const getInitiativeCoverage = (
+  orgSlug: string,
+  key: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<InitiativeCoverage>(
+    `${initiativePath(orgSlug, key)}/coverage`,
     undefined,
     signal,
   )

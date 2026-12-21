@@ -1382,6 +1382,7 @@ export interface IncidentView {
 }
 
 export type Initiative = Schemas['Initiative']
+export type InitiativeCoverage = Schemas['InitiativeCoverage']
 export type InitiativeEvent = Schemas['InitiativeEvent']
 
 export type InitiativeNumbers = Schemas['InitiativeNumbers']

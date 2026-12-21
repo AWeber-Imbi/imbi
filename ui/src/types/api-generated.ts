@@ -11106,6 +11106,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/initiatives/{key}/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Initiative Coverage
+         * @description Return each project that the target covers, with its state.
+         *
+         *     Raises:
+         *         404: No such initiative.
+         */
+        get: operations["get_initiative_coverage_api_organizations__org_slug__initiatives__key__coverage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/initiatives/{key}": {
         parameters: {
             query?: never;
@@ -19780,6 +19803,21 @@ export interface components {
             /** Buckets */
             buckets: components["schemas"]["ContributionBucket"][];
         };
+        /** CoveredProject */
+        CoveredProject: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /**
+             * State
+             * @description ``done``: a ticket of the initiative for it closed as done, and none is open. ``open``: a ticket is open. ``closed``: each ticket closed, and none as done. ``none``: no ticket yet.
+             * @enum {string}
+             */
+            state: "done" | "open" | "closed" | "none";
+        };
         /**
          * CurrentReleaseEnvironment
          * @description Current deployment state for one environment of a project.
@@ -22028,6 +22066,8 @@ export interface components {
              * @description The Slack channel ID, such as C0123456789, of the daily status digest. Invite the Imbi bot to it. ``null``: no digest.
              */
             slack_channel?: string | null;
+            /** @description The projects that the initiative covers. Its coverage counts the covered projects that are done. ``null``: no target. */
+            target?: components["schemas"]["InitiativeTarget"] | null;
             /**
              * Id
              * Format: uuid
@@ -22116,6 +22156,21 @@ export interface components {
              * @description The slugs of agents of the org.
              */
             agents?: string[];
+        };
+        /**
+         * InitiativeCoverage
+         * @description The covered projects that are done, out of all of them (PRD K2).
+         */
+        InitiativeCoverage: {
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+            /**
+             * Projects
+             * @description By name. Empty when the initiative has no target.
+             */
+            projects: components["schemas"]["CoveredProject"][];
         };
         /** InitiativeEvent */
         InitiativeEvent: {
@@ -22330,6 +22385,24 @@ export interface components {
             open_tickets: number;
         };
         /**
+         * InitiativeTarget
+         * @description The projects that the initiative covers (PRD K1): exactly one of
+         *     a project type and a list of projects. Archived projects are not
+         *     covered.
+         */
+        InitiativeTarget: {
+            /**
+             * Project Type
+             * @description The slug of a project type of the org.
+             */
+            project_type?: string | null;
+            /**
+             * Project Ids
+             * @description The ids of projects of the org.
+             */
+            project_ids?: string[] | null;
+        };
+        /**
          * InitiativeWeights
          * @description The weight of each initiative level (ADR 0038). The share of an
          *     initiative is its weight divided by the weights of all the
@@ -22441,6 +22514,8 @@ export interface components {
              * @description The Slack channel ID, such as C0123456789, of the daily status digest. Invite the Imbi bot to it. ``null``: no digest.
              */
             slack_channel?: string | null;
+            /** @description The projects that the initiative covers. Its coverage counts the covered projects that are done. ``null``: no target. */
+            target?: components["schemas"]["InitiativeTarget"] | null;
         };
         /**
          * InstalledPluginResponse
@@ -24790,6 +24865,21 @@ export interface components {
             initiatives: components["schemas"]["PMInitiativeSummary"][];
         };
         /**
+         * PMCoverage
+         * @description The projects that the target of the initiative covers.
+         */
+        PMCoverage: {
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+            /**
+             * No Ticket
+             * @description The slugs of the covered projects with no ticket in the initiative yet, at most 100.
+             */
+            no_ticket: string[];
+        };
+        /**
          * PMDocument
          * @description A document of the initiative, or a document linked to it.
          */
@@ -24859,6 +24949,8 @@ export interface components {
             people?: {
                 [key: string]: components["schemas"]["PMPerson"];
             };
+            /** @description ``null``: the initiative has no target. */
+            coverage?: components["schemas"]["PMCoverage"] | null;
         };
         /**
          * PMInitiativeSummary
@@ -30937,6 +31029,11 @@ export interface components {
         SwarmRunStart: {
             target: components["schemas"]["SwarmRunTarget"];
             options?: components["schemas"]["SwarmRunOptions-Input"];
+            /**
+             * Initiative
+             * @description The key of an active initiative of the org. Each ticket of the run, the planner too, is in it, so the run counts toward its share, cost, and coverage.
+             */
+            initiative?: string | null;
             /**
              * Version
              * @description Defaults to the active version. A dry run can name the draft.
@@ -51545,6 +51642,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MergeCheck"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_initiative_coverage_api_organizations__org_slug__initiatives__key__coverage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeCoverage"];
                 };
             };
             /** @description Validation Error */
