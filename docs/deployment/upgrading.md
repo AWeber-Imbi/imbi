@@ -220,7 +220,9 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     the log with the read tools of initiatives. Both prompts get that
     section from the new variable `initiatives_section`. `setup-prompts`
     does not change a prompt that is already in the CMS. To get the new
-    text, do these steps for each prompt below:
+    text, do these steps for each prompt below. If
+    `IMBI_ASSISTANT_PROMPT_REF` or `IMBI_SLACKBOT_PROMPT_REF` names
+    another prompt, do them for that prompt.
     1. Open the prompt on **Settings > System > Default prompts**.
     2. Make a new version that declares the variable
        `initiatives_section`, contains `{{ initiatives_section }}`, and
@@ -228,6 +230,8 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     3. Move the label that the service renders (`stable`, unless
        `IMBI_ASSISTANT_PROMPT_REF` or `IMBI_SLACKBOT_PROMPT_REF` names
        another) to the new version. A new version does not move the
+       label. If the reference names a version, such as
+       `imbi-assistant/system@1`, change it to the new version or to a
        label.
     4. If `IMBI_ASSISTANT_SYSTEM_PROMPT` or `IMBI_SLACKBOT_SYSTEM_PROMPT`
        is set, it replaces the CMS prompt. Add the same text to it, or
