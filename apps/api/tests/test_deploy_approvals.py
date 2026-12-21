@@ -216,8 +216,10 @@ class DeployApprovalTestCase(ProcessTestCase):
             self.assertEqual(response.status_code, 200, response.text)
         with self.assertRaises(fastapi.HTTPException):
             await self.check()
+        self.assertEqual(await self.listed_counts(), [False])
         self.assertEqual(await self.approve(), 201)
         self.assertEqual(await self.check(), SHA)
+        self.assertEqual(await self.listed_counts(), [True])
 
     async def test_only_imbi_sets_the_time_of_the_team(self) -> None:
         response = await self.client.patch(
