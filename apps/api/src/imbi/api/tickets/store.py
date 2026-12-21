@@ -470,6 +470,20 @@ latest AS (
    ORDER BY e.ticket_id, e.payload->>'name', e.seq DESC)
 """
 
+#: Whether the check ``l`` of :data:`LATEST_CHECKS` counts for the
+#: promotion ``p``. The check is newer than the row: not ``updated_at``,
+#: which the worker sets after its last poll. The claim checks the row
+#: again until the deploy is sent, so a check that failed before the last
+#: claim held the row. A check with a sha is for that commit only
+#: (``versioning.same_commit``).
+CHECK_OF_PROMOTION: typing.LiteralString = """
+l.at > p.created_at
+AND (coalesce(l.payload->>'sha', '') = ''
+     OR (p.sha <> ''
+         AND (starts_with(lower(p.sha), lower(l.payload->>'sha'))
+              OR starts_with(lower(l.payload->>'sha'), lower(p.sha)))))
+"""
+
 #: Whether the tickets of an initiative follow its stages.
 _IN_FORCE: typing.LiteralString = (
     " (stages <> '[]'::jsonb AND NOT record_only)"
@@ -6238,23 +6252,42 @@ class TicketStore:
             if done:
                 return
             # The caller read the checks before the lock: a later report
-            # can pass now.
+            # can pass now. Keep each promotion with a check that still
+            # fails for it, and only those checks.
             cursor = await write.conn.execute(
                 'WITH ticket AS (SELECT %s::uuid AS id),'  # noqa: S608
                 + LATEST_CHECKS
-                + " SELECT payload FROM latest WHERE payload->>'verdict' ="
-                " 'fail' AND payload->>'environment' = %s"
-                " AND payload->>'name' = ANY(%s) ORDER BY seq",
+                + ' SELECT p.id::text, l.payload FROM latest AS l'
+                ' JOIN tickets.promotions AS p ON p.id = ANY(%s::uuid[])'
+                ' AND p.organization_id = %s'
+                " WHERE l.payload->>'verdict' = 'fail'"
+                " AND l.payload->>'environment' = %s"
+                " AND l.payload->>'name' = ANY(%s) AND "
+                + CHECK_OF_PROMOTION
+                + ' ORDER BY l.seq',
                 (
                     write.task['id'],
+                    ids,
+                    organization_id,
                     failure['environment'],
                     [c['name'] for c in failure['checks']],
                 ),
             )
-            failing = [row[0] for row in await cursor.fetchall()]
-            if not failing:
+            found = await cursor.fetchall()
+            if not found:
                 return
-            failure = {**failure, 'checks': failing}
+            kept = {promotion for promotion, _ in found}
+            checks = {c['name']: c for _, c in found}
+            failure = {
+                **failure,
+                'promotions': [
+                    p
+                    for p in failure['promotions']
+                    if p['promotion_id'] in kept
+                ],
+                'checks': list(checks.values()),
+            }
+            ids = sorted(kept)
             if failure['action'] == 'rollback':
                 # The key has the kind: one rollback for each deployment.
                 await write.conn.execute(

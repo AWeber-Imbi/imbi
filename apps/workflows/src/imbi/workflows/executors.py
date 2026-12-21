@@ -387,7 +387,8 @@ MATCH (d:Deployment)-[:BELONGS_TO]->(:Project {{id: {project}}}),
       (d)-[:TARGETS]->(:Environment {{slug: {env}}})
         -[:BELONGS_TO]->(:Organization {{id: {org}}}),
       (r:Release)-[:HAS_DEPLOYMENT]->(d)
-RETURN r.tag AS tag, r.committish AS committish, d.status AS status,
+RETURN r.tag AS tag, r.committish AS committish,
+       r.promoted_committish AS promoted_committish, d.status AS status,
        coalesce(d.updated_at, d.created_at) AS at
 """
 
@@ -1432,7 +1433,7 @@ class Executors:
                 'env': environment,
                 'org': organization_id,
             },
-            ['tag', 'committish', 'status', 'at'],
+            ['tag', 'committish', 'promoted_committish', 'status', 'at'],
         )
         found.sort(key=lambda d: str(d['at']), reverse=True)
         releases = [str(d['tag'] or d['committish']) for d in found]
@@ -1443,8 +1444,11 @@ class Executors:
         else:
             avoid = labels[0] if labels else None
         for d, candidate in zip(succeeded, labels, strict=True):
-            if candidate != avoid and not versioning.same_commit(
-                str(d['committish'] or ''), avoid_commit
+            # shortcut: a tag that moved after its last heal still names
+            # the old commit here; read the tag from GitHub if that bites.
+            if candidate != avoid and not any(
+                versioning.same_commit(str(d[k] or ''), avoid_commit)
+                for k in ('committish', 'promoted_committish')
             ):
                 return candidate
         raise StepError('no_release_to_roll_back_to', retry=False)
@@ -1761,7 +1765,7 @@ class Executors:
                 'env': params.environment,
                 'org': call.organization_id,
             },
-            ['tag', 'committish', 'status', 'at'],
+            ['tag', 'committish', 'promoted_committish', 'status', 'at'],
         )
         return sorted(found, key=lambda d: str(d['at']), reverse=True)
 

@@ -175,15 +175,9 @@ SELECT t.short_id, p.id, p.project_id, p.to_environment, p.sha,
   JOIN latest AS l
     ON l.ticket_id = t.id AND l.payload->>'verdict' = 'fail'
    AND l.payload->>'environment' = p.to_environment
-   -- Not updated_at: the worker records the success after its last poll.
-   -- claim() checks the row again until the deploy is sent, so a check
-   -- that failed before the last claim held the row.
-   AND l.at > p.created_at
-   -- A check with a sha is for that commit only (versioning.same_commit).
-   AND (coalesce(l.payload->>'sha', '') = ''
-        OR (p.sha <> ''
-            AND (starts_with(lower(p.sha), lower(l.payload->>'sha'))
-                 OR starts_with(lower(l.payload->>'sha'), lower(p.sha)))))
+   AND """
+    + ticket_store.CHECK_OF_PROMOTION
+    + """
  WHERE NOT EXISTS (
        SELECT 1 FROM tickets.events AS f
         WHERE f.ticket_id = t.id AND f.type = 'stage.check_failed'
@@ -415,15 +409,12 @@ async def check(
 def _holding(checks: abc.Iterable[Row], candidate: Candidate) -> list[str]:
     """The names of the failed checks that hold the candidate. A check with
     a ``sha`` holds only the promotion of that commit."""
-    c = candidate
-    serving = c.source_state.current if c.source_state else None
-    shas = [c.sha, initiative_facts.sha_of(serving) if serving else '']
     return sorted(
         {
             str(k['name'])
             for k in checks
             if not k.get('sha')
-            or any(versioning.same_commit(s, k['sha']) for s in shas)
+            or versioning.same_commit(candidate.sha, k['sha'])
         }
     )
 

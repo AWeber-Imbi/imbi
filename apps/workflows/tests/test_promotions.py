@@ -306,3 +306,45 @@ class ReleaseOnlyTestCase(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(pydantic.ValidationError):
             release.Params.model_validate({**params, 'environment': 'b'})
+
+
+class EarlierReleaseTestCase(unittest.IsolatedAsyncioTestCase):
+    """A rollback never picks a release of the commit that failed."""
+
+    async def test_a_healed_release_of_the_failed_commit(self) -> None:
+        db = mock.Mock()
+        db.execute = mock.AsyncMock(
+            return_value=[
+                {
+                    'tag': '1.0.0',
+                    'committish': 'aaaaaaa',
+                    'promoted_committish': None,
+                    'status': 'success',
+                    'at': '2026-01-01',
+                },
+                # The tag now names bbbbbbb; it was cut at the failed one.
+                {
+                    'tag': '1.1.0',
+                    'committish': 'bbbbbbb',
+                    'promoted_committish': 'ccccccc',
+                    'status': 'success',
+                    'at': '2026-02-01',
+                },
+                {
+                    'tag': '1.2.0',
+                    'committish': 'ddddddd',
+                    'promoted_committish': None,
+                    'status': 'failure',
+                    'at': '2026-03-01',
+                },
+            ]
+        )
+        steps = executors.Executors(
+            mock.Mock(), db, settings.Workflows(), mock.Mock()
+        )
+        self.assertEqual(
+            await steps._earlier_release(  # pyright: ignore[reportPrivateUsage]
+                'org', 'web', 'production', 'last_healthy', 'c' * 40
+            ),
+            '1.0.0',
+        )

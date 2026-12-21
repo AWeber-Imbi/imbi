@@ -365,6 +365,15 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(await self.check(), 'checks failed: error-rate')
 
+    async def test_a_check_of_the_next_commit_does_not_hold(self) -> None:
+        # The source serves B now; the queued promotion is still of A.
+        later = deployment('staging', MERGED + HOUR, sha='b' * 40)
+        self.candidate = dataclasses.replace(
+            self.candidate, source_state=state(later)
+        )
+        self.failed = [{'name': 'smoke', 'verdict': 'fail', 'sha': 'b' * 7}]
+        self.assertIsNone(await self.check())
+
     async def test_a_release_has_no_environments_to_check(self) -> None:
         later = deployment('production', MERGED + HOUR, by='jane')
         self.candidate = dataclasses.replace(
@@ -1390,73 +1399,108 @@ class PlanTestCase(ProcessTestCase):
         await self.sweep()
         self.assertEqual(await self.stage_of(), 'merge')
 
-    async def test_send_backs_stop_after_the_limit(self) -> None:
+    async def promotion(self, sha: str) -> str:
+        """A promotion that Imbi shipped to production."""
+        async with self.graph.pool.connection() as conn:
+            cursor = await conn.execute(
+                'INSERT INTO tickets.promotions (organization_id,'
+                ' project_id, from_environment, to_environment, sha, status)'
+                " VALUES (%s, 'web', 'staging', 'production', %s,"
+                " 'succeeded') RETURNING id::text",
+                (self.org, sha),
+            )
+            row = await cursor.fetchone()
+            assert row
+            return str(row[0])
+
+    async def fail_checks(
+        self, promotions: list[str], names: list[str]
+    ) -> None:
+        """Act on failed checks in production, as react does."""
         task = await self.store.get(self.org, self.lead)
         assert task
-        await self.report(
-            name='error-rate', verdict='fail', environment='production'
+        # Each failure is after a new deploy to production.
+        async with self.graph.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET custom_fields ='
+                ' jsonb_set(custom_fields, ARRAY[%s], \'"production"\')'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (stages.FIELD, self.org, self.lead),
+            )
+        await self.store.fail_checks(
+            self.org,
+            self.lead,
+            task['initiative_id'],
+            {
+                'stage': 'production',
+                'environment': 'production',
+                'action': 'hold',
+                'promotions': [
+                    {'promotion_id': p, 'project_id': 'web', 'sha': SHA}
+                    for p in promotions
+                ],
+                'checks': [{'name': n, 'verdict': 'fail'} for n in names],
+            },
+            ACTOR,
         )
 
-        async def fail(promotion: str) -> None:
-            # Each failure is after a new deploy to production.
-            async with self.graph.pool.connection() as conn:
-                await conn.execute(
-                    'UPDATE tickets.tickets SET custom_fields ='
-                    ' jsonb_set(custom_fields, ARRAY[%s], \'"production"\')'
-                    ' WHERE organization_id = %s AND short_id = %s',
-                    (stages.FIELD, self.org, self.lead),
-                )
-            await self.store.fail_checks(
-                self.org,
-                self.lead,
-                task['initiative_id'],
-                {
-                    'stage': 'production',
-                    'environment': 'production',
-                    'action': 'hold',
-                    'promotions': [
-                        {
-                            'promotion_id': promotion,
-                            'project_id': 'web',
-                            'sha': SHA,
-                        }
-                    ],
-                    'checks': [{'name': 'error-rate', 'verdict': 'fail'}],
-                },
-                ACTOR,
-            )
-
-        for n in range(ticket_store.MAX_AGENT_NOS):
-            await fail(f'p{n}')
-            self.assertEqual(await self.stage_of(), 'merge')
-        await fail('last')
-        await fail('last')  # One time for each promotion.
-        failed = [
+    async def check_failed(self) -> list[dict[str, typing.Any]]:
+        return [
             e['payload']
             for e in await self.events(self.lead)
             if e['type'] == 'stage.check_failed'
         ]
+
+    async def test_send_backs_stop_after_the_limit(self) -> None:
+        task = await self.store.get(self.org, self.lead)
+        assert task
+        ids = [
+            await self.promotion(str(n) * 7)
+            for n in range(ticket_store.MAX_AGENT_NOS + 2)
+        ]
+        await self.report(
+            name='error-rate', verdict='fail', environment='production'
+        )
+        for promotion in ids[: ticket_store.MAX_AGENT_NOS]:
+            await self.fail_checks([promotion], ['error-rate'])
+            self.assertEqual(await self.stage_of(), 'merge')
+        last, passed = ids[ticket_store.MAX_AGENT_NOS :]
+        await self.fail_checks([last], ['error-rate'])
+        await self.fail_checks([last], ['error-rate'])  # One time each.
         self.assertEqual(
-            [p['stopped'] for p in failed], [False, False, False, True]
+            [p['stopped'] for p in await self.check_failed()],
+            [False, False, False, True],
         )
         # The check passes before the lock: nothing changes.
         await self.report(
             name='error-rate', verdict='pass', environment='production'
         )
-        await fail('passed')
-        self.assertEqual(
-            len(
-                [
-                    e
-                    for e in await self.events(self.lead)
-                    if e['type'] == 'stage.check_failed'
-                ]
-            ),
-            4,
-        )
+        await self.fail_checks([passed], ['error-rate'])
+        self.assertEqual(len(await self.check_failed()), 4)
         found = await self.store.get(self.org, self.lead)
         assert found
         self.assertEqual(
             (found['status'], found['assignee_kind'], found['assignee']),
             ('needs_review', 'person', task['owner']),
         )
+
+    async def test_a_check_counts_only_for_its_promotion(self) -> None:
+        old = await self.promotion('1111111')
+        await self.report(
+            name='error-rate', verdict='fail', environment='production'
+        )
+        await self.report(
+            name='latency',
+            verdict='fail',
+            environment='production',
+            sha='2222222',
+        )
+        new = await self.promotion('3333333')  # After both checks.
+        await self.fail_checks([new], ['error-rate', 'latency'])
+        self.assertEqual(await self.check_failed(), [])
+        await self.fail_checks([old, new], ['error-rate', 'latency'])
+        [failed] = await self.check_failed()
+        self.assertEqual(
+            [p['promotion_id'] for p in failed['promotions']], [old]
+        )
+        self.assertEqual([c['name'] for c in failed['checks']], ['error-rate'])
