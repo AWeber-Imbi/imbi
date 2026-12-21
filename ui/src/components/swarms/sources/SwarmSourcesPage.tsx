@@ -20,13 +20,13 @@ import { agentsPath } from '@/components/agents/agentsNav'
 import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -135,7 +135,7 @@ function DirectoryRow({
         )}
         <span className="flex-1" />
         {directory.errors.length ? (
-          <Badge variant="warning">not valid</Badge>
+          <StatusBadge status="warning">not valid</StatusBadge>
         ) : (
           directory.version != null && (
             <span className="text-tertiary text-xs">
@@ -442,15 +442,16 @@ function SyncState({ source }: { source: SwarmSource }) {
   if (source.sync_error) {
     return (
       <IconTooltip label={source.sync_error}>
-        <Badge variant="danger">sync failed</Badge>
+        <StatusBadge status="danger">sync failed</StatusBadge>
       </IconTooltip>
     )
   }
-  if (!source.synced_at) return <Badge variant="neutral">not synced</Badge>
+  if (!source.synced_at)
+    return <StatusBadge status="neutral">not synced</StatusBadge>
   const invalid = source.directories.filter((d) => d.errors.length).length
   return invalid ? (
-    <Badge variant="warning">{invalid} not valid</Badge>
+    <StatusBadge status="warning">{invalid} not valid</StatusBadge>
   ) : (
-    <Badge variant="success">synced</Badge>
+    <StatusBadge status="success">synced</StatusBadge>
   )
 }

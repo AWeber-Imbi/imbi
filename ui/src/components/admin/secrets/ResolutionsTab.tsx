@@ -12,7 +12,6 @@ import {
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
@@ -21,6 +20,7 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { useUrlParam } from '@/hooks/useUrlParam'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
@@ -33,12 +33,12 @@ const onError = (err: unknown) => toast.error(extractApiErrorDetail(err))
 
 const STATES = ['active', 'released', 'expired', 'failed'] as const
 
-const STATE_VARIANT = {
+const STATE_KIND: Record<string, StatusKind> = {
   active: 'info',
   expired: 'neutral',
   failed: 'danger',
   released: 'neutral',
-} as const
+}
 
 /**
  * Resolutions, newest first: what is active now, Active by default. The
@@ -196,14 +196,9 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
               {
                 ...sortHeader(sort, 'state', 'State'),
                 render: (row) => (
-                  <Badge
-                    variant={
-                      STATE_VARIANT[row.state as keyof typeof STATE_VARIANT] ??
-                      'neutral'
-                    }
-                  >
+                  <StatusBadge status={STATE_KIND[row.state] ?? 'neutral'}>
                     {row.failure_reason ?? row.state}
-                  </Badge>
+                  </StatusBadge>
                 ),
               },
               {
@@ -212,15 +207,15 @@ export function ResolutionsTab({ orgSlug }: { orgSlug: string }) {
                   row.provider_lease.revocation_state === 'not_applicable' ? (
                     <span className="text-tertiary">None</span>
                   ) : (
-                    <Badge
-                      variant={
+                    <StatusBadge
+                      status={
                         row.provider_lease.revocation_state === 'failed'
                           ? 'danger'
                           : 'neutral'
                       }
                     >
                       {row.provider_lease.revocation_state}
-                    </Badge>
+                    </StatusBadge>
                   ),
               },
               {

@@ -560,9 +560,9 @@ function AddLinkBar({
                 ))}
               </SegmentedControl>
               {linkedAs.map((t) => (
-                <Badge key={t.kind} variant="warning">
+                <StatusBadge key={t.kind} status="warning">
                   Already linked as {RELATIONS[t.kind]}
-                </Badge>
+                </StatusBadge>
               ))}
               {relation && !blocked(relation) && (
                 <span>{relationHint(shortId, ticketId, relation)}</span>
@@ -607,7 +607,7 @@ function AddLinkBar({
                     </span>
                   </span>
                   {isLinked(p.id) && (
-                    <Badge variant="warning">Already linked</Badge>
+                    <StatusBadge status="warning">Already linked</StatusBadge>
                   )}
                 </button>
               </li>

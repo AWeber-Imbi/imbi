@@ -11,7 +11,6 @@ import { useQuery } from '@tanstack/react-query'
 import { Waypoints } from 'lucide-react'
 
 import { getDashboardIggy } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import {
   RefreshControl,
@@ -19,6 +18,7 @@ import {
 } from '@/components/ui/refresh-control'
 import { Sk } from '@/components/ui/skeleton'
 import { SortButton, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Table,
   TableBody,
@@ -129,15 +129,15 @@ export function IggyTopicsCard() {
         </div>
         <div className="ml-auto flex items-center gap-4">
           {data && (
-            <Badge
-              variant={unowned ? 'danger' : lagging ? 'warning' : 'success'}
+            <StatusBadge
+              status={unowned ? 'danger' : lagging ? 'warning' : 'success'}
             >
               {unowned
                 ? `${unowned} unowned`
                 : lagging
                   ? `${lagging} lagging`
                   : 'All topics owned'}
-            </Badge>
+            </StatusBadge>
           )}
           <RefreshControl
             interval={interval}

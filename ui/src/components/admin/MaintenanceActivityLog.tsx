@@ -8,7 +8,6 @@ import type {
   MaintenanceLogFilters,
   MaintenanceOperation,
 } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { RelativeTime } from '@/components/ui/RelativeTime'
@@ -24,6 +23,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import { useMaintenanceLog } from '@/hooks/useMaintenanceLog'
 import { useUrlParam } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -39,10 +39,7 @@ const DISPOSITIONS = [
   'deferred',
 ] as const satisfies readonly MaintenanceDisposition[]
 
-const BADGE_VARIANT: Record<
-  string,
-  'danger' | 'info' | 'neutral' | 'success' | 'warning'
-> = {
+const STATUS_KIND: Record<string, StatusKind> = {
   cancelled: 'neutral',
   completed: 'success',
   deferred: 'info',
@@ -286,12 +283,12 @@ function AttemptRow({ entry }: { entry: MaintenanceLogEntry }) {
         <span className="text-secondary min-w-0 flex-1 truncate text-xs">
           {entry.message}
         </span>
-        <Badge
+        <StatusBadge
           className="shrink-0 text-xs"
-          variant={BADGE_VARIANT[entry.disposition] ?? 'neutral'}
+          status={STATUS_KIND[entry.disposition] ?? 'neutral'}
         >
           {entry.disposition}
-        </Badge>
+        </StatusBadge>
       </Button>
       {expanded && <AttemptDetail entry={entry} />}
     </div>

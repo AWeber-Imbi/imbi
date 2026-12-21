@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { listWorkflowVersions } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { plural } from '@/lib/plural'
@@ -49,7 +49,7 @@ export function VersionsTab({
           <span className="w-12 font-medium">v{v.version}</span>
           <span className="w-20">
             {v.version === activeVersion && (
-              <Badge variant="success">Active</Badge>
+              <StatusBadge status="success">Active</StatusBadge>
             )}
           </span>
           <span className="text-secondary flex-1">

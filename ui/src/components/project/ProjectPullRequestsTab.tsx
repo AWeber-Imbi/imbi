@@ -14,7 +14,6 @@ import {
 
 import { getProjectPullRequests } from '@/api/endpoints'
 import { DiffBar } from '@/components/pull-requests/DiffBar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -25,6 +24,7 @@ import {
 } from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
 import { SortButton, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Table,
   TableBody,
@@ -477,8 +477,9 @@ function PrRowSkeleton() {
 }
 
 function PrStateBadge({ pr }: { pr: PullRequest }) {
-  if (pr.draft) return <Badge variant="neutral">Draft</Badge>
-  if (pr.merged) return <Badge variant="info">Merged</Badge>
-  if (pr.state === 'open') return <Badge variant="success">Open</Badge>
-  return <Badge variant="danger">Closed</Badge>
+  if (pr.draft) return <StatusBadge status="neutral">Draft</StatusBadge>
+  if (pr.merged) return <StatusBadge status="info">Merged</StatusBadge>
+  if (pr.state === 'open')
+    return <StatusBadge status="success">Open</StatusBadge>
+  return <StatusBadge status="danger">Closed</StatusBadge>
 }

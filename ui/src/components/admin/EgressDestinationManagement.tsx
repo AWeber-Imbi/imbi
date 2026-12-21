@@ -11,6 +11,7 @@ import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -197,9 +198,9 @@ export function EgressDestinationManagement() {
                     <IconTooltip
                       label={`Applied: ${d.applied_generation == null ? 'none' : `g${d.applied_generation}`}`}
                     >
-                      <Badge tabIndex={0} variant="warning">
+                      <StatusBadge status="warning" tabIndex={0}>
                         pending
-                      </Badge>
+                      </StatusBadge>
                     </IconTooltip>
                   )}
                 </span>

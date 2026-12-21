@@ -5,11 +5,11 @@ import { toast } from 'sonner'
 
 import { disableMfa, getMfaStatus, setupMfa, verifyMfa } from '@/api/endpoints'
 import { Alert } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import type { MfaSetup } from '@/types'
 
@@ -115,9 +115,9 @@ function TwoFactorSection() {
         </div>
         {status.enabled ? (
           <div className="flex items-center gap-2">
-            <Badge style={{ borderWidth: '0.5px' }} variant="success">
+            <StatusBadge status="success" style={{ borderWidth: '0.5px' }}>
               On
-            </Badge>
+            </StatusBadge>
             {!disabling && (
               <Button
                 onClick={() => {

@@ -6,7 +6,6 @@ import { listSecretAuditEvents } from '@/api/endpoints'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { Badge } from '@/components/ui/badge'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
@@ -17,6 +16,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useUrlParam } from '@/hooks/useUrlParam'
@@ -25,12 +25,12 @@ import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { ResolutionChip } from './controls'
 import { AUDIT_CATEGORIES, type SecretAuditEvent } from './types'
 
-const RESULT_VARIANT = {
+const RESULT_KIND: Record<string, StatusKind> = {
   allowed: 'success',
   denied: 'danger',
   failed: 'danger',
   succeeded: 'neutral',
-} as const
+}
 
 const ALL = 'all'
 
@@ -66,7 +66,7 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
   ])
   const [result, setResult] = useUrlParam<string>('result', ALL, [
     ALL,
-    ...Object.keys(RESULT_VARIANT),
+    ...Object.keys(RESULT_KIND),
   ])
   const filter = {
     resolution_id: resolutionId,
@@ -103,7 +103,7 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
           all="All results"
           label="Result"
           onChange={setResult}
-          options={Object.keys(RESULT_VARIANT)}
+          options={Object.keys(RESULT_KIND)}
           value={result}
         />
         {resolutionId && (
@@ -141,15 +141,9 @@ export function AuditTab({ orgSlug }: { orgSlug: string }) {
               {
                 ...sortHeader(sort, 'result', 'Result'),
                 render: (row) => (
-                  <Badge
-                    variant={
-                      RESULT_VARIANT[
-                        row.result as keyof typeof RESULT_VARIANT
-                      ] ?? 'neutral'
-                    }
-                  >
+                  <StatusBadge status={RESULT_KIND[row.result] ?? 'neutral'}>
                     {row.reason ? `${row.result}: ${row.reason}` : row.result}
-                  </Badge>
+                  </StatusBadge>
                 ),
               },
               {
