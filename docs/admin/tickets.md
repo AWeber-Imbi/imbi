@@ -845,7 +845,8 @@ To report a check, send
 `ticket:check`. Only the Administrator role has it by default, because a
 failed check can roll back a deploy. An operator gives it to the service
 accounts that report checks. An agent can use this route with its token
-if its owner has `ticket:check`. The ticket can
+if the service account of the agent has `ticket:check`. The accountable
+principal of the token, if any, must also have it. The ticket can
 be closed, so that a check after the deploy that closed it counts:
 
 | Field | What to enter |
