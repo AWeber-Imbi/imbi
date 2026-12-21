@@ -40,6 +40,7 @@ import { extractDynamicFields } from '@/lib/utils'
 import type { Team } from '@/types'
 
 import { TeamKeyField } from './TeamKeyField'
+import { TeamReviewLimitField } from './TeamReviewLimitField'
 
 interface TeamDetailProps {
   onBack: () => void
@@ -175,6 +176,16 @@ export function TeamDetail({ onBack, onEdit, team }: TeamDetailProps) {
               <div className="text-secondary text-sm">Ticket key</div>
               <div className="mt-1">
                 <TeamKeyField
+                  key={`${team.organization.slug}/${team.slug}`}
+                  orgSlug={team.organization.slug}
+                  teamSlug={team.slug}
+                />
+              </div>
+            </div>
+            <div>
+              <div className="text-secondary text-sm">Review limit</div>
+              <div className="mt-1">
+                <TeamReviewLimitField
                   key={`${team.organization.slug}/${team.slug}`}
                   orgSlug={team.organization.slug}
                   teamSlug={team.slug}

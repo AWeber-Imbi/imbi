@@ -24,7 +24,13 @@ for one unit of work:
   starts of the pool, and its `due_share`. `blocks_most` is the open
   ticket that the most open tickets wait on, with `waiting`, their
   number, its assignee, and `analysis`. It is null when no open ticket
-  waits.
+  waits. `people` gives, by email, the working hours of the people who
+  set them: the time zone, the work days (1 is Monday), the start and
+  end time, `working_now`, and `off_until`, the last day of the time
+  off that they are in now. Imbi refuses to give a ticket to a person
+  who is off. Prefer a person who works now. Imbi gives only some people
+  in `people`: a person who is not there can still be off, and Imbi
+  can refuse a ticket for them. Agents work at all hours.
   When the initiative has a target, `coverage` gives the number of the
   projects that it covers, the number that are done, and the slugs of
   at most 100 covered projects with no ticket yet.

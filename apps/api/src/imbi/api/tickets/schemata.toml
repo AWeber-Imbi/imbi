@@ -829,6 +829,12 @@ name = "tickets_organization_id_key"
 columns = ["organization_id", "id"]
 unique = true
 
+# The review queue of a team: its tickets that wait for a review
+# (`imbi.api.tickets.reviews`).
+[[tables.indexes]]
+name = "tickets_team_status_idx"
+columns = ["organization_id", "team_id", "status"]
+
 # A Slack code channel is the channel of one ticket, so a person cannot
 # connect the channel of another ticket to theirs.
 [[tables.indexes]]
@@ -1414,6 +1420,25 @@ ticket_limit = "INTEGER NOT NULL DEFAULT 20"
 
 [tables.primary_key]
 columns = ["organization_id"]
+
+# The review limit of a team (PRD G7): the most of its tickets that can
+# wait for a review before new agent work of the team waits. No row: no
+# limit. A team is a graph node; `team_id` is its id.
+[[tables]]
+name = "team_review_limits"
+constraints = [
+  "CONSTRAINT team_review_limits_review_limit_check CHECK (review_limit >= 0)",
+]
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+team_id = "TEXT NOT NULL"
+review_limit = "INTEGER NOT NULL"
+updated_by = "TEXT NOT NULL"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"
+
+[tables.primary_key]
+columns = ["organization_id", "team_id"]
 
 # What wakes the PM agent for an initiative (ADR 0040). One row for each
 # initiative, due 5 minutes after the first change. More changes before
