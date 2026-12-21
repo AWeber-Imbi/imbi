@@ -216,8 +216,10 @@ class DeployApprovalTestCase(ProcessTestCase):
             self.assertEqual(response.status_code, 200, response.text)
         with self.assertRaises(fastapi.HTTPException):
             await self.check()
+        self.assertEqual(await self.listed_counts(), [False])
         self.assertEqual(await self.approve(), 201)
         self.assertEqual(await self.check(), SHA)
+        self.assertEqual(await self.listed_counts(), [True])
 
     async def test_only_imbi_sets_the_time_of_the_team(self) -> None:
         response = await self.client.patch(
@@ -411,6 +413,32 @@ class DeployApprovalTestCase(ProcessTestCase):
         self.assertTrue(response.json()['override'])
         self.assertEqual(await self.check(), SHA)
 
+    async def listed_counts(self) -> list[bool]:
+        response = await self.client.get(self.approvals_url())
+        self.assertEqual(response.status_code, 200, response.text)
+        return [row['counts'] for row in response.json()]
+
+    async def test_the_list_shows_what_the_gate_counts(self) -> None:
+        self.permissions |= {'team:update'}
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.listed_counts(), [True])
+        teams = f'/organizations/{self.org}/teams/ops/members'
+        response = await self.client.delete(f'{teams}/{self.email}')
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(await self.listed_counts(), [False])
+        response = await self.client.post(teams, json={'email': self.email})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(await self.listed_counts(), [False])
+        self.assertEqual(await self.approve(), 201)
+        self.assertEqual(await self.listed_counts(), [True])
+        await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            " SET e.approval_team = 'security' RETURN e.slug AS slug",
+            {},
+            ['slug'],
+        )
+        self.assertEqual(await self.listed_counts(), [False])
+
     async def test_a_member_who_joins_again_approves_again(self) -> None:
         self.permissions |= {'team:update'}
         self.assertEqual(await self.approve(), 201)
@@ -495,7 +523,7 @@ class DeployApprovalTestCase(ProcessTestCase):
             self.graph, self.org, 'production'
         )
         assert team is not None
-        await deploy_approvals.approve(
+        stored = await deploy_approvals.approve(
             self.graph,
             self.org,
             self.org,
@@ -507,13 +535,47 @@ class DeployApprovalTestCase(ProcessTestCase):
                 approved_by=self.email,
                 reason=None,
                 override=False,
+                counts=True,
             ),
             team.since,
         )
+        self.assertFalse(stored.counts)
         response = await self.client.post(members, json={'email': self.email})
         self.assertEqual(response.status_code, 201, response.text)
         with self.assertRaises(fastapi.HTTPException):
             await self.check()
+
+    async def test_an_approval_saved_after_a_team_change_does_not_count(
+        self,
+    ) -> None:
+        # The request read the team 'ops' before the change.
+        team = await deploy_approvals.team_of(
+            self.graph, self.org, 'production'
+        )
+        assert team is not None
+        await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            " SET e.approval_team = 'security' RETURN e.slug AS slug",
+            {},
+            ['slug'],
+        )
+        stored = await deploy_approvals.approve(
+            self.graph,
+            self.org,
+            self.org,
+            self.project_id,
+            deploy_approvals.DeployApproval(
+                environment='production',
+                sha=SHA,
+                team='ops',
+                approved_by=self.email,
+                reason=None,
+                override=False,
+                counts=True,
+            ),
+            team.since,
+        )
+        self.assertFalse(stored.counts)
 
     async def test_a_repeated_add_finishes_the_join_time(self) -> None:
         self.permissions |= {'team:update'}

@@ -4812,7 +4812,12 @@ export interface paths {
         };
         /**
          * List Deploy Approvals
-         * @description Return the newest approvals of deploys of the project.
+         * @description Return the newest approvals of deploys of the project. ``counts``
+         *     tells whether the deploy gate counts the approval now. Any approval
+         *     stops counting when the Approval Team of the environment changes.
+         *     An approval that is not an override also stops counting when its
+         *     approver leaves the Approval Team or is deleted. The approvals of
+         *     an environment with no Approval Team have ``counts`` false.
          */
         get: operations["list_deploy_approvals_api_organizations__org_slug__projects__project_id__deploy_approvals_get"];
         put?: never;
@@ -20096,6 +20101,8 @@ export interface components {
             reason: string | null;
             /** Override */
             override: boolean;
+            /** Counts */
+            counts: boolean;
         };
         /** DeployApprovalCreate */
         DeployApprovalCreate: {

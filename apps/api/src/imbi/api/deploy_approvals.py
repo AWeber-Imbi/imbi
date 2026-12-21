@@ -68,6 +68,8 @@ class DeployApproval(pydantic.BaseModel):
     approved_by: str
     reason: str | None
     override: bool
+    #: Whether the deploy gate counts the approval now.
+    counts: bool
 
 
 class Team(typing.NamedTuple):
@@ -260,21 +262,57 @@ async def _counting(
 
 
 async def approvals(
-    db: graph.Graph, project_id: str, environment: str | None = None
+    db: graph.Graph,
+    org_slug: str,
+    project_id: str,
+    environment: str | None = None,
 ) -> list[DeployApproval]:
-    """The newest approvals of the project, at most 100."""
+    """The newest approvals of the project, at most 100, each with
+    whether the deploy gate counts it now. An environment that needs no
+    approval now counts none."""
     async with (
         db.pool.connection() as conn,
-        conn.cursor(row_factory=rows.class_row(DeployApproval)) as cursor,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            'SELECT environment, sha, team, approved_by, reason, override'
-            ' FROM tickets.deploy_approvals WHERE project_id = %s'
+            'SELECT environment, sha, team, approved_by, reason, override,'
+            ' created_at FROM tickets.deploy_approvals WHERE project_id = %s'
             ' AND (%s::text IS NULL OR environment = %s)'
             ' ORDER BY created_at DESC LIMIT 100',
             (project_id, environment, environment),
         )
-        return await cursor.fetchall()
+        found = await cursor.fetchall()
+    counting: set[int] = set()
+    for env in {row['environment'] for row in found}:
+        team = await team_of(db, org_slug, env)
+        if team is not None:
+            mine = [r for r in found if r['environment'] == env]
+            counting |= {
+                id(r) for r in await _counting_for(db, org_slug, team, mine)
+            }
+    return [DeployApproval(**row, counts=id(row) in counting) for row in found]
+
+
+async def _counting_for(
+    db: graph.Graph,
+    org_slug: str,
+    team: Team,
+    found: list[dict[str, typing.Any]],
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
+) -> list[dict[str, typing.Any]]:
+    """The approvals of ``found`` that count for the environment of
+    ``team``: only approvals of that team since it was set."""
+    return await _counting(
+        db,
+        org_slug,
+        team.slug,
+        [
+            row
+            for row in found
+            if row['team'] == team.slug and row['created_at'] >= team.since
+        ],
+        conn,
+    )
 
 
 async def _approved(
@@ -291,8 +329,9 @@ async def _approved(
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
+        # Only a pre-filter: _counting_for applies the rule.
         await cursor.execute(
-            'SELECT sha, approved_by, override, created_at'
+            'SELECT sha, team, approved_by, override, created_at'
             ' FROM tickets.deploy_approvals'
             ' WHERE project_id = %s AND environment = %s AND team = %s'
             ' AND sha = ANY(%s) AND created_at >= %s',
@@ -300,7 +339,7 @@ async def _approved(
         )
         found = await cursor.fetchall()
     return {
-        row['sha'] for row in await _counting(db, org_slug, team.slug, found)
+        row['sha'] for row in await _counting_for(db, org_slug, team, found)
     }
 
 
@@ -312,10 +351,12 @@ async def approve(
     approval: DeployApproval,
     since: datetime.datetime,
 ) -> DeployApproval:
-    """Store the approval, and return the approval that counts: an
-    approval of the same commit that still counts stays. An override
-    since ``since`` always stays, also when another approval writes at
-    the same time."""
+    """Store the approval, and return the stored approval: an approval
+    of the same commit that still counts stays. An override since
+    ``since`` always stays, also when another approval writes at the
+    same time. ``counts`` of the result uses the rule of the gate, so
+    an approver who left the team before the write gets ``False``."""
+    team = Team(approval.team, since)
     key = (
         project_id,
         approval.environment,
@@ -329,7 +370,7 @@ async def approve(
     ):
         await cursor.execute(_APPROVAL, key)
         kept = await cursor.fetchall()
-        if not await _counting(db, org_slug, approval.team, kept, conn):
+        if not await _counting_for(db, org_slug, team, kept, conn):
             await cursor.execute(
                 'INSERT INTO tickets.deploy_approvals AS a (organization_id,'
                 ' project_id, environment, sha, team, approved_by, reason,'
@@ -349,9 +390,14 @@ async def approve(
             )
             await cursor.execute(_APPROVAL, key)
             kept = await cursor.fetchall()
-    stored = dict(kept[0])
-    del stored['created_at']
-    return DeployApproval(**stored)
+    # The team can change after the caller read it: count with the team
+    # of now, as the gate does.
+    now = await team_of(db, org_slug, approval.environment)
+    counts = now is not None and bool(
+        await _counting_for(db, org_slug, now, kept)
+    )
+    # The key is unique, so ``kept`` has one row.
+    return DeployApproval(**kept[0], counts=counts)
 
 
 async def assert_approved(
