@@ -701,31 +701,27 @@ async def apply(
     do nothing; that apply or a later :func:`retry` does the actions.
     """
     key = f'pm-proposal-apply:{proposal["id"]}'
+    # A transaction lock on its own connection, open for the whole
+    # apply: a commit, a rollback, or an error releases it.
     async with (
         db.pool.connection() as conn,
+        conn.transaction(),
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            'SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS held',
+            'SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))'
+            ' AS held',
             (key,),
         )
         locked = await cursor.fetchone()
         if not (locked and locked['held']):
             return proposal
-        try:
-            await cursor.execute(
-                'SELECT * FROM tickets.initiative_proposals WHERE id = %s',
-                (proposal['id'],),
-            )
-            proposal = await cursor.fetchone() or proposal
-            # A session lock: end the transaction, keep the lock.
-            await conn.commit()
-            return await _apply(db, store, org_slug, org_id, proposal)
-        finally:
-            await conn.execute(
-                'SELECT pg_advisory_unlock(hashtextextended(%s, 0))', (key,)
-            )
-            await conn.commit()
+        await cursor.execute(
+            'SELECT * FROM tickets.initiative_proposals WHERE id = %s',
+            (proposal['id'],),
+        )
+        proposal = await cursor.fetchone() or proposal
+        return await _apply(db, store, org_slug, org_id, proposal)
 
 
 async def _apply(

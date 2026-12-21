@@ -430,6 +430,17 @@ class ApprovalTests(PMProposalTestCase):
                     (key,),
                 )
         self.assertEqual(held[1]['state'], 'pending')
+        # An apply that fails under the lock releases it.
+        row = (await self.proposals())[0] | {'id': uuid.UUID(proposal['id'])}
+        with (
+            mock.patch.object(
+                pm_proposals, '_apply', side_effect=RuntimeError('stop')
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await pm_proposals.apply(
+                self.graph, self.store, self.org, self.org, row
+            )
         # The ticket that the key made is not a new ticket, so the limit
         # does not refuse it.
         response = await self.patch('LEADS', ticket_limit=1)
