@@ -1407,6 +1407,15 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
         ['ai_provider:token', 'mcp_server:credential', 'workflow:run'],
         False,
     ),
+    (
+        common_permissions.PM_ACCOUNT,
+        'Imbi PM',
+        'Service role for imbi-pm: claim the work of the PM agent and run '
+        'its prompt (ADR 0040)',
+        900,
+        ['organization:read', 'initiative:plan', 'prompt:run'],
+        False,
+    ),
 ]
 
 # Invariant: exactly one seeded role is the auto-assignment target so

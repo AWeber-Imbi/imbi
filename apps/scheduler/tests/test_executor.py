@@ -1167,7 +1167,7 @@ class TokenPublicationTests(ExecutorTestCase):
         with self.assertRaises(identity.IdentityError):
             await sa.token()
         # Neither published nor left serveable.
-        self.assertIsNone(sa._token)
+        self.assertIsNone(sa.credentials._token)
 
 
 class ServiceAccountSecretTests(ExecutorTestCase):

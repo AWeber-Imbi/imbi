@@ -418,6 +418,17 @@ provision_internal_credentials() {
         echo "ERROR: set IMBI_WORKFLOWS_SA_CLIENT_ID and IMBI_WORKFLOWS_SA_CLIENT_SECRET together, or neither" >&2
         return 1
     fi
+    # The same, for the client credential of imbi-pm (ADR 0040).
+    if [ -z "${IMBI_PM_SA_CLIENT_ID:-}" ] && \
+       [ -z "${IMBI_PM_SA_CLIENT_SECRET:-}" ]; then
+        export IMBI_PM_SA_CLIENT_ID="cc_imbi_pm_all_mode"
+        IMBI_PM_SA_CLIENT_SECRET="$(printf 'imbi-pm-all-mode:%s' "$IMBI_AUTH_JWT_SECRET" | sha256sum | cut -d' ' -f1)"
+        export IMBI_PM_SA_CLIENT_SECRET
+    elif [ -z "${IMBI_PM_SA_CLIENT_ID:-}" ] || \
+         [ -z "${IMBI_PM_SA_CLIENT_SECRET:-}" ]; then
+        echo "ERROR: set IMBI_PM_SA_CLIENT_ID and IMBI_PM_SA_CLIENT_SECRET together, or neither" >&2
+        return 1
+    fi
     if [ -z "${IMBI_GATEWAY_API_TOKEN:-}" ]; then
         # A fixed key_id for the same reason as the client_id above: with a
         # random one, `_write_api_key` matches nothing on the next boot and
@@ -447,12 +458,20 @@ provision_internal_credentials() {
     if imbi-api setup-service-accounts; then
         return 0
     fi
-    # The assistant and Slack bot accounts are newer than the others. An
-    # upgrade that has not run `setup-permissions` has no role for them,
-    # and a key minted above then fails the whole seed. Drop those keys
-    # and seed again: only these two services stay off, not the others.
-    # Without its key the assistant stays off and the Slack bot does not
-    # start.
+    # The assistant, Slack bot, and imbi-pm accounts are newer than the
+    # others. An upgrade that has not run `setup-permissions` has no role
+    # for them, and their credential then fails the whole seed. Drop
+    # those credentials and seed again: only these services stay off,
+    # not the others. Without its credential the assistant stays off,
+    # and the Slack bot and imbi-pm do not start. imbi-pm is the newest,
+    # so drop it alone first: the others stay on when only it fails.
+    # Drop its credential also when the operator supplied it, because an
+    # organization account at `imbi-pm` then fails the seed.
+    unset IMBI_PM_SA_CLIENT_ID IMBI_PM_SA_CLIENT_SECRET
+    echo "WARNING: imbi-pm disabled: could not seed the service accounts with it; see the error above" >&2
+    if imbi-api setup-service-accounts; then
+        return 0
+    fi
     if [ "$minted_assistant" = 1 ] || [ "$minted_slackbot" = 1 ]; then
         if [ "$minted_assistant" = 1 ]; then
             unset IMBI_ASSISTANT_API_TOKEN
@@ -535,13 +554,14 @@ case "$IMBI_SERVICE" in
         else
             echo "imbi-scheduler and imbi-workflows disabled (internal service account seeding failed; see the error above)"
         fi
-        # imbi-pm is optional: its service account is not seeded, so it
-        # starts only when the operator gives its credential.
+        # Start imbi-pm only with a credential: seeding drops a minted
+        # one that it could not seed. Without one it would exit at once
+        # and stop the whole container (see the Slack bot above).
         if [ -n "${IMBI_PM_SA_CLIENT_ID:-}" ] && \
            [ -n "${IMBI_PM_SA_CLIENT_SECRET:-}" ]; then
             start_pm
         else
-            echo "imbi-pm disabled (needs IMBI_PM_SA_CLIENT_ID and IMBI_PM_SA_CLIENT_SECRET)"
+            echo "imbi-pm disabled (its service account was not seeded; see the warning above)"
         fi
         start_caddy
         ;;

@@ -52,15 +52,23 @@ own version.
 
 ## The service account
 
-`imbi-pm` calls imbi-api as a service account with a client credential.
-Imbi does not create this account. To create it:
+`imbi-pm` calls imbi-api as the `imbi-pm` service account with a client
+credential. `imbi-api setup` (and `imbi-api setup-service-accounts`)
+creates the account, its `imbi-pm` role (`organization:read`,
+`initiative:plan`, and `prompt:run`), and its client credential, as it does
+for the other Imbi services:
 
-1. Create a role with these permissions: `organization:read`,
-   `initiative:plan`, and `prompt:run`.
-2. Create a service account, and make it a member of each organization
-   that uses the PM agent, with that role.
-3. Add a client credential to the service account. Give its client id and
-   secret to `imbi-pm`.
+1. Run `imbi-api setup-permissions`, then `imbi-api setup-service-accounts`.
+   When `IMBI_PM_SA_CLIENT_ID` and `IMBI_PM_SA_CLIENT_SECRET` are set, the
+   credential gets those values. Otherwise the command makes a credential
+   and prints it one time: give it to `imbi-pm`.
+   With Helm, set the two variables for this command to the values of
+   `pm.serviceAccount.clientId` and `clientSecret`, or set these values
+   to the printed credential.
+2. The account is a member of the organization of the setup only. A
+   platform administrator makes it a member of each other organization
+   that uses the PM agent, with the `imbi-pm` role. Then turn on the PM
+   agent in that organization.
 
 ## Configuration
 
@@ -73,7 +81,8 @@ Imbi does not create this account. To create it:
 | `IMBI_PM_POLL_INTERVAL` | Seconds between two rounds | `60` |
 
 The container runs it with `IMBI_SERVICE=pm`, which requires all four
-of the first variables. In `all` mode, the container starts `imbi-pm` only
-when `IMBI_PM_SA_CLIENT_ID` and `IMBI_PM_SA_CLIENT_SECRET` are set. With
+of the first variables. In `all` mode, the container makes and seeds the
+credential when they are not set, and starts `imbi-pm` when the seed
+succeeds. With
 Helm, set `service.mode: pm` and `pm.serviceAccount.clientId` and
 `clientSecret`.

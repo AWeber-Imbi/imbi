@@ -171,6 +171,7 @@ class SeedDefaultRolesTestCase(unittest.IsolatedAsyncioTestCase):
                 'imbi-workflows',
                 'imbi-assistant',
                 'imbi-slackbot',
+                'imbi-pm',
             },
         )
 

@@ -12,7 +12,8 @@ own account for the deploy and rollback steps of a workflow (ADR 0021).
 imbi-assistant and imbi-slackbot forward the *caller's* token for
 their tool calls. Their own accounts only call models through imbi-api
 (``POST /ai/v1/messages`` and ``/ai/v1/decide``, ``ai_provider:token``).
-imbi-mcp has no entry.
+imbi-pm calls imbi-api as its own account to do the work of the PM
+agent (ADR 0040). imbi-mcp has no entry.
 
 Credentials come from the environment when it supplies them, so a
 deployment whose secret already lives in a Helm values file or an
@@ -117,6 +118,16 @@ INTERNAL_SERVICES: tuple[InternalService, ...] = (
         secret_var='IMBI_SLACKBOT_API_TOKEN',
         optional=True,
     ),
+    InternalService(
+        slug=common_permissions.PM_ACCOUNT,
+        display_name='Imbi PM',
+        description='Does the work of the PM agent (ADR 0040)',
+        role_slug=common_permissions.PM_ACCOUNT,
+        credential='client_credential',
+        client_id_var='IMBI_PM_SA_CLIENT_ID',
+        secret_var='IMBI_PM_SA_CLIENT_SECRET',
+        optional=True,
+    ),
 )
 
 
@@ -171,11 +182,24 @@ async def seed_internal_services(
 
     """
     env = os.environ if environ is None else environ
-    # Check every optional role before any write. A failure after an
-    # earlier service got a generated credential would keep that
-    # credential but lose its secret, and a retry reports it unchanged.
+    # Check every account, role, and supplied credential before any
+    # write. A failure after an earlier service got a generated
+    # credential would keep that credential but lose its secret, and a
+    # retry reports it unchanged.
     skipped: set[str] = set()
+    # The service that gives each supplied client id or key id.
+    supplied: dict[tuple[str, str], str] = {}
     for service in INTERNAL_SERVICES:
+        try:
+            await _refuse_org_account(db, service)
+        except SeedError as err:
+            # An optional service without a credential must not stop
+            # the others. Its account gets no role.
+            if not service.optional or env.get(service.secret_var):
+                raise
+            LOGGER.warning('Skipping service account: %s', err)
+            skipped.add(service.slug)
+            continue
         if service.optional and not await _role_exists(db, service):
             if env.get(service.secret_var):
                 # The deployment gives this key to its service. Skipped,
@@ -192,6 +216,17 @@ async def seed_internal_services(
                 service.role_slug,
             )
             skipped.add(service.slug)
+        else:
+            identifier = await _refuse_bad_credential(db, service, env)
+            if identifier is None:
+                continue
+            other = supplied.setdefault(identifier, service.slug)
+            if other != service.slug:
+                raise SeedError(
+                    f'{other!r} and {service.slug!r} are given the same '
+                    f'{identifier[0]} {identifier[1]!r}: each service needs '
+                    f'its own'
+                )
     results: list[SeededService] = []
     for service in INTERNAL_SERVICES:
         if service.slug in skipped:
@@ -220,6 +255,22 @@ async def _role_exists(db: graph.Graph, service: InternalService) -> bool:
             ['slug'],
         )
     )
+
+
+async def _refuse_org_account(
+    db: graph.Graph, service: InternalService
+) -> None:
+    """Refuse an account of the service's slug that an organization
+    owns (``org_id``). An admin of that organization made it and can
+    hold its credentials: the seed must not give it a service role."""
+    for account in await db.match(
+        models.ServiceAccount, {'slug': service.slug}
+    ):
+        if getattr(account, 'org_id', None):
+            raise SeedError(
+                f'The service account {service.slug!r} belongs to an '
+                f'organization: delete or rename it, then seed again'
+            )
 
 
 async def _ensure_account(
@@ -292,6 +343,56 @@ async def _ensure_membership(
         )
 
 
+def _refuse_half_credential(
+    service: InternalService, env: typing.Mapping[str, str]
+) -> None:
+    """Refuse a supplied client id without its secret, or the reverse."""
+    id_var = service.client_id_var
+    client_id = env.get(id_var) if id_var else None
+    secret = env.get(service.secret_var)
+    if bool(client_id) != bool(secret):
+        present, missing = (
+            (id_var, service.secret_var)
+            if client_id
+            else (service.secret_var, id_var)
+        )
+        raise SeedError(
+            f'{present} is set but {missing} is not: a client credential '
+            f'for {service.slug!r} needs both halves. Set {missing}, or '
+            f'unset {present} to have one generated.'
+        )
+
+
+async def _refuse_bad_credential(
+    db: graph.Graph,
+    service: InternalService,
+    env: typing.Mapping[str, str],
+) -> tuple[str, str] | None:
+    """Refuse a supplied credential that the write would refuse.
+
+    Returns the node label and the identifier that the environment
+    supplies, or None when it supplies none.
+    """
+    supplied = env.get(service.secret_var)
+    if service.credential == 'api_key':
+        if not supplied:
+            return None
+        key_id, _secret = _supplied_api_key(service, supplied)
+        await _reject_foreign_owner(
+            db, 'APIKey', 'key_id', key_id, service.slug
+        )
+        return 'APIKey', key_id
+    _refuse_half_credential(service, env)
+    id_var = service.client_id_var
+    client_id = env.get(id_var) if id_var else None
+    if not client_id:
+        return None
+    await _reject_foreign_owner(
+        db, 'ClientCredential', 'client_id', client_id, service.slug
+    )
+    return 'ClientCredential', client_id
+
+
 async def _ensure_client_credential(
     db: graph.Graph,
     service: InternalService,
@@ -307,23 +408,13 @@ async def _ensure_client_credential(
     credential instead would start the service with one that
     authenticates nobody.
     """
+    _refuse_half_credential(service, env)
     id_var = service.client_id_var
     client_id = env.get(id_var) if id_var else None
     secret = env.get(service.secret_var)
     if client_id and secret:
         await _write_client_credential(db, service, client_id, secret)
         return 'supplied', {}
-    if client_id or secret:
-        present, missing = (
-            (id_var, service.secret_var)
-            if client_id
-            else (service.secret_var, id_var)
-        )
-        raise SeedError(
-            f'{present} is set but {missing} is not: a client credential '
-            f'for {service.slug!r} needs both halves. Set {missing}, or '
-            f'unset {present} to have one generated.'
-        )
     if await _has_credential(db, service.slug, 'ClientCredential'):
         return 'unchanged', {}
     client_id = f'cc_{secrets.token_urlsafe(16)}'
@@ -399,14 +490,7 @@ async def _ensure_api_key(
     """Ensure the account owns a usable ``APIKey``."""
     supplied = env.get(service.secret_var)
     if supplied:
-        parsed = _parse_api_key(supplied)
-        if parsed is None:
-            raise SeedError(
-                f'{service.secret_var} is not a valid Imbi API key: '
-                f'expected the ik_<id>_<secret> form issued by '
-                f'POST /service-accounts/{service.slug}/api-keys'
-            )
-        key_id, secret = parsed
+        key_id, secret = _supplied_api_key(service, supplied)
         await _write_api_key(db, service, key_id, secret)
         return 'supplied', {}
     if await _has_credential(db, service.slug, 'APIKey'):
@@ -415,6 +499,18 @@ async def _ensure_api_key(
     secret = secrets.token_urlsafe(32)
     await _write_api_key(db, service, key_id, secret)
     return 'generated', {service.secret_var: f'{key_id}_{secret}'}
+
+
+def _supplied_api_key(service: InternalService, value: str) -> tuple[str, str]:
+    """Parse the key that the environment gives for *service*."""
+    parsed = _parse_api_key(value)
+    if parsed is None:
+        raise SeedError(
+            f'{service.secret_var} is not a valid Imbi API key: '
+            f'expected the ik_<id>_<secret> form issued by '
+            f'POST /service-accounts/{service.slug}/api-keys'
+        )
+    return parsed
 
 
 def _parse_api_key(value: str) -> tuple[str, str] | None:

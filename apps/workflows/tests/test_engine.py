@@ -615,7 +615,7 @@ class EngineTestCase(unittest.IsolatedAsyncioTestCase):
         api = self.engine.steps.api
         api.answered_at = None
         if refresh:
-            api._token = None
+            api.credentials.invalidate()
         with (
             mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0),
             mock.patch.object(engine, 'RETRY_BACKOFF', 0),
@@ -5754,7 +5754,7 @@ class PluginStepTestCase(EngineTestCase):
             self.calls.append(request)
             if len(self.calls) == 1:
                 # The token lapses, and its refresh fails once.
-                api._token = None
+                api.credentials.invalidate()
                 self.api.token_errors = 1
                 return self._PROXY_502
             return self._result(output={'value': 1}, port='Pass')
@@ -5981,7 +5981,7 @@ class HttpStepTestCase(EngineTestCase):
             path = await step_path(self_, *args)
             if not lapsed:
                 lapsed.append(True)
-                api._token = None
+                api.credentials.invalidate()
                 self.api.refused = 1
             return path
 
@@ -6012,7 +6012,7 @@ class HttpStepTestCase(EngineTestCase):
                 raise TimeoutError
             path = await step_path(self_, *args)
             if len(paths) <= 3:
-                api._token = None
+                api.credentials.invalidate()
                 self.api.refused = 1
             return path
 

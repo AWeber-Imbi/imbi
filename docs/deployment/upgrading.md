@@ -160,8 +160,16 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 13. A new service, `imbi-pm`, does the work of the PM agent (ADR 0040). It
     is optional: without it, the wakes of the PM agent wait, and nothing
     else changes. After you deploy imbi-api, run `imbi-api setup-prompts`.
-    It adds the `imbi-pm/plan` prompt. Then create the service account of
-    imbi-pm and deploy it: see [PM Agent Service](../pm/index.md).
+    It adds the `imbi-pm/plan` prompt. Then run `imbi-api setup-permissions`
+    and `imbi-api setup-service-accounts`. They add the `imbi-pm` role and
+    service account, and its client credential. A platform administrator
+    makes the account a member of each other organization that uses the PM
+    agent. Then deploy imbi-pm: see [PM Agent Service](../pm/index.md).
+    If an organization has a service account with the slug `imbi-pm`,
+    delete or rename that account first. `setup-service-accounts` does not
+    give it the role. It skips `imbi-pm` with a warning, or fails when
+    `IMBI_PM_SA_CLIENT_SECRET` is set. In `all` mode, only imbi-pm stays
+    off.
 14. At the first start, Imbi adds the columns `spending_cap`, `pm_cost`,
     `ticket_limit`, and `slack_channel` to `tickets.initiatives`, and
     `ticket_limit` to `tickets.pm_agents` (20 by default). An initiative

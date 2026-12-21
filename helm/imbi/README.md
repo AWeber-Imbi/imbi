@@ -80,7 +80,7 @@ for schedule triggers.
 
 `imbi-pm` does the work of the PM agent (ADR 0040). It calls imbi-api with a
 service-account credential (`pm.serviceAccount.clientId` / `clientSecret`)
-that you create: see [PM Agent Service](../../docs/pm/index.md). Run it as
+that `imbi-api setup` seeds: see [PM Agent Service](../../docs/pm/index.md). Run it as
 its own release (`service.mode: pm`) with `service.internalApiUrl` and
 `service.publicApiUrl`, as for the scheduler. It is optional: without it,
 the work of the PM agent waits.
