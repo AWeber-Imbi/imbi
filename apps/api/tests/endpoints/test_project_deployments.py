@@ -4239,17 +4239,42 @@ class ReleaseCutAnnounceTestCase(ProjectDeploymentsTestCase):
         )
         announce.assert_awaited_once()
 
+    def _tag_at(self, sha: str) -> None:
+        """Make the tag exist already, at ``sha``."""
+        self.resolve_committish = mock.AsyncMock(
+            return_value=Commit(sha=sha, short_sha=sha[:7], message='hi')
+        )
+        self.create_tag = mock.AsyncMock(
+            side_effect=httpx.HTTPStatusError(
+                'already exists',
+                request=httpx.Request('POST', 'https://api.gh/git/refs'),
+                response=httpx.Response(
+                    422, json={'message': 'Reference already exists'}
+                ),
+            )
+        )
+        self._start(
+            mock.patch.object(
+                _FakeDeploymentPlugin,
+                'resolve_committish',
+                self.resolve_committish,
+            )
+        )
+
     def test_a_tag_that_already_existed_announces_nothing(self) -> None:
-        exists = httpx.HTTPStatusError(
-            'already exists',
-            request=httpx.Request('POST', 'https://api.gh/git/refs'),
-            response=httpx.Response(
-                422, json={'message': 'Reference already exists'}
-            ),
-        )
-        announce = self._cut_with(
-            create_tag=mock.AsyncMock(side_effect=exists),
-        )
+        # A retry of a cut that Imbi made: the tag names the commit.
+        self._tag_at('1a9c6101' + '0' * 32)
+        announce = self._cut_with(create_tag=self.create_tag)
+        announce.assert_not_awaited()
+
+    def test_a_tag_at_another_commit_is_refused(self) -> None:
+        # #1626: no Release for a commit that the tag does not name.
+        self._tag_at('b' * 40)
+        with mock.patch(f'{_MODULE}._upsert_release_node') as upsert:
+            announce = self._cut_with(
+                create_tag=self.create_tag, status_code=409
+            )
+        upsert.assert_not_called()
         announce.assert_not_awaited()
 
 
