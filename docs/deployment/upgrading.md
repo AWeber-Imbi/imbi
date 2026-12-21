@@ -224,6 +224,14 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
     the prompt CMS, or the model does not know the new actions.
 
+20. At the first start, Imbi adds the column `target` to
+    `tickets.initiatives`. An initiative has no target until a person sets
+    one. The PM agent gets the coverage of the target in each wake. An
+    existing `imbi-pm/plan` prompt does not describe the new field: to
+    describe it, copy the new paragraph about `coverage` from the default
+    prompt into it. See
+    [Targets of an initiative](../admin/tickets.md#targets-of-an-initiative).
+
 21. The packaged prompts of the assistant and the Slack bot now tell the
     model to answer questions about initiatives, the order of work, and
     the log with the read tools of initiatives. Both prompts get that

@@ -137,7 +137,7 @@ _Text = typing.Annotated[str, pydantic.StringConstraints(min_length=1)]
 _ShortText = typing.Annotated[
     str, pydantic.StringConstraints(min_length=1, max_length=1000)
 ]
-_InitiativeKey = typing.Annotated[
+InitiativeKey = typing.Annotated[
     str,
     pydantic.StringConstraints(min_length=1, max_length=1000, to_upper=True),
 ]
@@ -262,7 +262,7 @@ class AgentTaskCreate(pydantic.BaseModel):
     team: _ShortText | None = pydantic.Field(
         default=None, description='The slug of a team of the org.'
     )
-    initiative: _InitiativeKey | None = pydantic.Field(
+    initiative: InitiativeKey | None = pydantic.Field(
         default=None,
         description='The key of an initiative of the org. A ticket with '
         'a parent has the initiative of its parent.',
@@ -1241,7 +1241,7 @@ class TicketOverride(pydantic.BaseModel):
 class TicketInitiativeSet(pydantic.BaseModel):
     """The new initiative of a ticket."""
 
-    initiative: _InitiativeKey | None = pydantic.Field(
+    initiative: InitiativeKey | None = pydantic.Field(
         description='The key of the initiative. ``null``: no initiative.'
     )
 
@@ -1249,7 +1249,7 @@ class TicketInitiativeSet(pydantic.BaseModel):
 class TicketsInitiativeSet(pydantic.BaseModel):
     """The new initiative of the tickets that the filters find."""
 
-    initiative: _InitiativeKey = pydantic.Field(
+    initiative: InitiativeKey = pydantic.Field(
         description='The key of the initiative.'
     )
 
@@ -1933,6 +1933,23 @@ async def project_slugs(
     return list(dict.fromkeys(found))
 
 
+_PROJECT_TYPE_QUERY: typing.LiteralString = """
+MATCH (t:ProjectType {{slug: {slug}}})
+      -[:BELONGS_TO]->(:Organization {{id: {org}}})
+RETURN t.id AS id
+"""
+
+
+async def require_project_type(
+    db: graph.Graph, org_id: str, slug: str
+) -> None:
+    """Raise 422 unless the org has the project type ``slug``."""
+    if not await db.execute(
+        _PROJECT_TYPE_QUERY, {'slug': slug, 'org': org_id}, ['id']
+    ):
+        raise _unprocessable(f'Project type {slug!r} is not in the org')
+
+
 async def team_id(
     db: graph.Graph, org_id: str, slug: str | None
 ) -> str | None:
@@ -2558,7 +2575,7 @@ async def _ticket_filters(
     assignee: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     initiative: typing.Annotated[
-        list[_InitiativeKey] | None,
+        list[InitiativeKey] | None,
         fastapi.Query(description='The keys of initiatives.'),
     ] = None,
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
