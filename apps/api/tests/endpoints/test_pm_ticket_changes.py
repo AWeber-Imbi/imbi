@@ -444,6 +444,7 @@ class DocumentWakeTests(PMTicketChangeTestCase):
                 'status': 'open',
                 'assignee': None,
                 'agent_id': None,
+                'analysis': False,
                 'spec': None,
                 'description': 'Find why the build fails.',
             },
