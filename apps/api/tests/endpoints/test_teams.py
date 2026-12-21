@@ -345,6 +345,7 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
                 'imbi.common.graph.parse_agtype', side_effect=lambda x: x
             ),
             mock.patch('imbi.api.tickets.prefixes.claim') as claim,
+            mock.patch('imbi.api.tickets.reviews.delete') as delete,
         ):
             response = self.client.delete(
                 '/organizations/engineering/teams/backend',
@@ -353,6 +354,7 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 204)
         self.assertEqual(claim.await_args.args[1:], ('o1', None))
         self.assertEqual(claim.await_args.kwargs, {'team_id': 't1'})
+        self.assertEqual(delete.await_args.args[1:], ('o1', 't1'))
 
     def test_delete_team_not_found(self) -> None:
         """Test deleting nonexistent team."""

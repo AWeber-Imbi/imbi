@@ -1323,10 +1323,14 @@ class ReviewLimitTests(RunnerTestCase):
                 ' WHERE organization_id = %s',
                 (self.team_id, self.org),
             )
+            # An agent ticket goes back to its owner, a person, for the
+            # review.
             await conn.execute(
-                "UPDATE tickets.tickets SET status = 'needs_review'"
+                "UPDATE tickets.tickets SET status = 'needs_review',"
+                " assignee_kind = 'person', assignee = %s, agent_id = NULL,"
+                ' agent_version = NULL, service_account_id = NULL'
                 " WHERE organization_id = %s AND short_id = 'T-2'",
-                (self.org,),
+                (self.email, self.org),
             )
         state = await self.set_limit(1)
         self.assertEqual(state, {'review_limit': 1, 'waiting': 1})
