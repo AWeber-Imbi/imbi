@@ -227,12 +227,13 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     2. Make a new version that declares the variable
        `initiatives_section`, contains `{{ initiatives_section }}`, and
        has the **Initiatives** line of **Imbi Domains**.
-    3. Move the label that the service renders (`stable`, unless
-       `IMBI_ASSISTANT_PROMPT_REF` or `IMBI_SLACKBOT_PROMPT_REF` names
-       another) to the new version. A new version does not move the
-       label. If the reference names a version, such as
-       `imbi-assistant/system@1`, change it to the new version or to a
-       label.
+    3. Move the label that the service renders to the new version. A
+       new version does not move the label. The label is the one in
+       the reference, or the default label of the prompt when the
+       reference has none. Do not pin a version number, such as
+       `imbi-assistant/system@1`: an organization override of the
+       prompt has its own version numbers. Use a label, and move it
+       on each prompt and override that you update.
     4. If `IMBI_ASSISTANT_SYSTEM_PROMPT` or `IMBI_SLACKBOT_SYSTEM_PROMPT`
        is set, it replaces the CMS prompt. Add the same text to it, or
        remove it.
