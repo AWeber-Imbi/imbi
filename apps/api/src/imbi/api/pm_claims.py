@@ -14,8 +14,9 @@ import uuid
 import psycopg
 from psycopg import rows
 
-from imbi.api import initiatives
-from imbi.api.tickets import wakes
+from imbi.api import agent_refs, initiatives, pm_digest
+from imbi.api.tickets import numbers, wakes
+from imbi.api.tickets import store as ticket_store
 from imbi.common import graph
 
 Row = dict[str, typing.Any]
@@ -45,7 +46,7 @@ _CLAIM_WAKE: typing.LiteralString = (
     ' AND (x.claimed_at IS NULL OR x.claimed_at <= now() - %(timeout)s)'
     ' ORDER BY x.due_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED)'
     ' RETURNING w.claim, w.claimed, i.id, i.key, i.name, i.guidance,'
-    ' i.notes'
+    ' i.notes, i.level, i.target_date'
 )
 
 _CLAIM_PASS: typing.LiteralString = (
@@ -72,16 +73,57 @@ MAX_SPEC = 200
 #: A reason of :func:`initiatives.wake_for_document`: the document id.
 _CHANGED = re.compile(r'document\.changed (\S+) v\d+')
 
+# Only an agent can take an analysis ticket (see pm_proposals).
+_ANALYSIS: typing.LiteralString = (
+    "(origin_kind = '"
+    + ticket_store.PM_ANALYSIS_ORIGIN
+    + "') IS TRUE AS analysis"
+)
+
 # The spec of a ticket of the PM agent is a line of its description.
 _OPEN_TICKETS: typing.LiteralString = (
-    'SELECT short_id, title, status,'
-    ' coalesce(assignee, agent_id) AS assignee,'
-    " left(substring(description FROM 'Spec: [^\\n]*'), %s) AS spec,"
+    'SELECT short_id, title, status, assignee, agent_id, '  # noqa: S608
+    + _ANALYSIS
+    + ", left(substring(description FROM 'Spec: [^\\n]*'), %s) AS spec,"
     ' left(description, %s) AS description'
     ' FROM tickets.tickets WHERE organization_id = %s'
     " AND initiative_id = %s AND status <> 'closed'"
     ' ORDER BY created_at, id LIMIT %s'
 )
+
+# The open ticket of the initiative that the most open tickets wait on
+# (PRD G6), and who holds it. The count is the one that To do shows.
+_BLOCKS_MOST: typing.LiteralString = (
+    'SELECT short_id, title, status, assignee, agent_id, analysis,'  # noqa: S608
+    ' waiting FROM (SELECT t.short_id, t.title, t.status, t.assignee,'
+    ' t.agent_id, ' + _ANALYSIS + ','
+    ' t.created_at, t.id, '
+    + ticket_store.DEPENDENTS
+    + ' AS waiting FROM tickets.tickets AS t WHERE t.organization_id = %s'
+    " AND t.initiative_id = %s AND t.status <> 'closed') AS b"
+    ' WHERE waiting > 0 ORDER BY waiting DESC, created_at, id LIMIT 1'
+)
+
+# The other active initiatives, for a conflict (PRD G8), each with the
+# people who hold its open tickets. The ticket counts are as in
+# :func:`initiatives.list_all`.
+_OTHERS: typing.LiteralString = (
+    'SELECT i.key, i.name, i.level, i.target_date, c.tickets,'
+    ' c.open_tickets, c.people FROM tickets.initiatives AS i'
+    ' CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE NOT t.hidden)'
+    ' AS tickets, count(*) FILTER'
+    " (WHERE t.status <> 'closed' AND NOT t.hidden) AS open_tickets,"
+    ' coalesce(array_agg(DISTINCT t.assignee) FILTER (WHERE t.status'
+    " <> 'closed' AND t.assignee_kind = 'person'"
+    " AND t.assignee IS NOT NULL), '{}') AS people"
+    ' FROM tickets.tickets AS t WHERE t.organization_id = i.organization_id'
+    ' AND t.initiative_id = i.id) AS c'
+    " WHERE i.organization_id = %s AND i.status = 'active' AND i.id <> %s"
+    ' ORDER BY i.name, i.key'
+)
+
+#: The fields of the initiative of a wake from the claim.
+_WAKE_KEYS = ('key', 'name', 'guidance', 'notes', 'level', 'target_date')
 
 _CONTENT: typing.LiteralString = (
     'MATCH (d:Document {{id: {id}}}) RETURN d.content AS content'
@@ -125,17 +167,7 @@ async def claim(db: graph.Graph, org_id: str) -> Row | None:
     # Read the documents after the claim commits and gives its connection
     # back to the pool.
     if wake is not None:
-        return {
-            'id': wake['claim'],
-            'kind': 'wake',
-            'initiative': {
-                **{k: wake[k] for k in ('key', 'name', 'guidance', 'notes')},
-                'documents': await _documents(db, wake),
-                'tickets': await _open_tickets(db, org_id, wake['id']),
-            },
-            'reasons': wake['claimed'],
-            'initiatives': [],
-        }
+        return await _wake(db, org_id, wake)
     if claimed is None:
         return None
     return {
@@ -149,6 +181,15 @@ async def claim(db: graph.Graph, org_id: str) -> Row | None:
             if i['status'] == 'active'
         ],
     }
+
+
+def name_agents(holders: list[Row], slugs: dict[str, str]) -> None:
+    """Set the ``assignee`` of each agent ticket in ``holders`` to the
+    slug of its agent, as the actions name an agent. ``agent_id`` stays.
+    An agent that is not in ``slugs`` keeps its id."""
+    for row in holders:
+        if row['agent_id']:
+            row['assignee'] = slugs.get(row['agent_id'], row['agent_id'])
 
 
 async def _documents(db: graph.Graph, wake: Row) -> list[Row]:
@@ -172,10 +213,10 @@ async def _documents(db: graph.Graph, wake: Row) -> list[Row]:
     return found
 
 
-async def _open_tickets(
-    db: graph.Graph, org_id: str, initiative_id: uuid.UUID
-) -> list[Row]:
-    """The open tickets of the initiative, oldest first."""
+async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
+    """The facts of a wake. The SQL reads share one connection; the graph
+    reads come after it goes back to the pool."""
+    initiative_id = wake['id']
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
@@ -184,7 +225,38 @@ async def _open_tickets(
             _OPEN_TICKETS,
             (MAX_SPEC, MAX_TICKET_TEXT, org_id, initiative_id, MAX_TICKETS),
         )
-        return await cursor.fetchall()
+        open_tickets = await cursor.fetchall()
+        await cursor.execute(_BLOCKS_MOST, (org_id, initiative_id))
+        blocks_most = await cursor.fetchone()
+        await cursor.execute(_OTHERS, (org_id, initiative_id))
+        others = await cursor.fetchall()
+        pools = await numbers.pool_shares(
+            conn, org_id, initiative_id, pm_digest.DAYS
+        )
+    holders = [*open_tickets, *([blocks_most] if blocks_most else [])]
+    name_agents(
+        holders,
+        await agent_refs.slugs_by_id(
+            db, org_id, {r['agent_id'] for r in holders if r['agent_id']}
+        ),
+    )
+    await numbers.name_pools(db, org_id, pools)
+    return {
+        'id': wake['claim'],
+        'kind': 'wake',
+        'initiative': {
+            **{k: wake[k] for k in _WAKE_KEYS},
+            'documents': await _documents(db, wake),
+            'tickets': open_tickets,
+            # A pool is ``agents``, ``team:<slug>``, or ``people`` for
+            # person tickets with no team or a deleted team (PRD G4).
+            # The prefix keeps a team with the slug ``agents`` apart.
+            'shares': [{**p, 'pool': _pool_name(p)} for p in pools],
+            'blocks_most': blocks_most,
+        },
+        'reasons': wake['claimed'],
+        'initiatives': others,
+    }
 
 
 class Done(typing.NamedTuple):
@@ -212,3 +284,10 @@ async def done(
         return Done(row[0])
     cursor = await conn.execute(_PASS_DONE, params)
     return Done(None) if cursor.rowcount == 1 else None
+
+
+def _pool_name(share: dict[str, typing.Any]) -> str:
+    """The name of the pool of ``share`` in the wake."""
+    if share['team']:
+        return f'team:{share["team"]["slug"]}'
+    return 'agents' if share['pool'] == 'agents' else 'people'
