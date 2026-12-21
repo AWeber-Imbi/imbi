@@ -80,7 +80,9 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/tickets/todo',
         'GET /organizations/{org_slug}/tickets/waiting',
         'GET /organizations/{org_slug}/tickets/{short_id}',
-        # A check, such as the health of a deploy (D9), is a signal only.
+        # A check, such as the health of a deploy (D9). A failed check can
+        # roll back a deploy, so only admins and operator-granted principals
+        # hold ticket:check; an agent has it only through its owner.
         'POST /organizations/{org_slug}/tickets/{short_id}/checks',
         'GET /organizations/{org_slug}/tickets/{short_id}/attachments',
         'GET /organizations/{org_slug}/tickets/{short_id}/attachments/{attachment_id}',

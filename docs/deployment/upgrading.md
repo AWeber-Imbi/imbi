@@ -197,7 +197,8 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     (`POST /organizations/{org}/tickets/{short_id}/checks`, or the new
     **Report check** workflow step, D9). After you
     deploy, run `imbi-api setup-permissions`. It adds `ticket:check` and
-    gives it to the Administrator, Developer, and Default roles. Give it
+    gives it only to the Administrator role, because a failed check can
+    roll back a deploy. Give it
     to the role of each service account or agent that reports checks, for
     example the one that watches the health of deploys. A failed check
     holds the promotions of its ticket. At the first start, Imbi adds the

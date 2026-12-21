@@ -842,7 +842,10 @@ check.
 
 To report a check, send
 `POST /organizations/{org}/tickets/{short_id}/checks`. You need
-`ticket:check`. An agent can use this route with its token. The ticket can
+`ticket:check`. Only the Administrator role has it by default, because a
+failed check can roll back a deploy. An operator gives it to the service
+accounts that report checks. An agent can use this route with its token
+if its owner has `ticket:check`. The ticket can
 be closed, so that a check after the deploy that closed it counts:
 
 | Field | What to enter |
