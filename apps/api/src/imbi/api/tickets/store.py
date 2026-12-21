@@ -498,6 +498,15 @@ _INITIATIVE: typing.LiteralString = (
     ' WHERE i.id = t.initiative_id) AS initiative'
 )
 
+#: The number of open tickets that depend on ticket ``t``.
+DEPENDENTS: typing.LiteralString = (
+    '(SELECT count(*) FROM tickets.ticket_dependencies AS d'
+    ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'
+    ' AND dt.id = d.dependent_ticket_id'
+    ' WHERE d.organization_id = t.organization_id'
+    " AND d.prerequisite_ticket_id = t.id AND dt.status <> 'closed')"
+)
+
 #: The open tickets that ``%(email)s`` owns or that are assigned to
 #: them as a person, with when each To do stage started for them (see
 #: :meth:`TicketStore.todo`).
@@ -534,12 +543,11 @@ _TODO: typing.LiteralString = (
     " AND e.payload->'from' IS DISTINCT FROM e.payload->'to'))))"
     ' AS assigned_since,'
     + _INITIATIVE
-    + ', (SELECT count(*) FROM tickets.ticket_dependencies AS d'
-    ' JOIN tickets.tickets AS dt ON dt.organization_id = d.organization_id'
-    ' AND dt.id = d.dependent_ticket_id'
-    ' WHERE d.organization_id = t.organization_id'
-    " AND d.prerequisite_ticket_id = t.id AND dt.status <> 'closed')"
-    ' AS dependents,' + _PR_URLS + ','
+    + ', '
+    + DEPENDENTS
+    + ' AS dependents,'
+    + _PR_URLS
+    + ','
     " ARRAY(SELECT json_build_object('id', tp.project_id,"
     " 'slug', tp.project_slug) FROM tickets.ticket_projects AS tp"
     ' WHERE tp.organization_id = t.organization_id'

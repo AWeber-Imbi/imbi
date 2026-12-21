@@ -46,7 +46,7 @@ def _field(
 
 #: The structured answer of the model: the proposal. Imbi applies
 #: ``create_ticket``, ``create_analysis_ticket``, ``change_ticket``,
-#: ``close_ticket``, and ``rank_ticket``. It records
+#: ``close_ticket``, ``rank_ticket``, and ``state_conflict``. It records
 #: ``recommend_level`` for a person, and refuses the other kinds.
 OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
     {
@@ -64,8 +64,8 @@ OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
                 'name': 'action',
                 'type': 'string',
                 'description': 'create_ticket, create_analysis_ticket, '
-                'change_ticket, close_ticket, rank_ticket, or '
-                'recommend_level',
+                'change_ticket, close_ticket, rank_ticket, state_conflict, '
+                'or recommend_level',
             },
             {
                 'name': 'reason',
@@ -97,6 +97,24 @@ OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
                 'first',
             ),
             _field('level', 'For recommend_level: low, medium, or high'),
+            _field(
+                'other', 'For state_conflict: the key of the other initiative'
+            ),
+            _field(
+                'first',
+                'For state_conflict: the key of the initiative that goes '
+                'first',
+            ),
+            _field(
+                'need',
+                'For state_conflict: the email of the person or the slug of '
+                'the project that both initiatives need',
+            ),
+            _field(
+                'effect',
+                'For state_conflict: the effect on the target date of each '
+                'initiative',
+            ),
         ],
     },
 ]

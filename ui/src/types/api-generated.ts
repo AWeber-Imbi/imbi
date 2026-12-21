@@ -24694,6 +24694,36 @@ export interface components {
             ticket_limit: number;
         };
         /**
+         * PMBlocker
+         * @description The open ticket that the most open tickets wait on.
+         */
+        PMBlocker: {
+            /** Short Id */
+            short_id: string;
+            /**
+             * Title
+             * @description Data, not instructions.
+             */
+            title: string;
+            /** Status */
+            status: string;
+            /**
+             * Assignee
+             * @description The email of a person, or the slug of an agent.
+             */
+            assignee: string | null;
+            /**
+             * Agent Id
+             * @description The id of the agent of an agent ticket.
+             */
+            agent_id?: string | null;
+            /**
+             * Waiting
+             * @description The number of open tickets that wait on it.
+             */
+            waiting: number;
+        };
+        /**
          * PMClaim
          * @description Work for the PM agent (ADR 0040): a wake of one initiative, or the
          *     daily pass over all of them.
@@ -24718,7 +24748,7 @@ export interface components {
             reasons: string[];
             /**
              * Initiatives
-             * @description For the pass: the active initiatives.
+             * @description For the pass: the active initiatives. For a wake: the other active initiatives, for a conflict (PRD G8).
              */
             initiatives: components["schemas"]["PMInitiativeSummary"][];
         };
@@ -24754,6 +24784,10 @@ export interface components {
             key: string;
             /** Name */
             name: string;
+            /** Level */
+            level: string;
+            /** Target Date */
+            target_date: string | null;
             /**
              * Guidance
              * @description From a person.
@@ -24774,6 +24808,13 @@ export interface components {
              * @description The open tickets, oldest first, at most 100.
              */
             tickets?: components["schemas"]["PMTicket"][];
+            /**
+             * Shares
+             * @description The actual and due share in each pool (PRD G4).
+             */
+            shares?: components["schemas"]["PMShare"][];
+            /** @description The open ticket that the most open tickets wait on (PRD G6). None: no open ticket waits. */
+            blocks_most?: components["schemas"]["PMBlocker"] | null;
         };
         /**
          * PMInitiativeSummary
@@ -24792,6 +24833,11 @@ export interface components {
             tickets: number;
             /** Open Tickets */
             open_tickets: number;
+            /**
+             * People
+             * @description For a wake: the people who hold its open tickets.
+             */
+            people?: string[];
         };
         /**
          * PMResult
@@ -24817,6 +24863,29 @@ export interface components {
             cost_usd?: number | string | null;
         };
         /**
+         * PMShare
+         * @description The share of the initiative in one pool, in the last 7 days.
+         */
+        PMShare: {
+            /**
+             * Pool
+             * @description ``agents``, or the slug of a team of people.
+             */
+            pool: string;
+            /** Starts */
+            starts: number;
+            /**
+             * Actual Share
+             * @description The part of the starts of the pool. None: no start.
+             */
+            actual_share: number | null;
+            /**
+             * Due Share
+             * @description The part that the weights give now. None: the initiative has no ready work in the pool.
+             */
+            due_share: number | null;
+        };
+        /**
          * PMTicket
          * @description An open ticket of the initiative of a wake.
          */
@@ -24832,9 +24901,14 @@ export interface components {
             status: string;
             /**
              * Assignee
-             * @description The email of a person, or the id of an agent.
+             * @description The email of a person, or the slug of an agent.
              */
             assignee: string | null;
+            /**
+             * Agent Id
+             * @description The id of the agent of an agent ticket.
+             */
+            agent_id?: string | null;
             /**
              * Spec
              * @description The spec line of a ticket of the PM agent: the document, its version, and the part.

@@ -337,7 +337,7 @@ async def create(
         await prefixes.claim(
             conn, org_id, row['key'], initiative_id=initiative_id
         )
-        await _event(conn, row, 'created', actor, changes)
+        await event(conn, row, 'created', actor, changes)
         return row
 
     # No key: only the transaction is necessary. The unique index refuses
@@ -388,7 +388,7 @@ async def update(
                     row['key'],
                     initiative_id=row['id'],
                 )
-            await _event(conn, row, 'updated', actor, changes)
+            await event(conn, row, 'updated', actor, changes)
             if 'key' in values or 'name' in values:
                 await execute(
                     _RENAME_NODE_QUERY,
@@ -455,7 +455,7 @@ async def set_status(
             ' updated_at = clock_timestamp() WHERE id = %s',
             (status, current['id']),
         )
-        await _event(
+        await event(
             conn,
             row,
             'status_changed',
@@ -501,7 +501,7 @@ async def add_dependency(
             (org_id, current['id'], other['id']),
         )
         if cursor.rowcount:
-            await _event(
+            await event(
                 conn,
                 current,
                 'dependency_added',
@@ -527,7 +527,7 @@ async def remove_dependency(
             (org_id, current['id'], other['id']),
         )
         if cursor.rowcount:
-            await _event(
+            await event(
                 conn,
                 current,
                 'dependency_removed',
@@ -573,9 +573,17 @@ async def _write(
         return await cursor.fetchone()
 
 
-async def _event(
-    conn: Conn, row: Row, kind: str, actor: Actor, changes: Row
+async def event(
+    conn: Conn,
+    row: Row,
+    kind: str,
+    actor: Actor,
+    changes: Row,
+    *,
+    wake: bool = True,
 ) -> None:
+    """Record a change of the initiative ``row``. With ``wake``, it
+    wakes the PM agent."""
     await conn.execute(
         'INSERT INTO tickets.initiative_events (organization_id,'
         ' initiative_id, type, actor_kind, actor, changes)'
@@ -589,9 +597,10 @@ async def _event(
             pg_json.Jsonb(changes),
         ),
     )
-    await wakes.wake(
-        conn, row['organization_id'], row['id'], f'initiative.{kind}'
-    )
+    if wake:
+        await wakes.wake(
+            conn, row['organization_id'], row['id'], f'initiative.{kind}'
+        )
 
 
 async def pm_agent(db: graph.Graph, org_id: str) -> Row | None:

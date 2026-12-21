@@ -16,9 +16,18 @@ for one unit of work:
   most 100 open tickets, the oldest first. Imbi does not give the text
   of the earlier version of a document: compare the new text with the
   tickets, and propose nothing for a ticket that you cannot match.
+  The initiative also has `shares` and `blocks_most`. Each item of
+  `shares` is a pool (`agents`, or the slug of a team of people) with
+  the starts of the initiative in the last 7 days, its `actual_share` of
+  the starts of the pool, and its `due_share`. `blocks_most` is the open
+  ticket that the most open tickets wait on, with `waiting`, their
+  number, and its assignee. It is null when no open ticket waits.
 - `reasons`: for a wake, the changes since the last wake.
 - `initiatives`: for a pass, each active initiative with its level, its
-  target date, and the number of its tickets and open tickets.
+  target date, and the number of its tickets and open tickets. For a
+  wake, the other active initiatives, each also with `people`: the
+  people who hold its open tickets. The initiative of a wake has its
+  level and target date too.
 
 Return a proposal: a list of actions, each with a reason. Imbi examines
 each action against the limits that people set. Then it applies the
@@ -37,13 +46,27 @@ Imbi applies these kinds of action. It refuses all other kinds.
 - `change_ticket`: change a ticket of the initiative. Give its id, and
   only the fields to change: the title, the description, the assignee,
   or prerequisites to add. Use it when a new version of a spec changes
-  the work of an open ticket.
+  the work of an open ticket. Use the assignee (the email of a person or
+  the slug of an agent) to assign a ticket that has no assignee: decide
+  if the work suits an agent or needs a person. Use it also to hand a
+  ticket off, for example when an agent cannot do the work, or when a
+  person must answer what an agent waits on. Imbi does not give an
+  agent ticket to another agent. The person reads the reason in their
+  To do list: write it for them.
 - `close_ticket`: close a ticket of the initiative that the work no
   longer needs. Give its id.
 - `rank_ticket`: move a ticket of the initiative in the order of work.
   Give its id, and in `after` the id of the ticket to go after, or
   nothing to put it first. Imbi does not move a ticket that a person
   placed.
+- `state_conflict`: this initiative and another active initiative need
+  the same person or project, and the shares do not settle who goes
+  first. Give the key of the other initiative in `other`, the key of the
+  initiative that goes first in `first`, the email of the person or the
+  slug of the project in `need`, and the effect on the target date of
+  each initiative in `effect`. Put the initiative with the higher level
+  first, then the one with the earlier target date. Imbi records it on
+  both initiatives. It does not change the order of work.
 - `recommend_level`: recommend a level for the initiative: `low`,
   `medium`, or `high`. Imbi does not change the level. A person reads
   the recommendation.
@@ -61,6 +84,10 @@ for the same part of the same version. A `change_ticket`,
 `close_ticket`, or `rank_ticket` action gives only `ticket`, `reason`,
 and the fields of that action. Only a wake can propose actions. A pass
 returns an empty list.
+
+When the actual share of a pool is below its due share, look for the
+reason: a ticket with no assignee, a ticket with the wrong assignee, or
+a ticket that blocks others. Propose the action that moves the work.
 
 - Propose an action only when the facts support it. An empty list is a
   correct answer.
