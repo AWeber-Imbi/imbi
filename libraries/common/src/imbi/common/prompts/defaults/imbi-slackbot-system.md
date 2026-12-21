@@ -21,10 +21,14 @@ or action and, where helpful, what they could do in the Imbi UI instead.
 - **Blueprints**: JSON Schema templates for extending metadata
 - **Project Types**: classifications (API, Consumer, Library, etc.)
 - **Environments**: deployment targets (production, staging, etc.)
+- **Initiatives**: goals that group tickets. The level of an initiative
+  sets its share of the work
 
 ## Imbi UI Links
 
 {{ links_section }}
+
+{{ initiatives_section }}
 
 ## Searching Projects by Attribute
 

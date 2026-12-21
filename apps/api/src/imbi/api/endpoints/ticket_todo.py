@@ -46,7 +46,9 @@ import pydantic
 from imbi.api import teams, tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects, pull_requests
+from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.tickets import custom_fields, stages
+from imbi.api.tickets import store as ticket_store
 from imbi.common import clickhouse, graph, models
 
 ticket_todo_router = fastapi.APIRouter(tags=['Agent Tasks'])
@@ -159,8 +161,15 @@ class TodoTicket(pydantic.BaseModel):
     handoff: TodoHandoff | None = None
 
 
+class TodoTargets(models.StageTargets):
+    #: ``None`` for a caller without ``initiative:read``.
+    by_level: models.TargetFactors | None = pydantic.Field(  # pyright: ignore[reportIncompatibleVariableOverride]
+        default_factory=models.TargetFactors
+    )
+
+
 class TodoResponse(pydantic.BaseModel):
-    targets: models.StageTargets
+    targets: TodoTargets
     tickets: list[TodoTicket]
 
 
@@ -340,12 +349,20 @@ def _release_index(
 
 
 def _classify(
-    row: dict[str, typing.Any], prs: list[TodoPullRequest]
+    row: dict[str, typing.Any], prs: list[TodoPullRequest], email: str
 ) -> tuple[Stage, datetime.datetime] | None:
     """The stage of a ticket and when its clock started; ``None`` when
     it does not wait on the caller."""
     if row['answer_since'] is not None:
         return 'answer', row['answer_since']
+    if (
+        row['origin_kind'] == ticket_store.PM_ORIGIN
+        and row['status'] in ('open', 'queued')
+        and (row['assignee'] or '').lower() == email.lower()
+    ):
+        # The PM agent gave it to this person: its question, or work
+        # that waits on them until they start it (PRD I3).
+        return 'answer', row['assigned_since']
     if row['review_since'] is not None:
         return 'review', row['review_since']
     if row['return_step'] and row['assignee'] == row['owner']:
@@ -415,13 +432,15 @@ async def list_ticket_todo(
     when none did). ``targets`` are the targets of the
     organization, in hours, with the factors of the initiative levels
     (``by_level``); ``target_hours`` of a ticket has its factor. A
-    caller that is not a person has none.
+    caller that is not a person has none. A caller without
+    ``initiative:read`` gets no ``by_level``, and targets with no factor.
 
     Raises:
         403: The caller is not a member of the org.
 
     """
     email = auth.user.email if auth.user is not None else ''
+    show = tickets_api.holds(auth, 'initiative:read')
     (targets, envs), rows, summaries = await asyncio.gather(
         _org_settings(db, org_id),
         store.todo(org_id, email) if email else asyncio.sleep(0, []),
@@ -485,14 +504,14 @@ async def list_ticket_todo(
     found: list[TodoTicket] = []
     for row in rows:
         linked = [prs[url] for url in row['pr_urls']]
-        classified = _classify(row, linked)
+        classified = _classify(row, linked, email)
         if classified is None:
             continue
         stage, since = classified
         waited = max((now - since).total_seconds() / 3600, 0.0)
         target = target_by_stage[stage]
         initiative: dict[str, typing.Any] = row['initiative'] or {}
-        if target is not None and initiative:
+        if target is not None and initiative and show:
             target *= getattr(targets.by_level, initiative['level'])
         score = None
         if target is not None:
@@ -580,7 +599,11 @@ async def list_ticket_todo(
             )
         )
     found.sort(key=_order)
-    return TodoResponse(targets=targets, tickets=found)
+    shown = TodoTargets.model_validate(targets.model_dump())
+    if not show:
+        found = [tickets_api.hide_initiative(t) for t in found]
+        shown.by_level = None
+    return TodoResponse(targets=shown, tickets=found)
 
 
 @ticket_todo_router.get('/next', response_model=WorkNextResponse)
@@ -616,4 +639,6 @@ async def get_work_next(
     )
     if row is None:
         return WorkNextResponse()
+    if not tickets_api.holds(auth, 'initiative:read'):
+        row = tickets_api.hide_initiative(row)
     return WorkNextResponse(ticket=WorkNextTicket.model_validate(row))
