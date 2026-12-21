@@ -182,9 +182,10 @@ async def seed_internal_services(
 
     """
     env = os.environ if environ is None else environ
-    # Check every optional role before any write. A failure after an
-    # earlier service got a generated credential would keep that
-    # credential but lose its secret, and a retry reports it unchanged.
+    # Check every optional role and credential pair before any write. A
+    # failure after an earlier service got a generated credential would
+    # keep that credential but lose its secret, and a retry reports it
+    # unchanged.
     skipped: set[str] = set()
     for service in INTERNAL_SERVICES:
         await _refuse_org_account(db, service)
@@ -204,6 +205,8 @@ async def seed_internal_services(
                 service.role_slug,
             )
             skipped.add(service.slug)
+        elif service.credential == 'client_credential':
+            _refuse_half_credential(service, env)
     results: list[SeededService] = []
     for service in INTERNAL_SERVICES:
         if service.slug in skipped:
@@ -320,6 +323,26 @@ async def _ensure_membership(
         )
 
 
+def _refuse_half_credential(
+    service: InternalService, env: typing.Mapping[str, str]
+) -> None:
+    """Refuse a supplied client id without its secret, or the reverse."""
+    id_var = service.client_id_var
+    client_id = env.get(id_var) if id_var else None
+    secret = env.get(service.secret_var)
+    if bool(client_id) != bool(secret):
+        present, missing = (
+            (id_var, service.secret_var)
+            if client_id
+            else (service.secret_var, id_var)
+        )
+        raise SeedError(
+            f'{present} is set but {missing} is not: a client credential '
+            f'for {service.slug!r} needs both halves. Set {missing}, or '
+            f'unset {present} to have one generated.'
+        )
+
+
 async def _ensure_client_credential(
     db: graph.Graph,
     service: InternalService,
@@ -335,23 +358,13 @@ async def _ensure_client_credential(
     credential instead would start the service with one that
     authenticates nobody.
     """
+    _refuse_half_credential(service, env)
     id_var = service.client_id_var
     client_id = env.get(id_var) if id_var else None
     secret = env.get(service.secret_var)
     if client_id and secret:
         await _write_client_credential(db, service, client_id, secret)
         return 'supplied', {}
-    if client_id or secret:
-        present, missing = (
-            (id_var, service.secret_var)
-            if client_id
-            else (service.secret_var, id_var)
-        )
-        raise SeedError(
-            f'{present} is set but {missing} is not: a client credential '
-            f'for {service.slug!r} needs both halves. Set {missing}, or '
-            f'unset {present} to have one generated.'
-        )
     if await _has_credential(db, service.slug, 'ClientCredential'):
         return 'unchanged', {}
     client_id = f'cc_{secrets.token_urlsafe(16)}'

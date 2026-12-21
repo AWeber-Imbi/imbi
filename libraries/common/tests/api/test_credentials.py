@@ -47,12 +47,21 @@ class ClientCredentialsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(creds.responded_at)
 
     async def test_concurrent_callers_make_one_request(self) -> None:
-        self.responses = [
-            httpx.Response(200, json={'access_token': 'a', 'expires_in': 900})
-        ]
-        async with self.client() as client:
+        release = asyncio.Event()
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            self.sent.append(request)
+            # Keep the request open until every caller has started.
+            await release.wait()
+            return httpx.Response(200, json={'access_token': 'a'})
+
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
             creds = self.make(client)
-            tokens = await asyncio.gather(*(creds.token() for _ in range(5)))
+            calls = asyncio.gather(*(creds.token() for _ in range(5)))
+            await asyncio.sleep(0)
+            release.set()
+            tokens = await calls
         self.assertEqual(tokens, ['a'] * 5)
         self.assertEqual(len(self.sent), 1)
 

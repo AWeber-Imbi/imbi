@@ -205,6 +205,19 @@ class InternalServiceSeedTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.issued('CREATE (n:'), [])
         self.assertEqual(db.issued('MERGE (s)-[m:MEMBER_OF]->(o)'), [])
 
+    async def test_half_a_credential_fails_before_any_write(self) -> None:
+        """No credential is generated when a later pair is half set."""
+        db = FakeGraph({'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}]})
+
+        with self.assertRaises(internal_services.SeedError) as ctx:
+            await internal_services.seed_internal_services(
+                db, 'aweber', {'IMBI_WORKFLOWS_SA_CLIENT_ID': 'cc_a'}
+            )
+
+        self.assertIn('IMBI_WORKFLOWS_SA_CLIENT_SECRET', str(ctx.exception))
+        self.assertEqual(db.created, [])
+        self.assertEqual(db.issued('CREATE (n:'), [])
+
     async def test_existing_account_is_not_recreated(self) -> None:
         """An account already present is not written again."""
         db = FakeGraph({'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}]})

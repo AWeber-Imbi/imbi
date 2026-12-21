@@ -62,6 +62,9 @@ for the other Imbi services:
    When `IMBI_PM_SA_CLIENT_ID` and `IMBI_PM_SA_CLIENT_SECRET` are set, the
    credential gets those values. Otherwise the command makes a credential
    and prints it one time: give it to `imbi-pm`.
+   With Helm, set the two variables for this command to the values of
+   `pm.serviceAccount.clientId` and `clientSecret`, or set these values
+   to the printed credential.
 2. The account is a member of the organization of the setup only. A
    platform administrator makes it a member of each other organization
    that uses the PM agent, with the `imbi-pm` role. Then turn on the PM

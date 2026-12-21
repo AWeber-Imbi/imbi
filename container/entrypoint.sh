@@ -465,9 +465,17 @@ provision_internal_credentials() {
     # for them, and a credential minted above then fails the whole seed.
     # Drop those credentials and seed again: only these services stay
     # off, not the others. Without its credential the assistant stays off,
-    # and the Slack bot and imbi-pm do not start.
-    if [ "$minted_assistant" = 1 ] || [ "$minted_slackbot" = 1 ] || \
-       [ "$minted_pm" = 1 ]; then
+    # and the Slack bot and imbi-pm do not start. imbi-pm is the newest,
+    # so drop it alone first: the others stay on when only it has no role.
+    if [ "$minted_pm" = 1 ]; then
+        unset IMBI_PM_SA_CLIENT_ID IMBI_PM_SA_CLIENT_SECRET
+        minted_pm=0
+        echo "WARNING: imbi-pm disabled: could not seed its service account; run 'imbi-api setup' first" >&2
+        if imbi-api setup-service-accounts; then
+            return 0
+        fi
+    fi
+    if [ "$minted_assistant" = 1 ] || [ "$minted_slackbot" = 1 ]; then
         if [ "$minted_assistant" = 1 ]; then
             unset IMBI_ASSISTANT_API_TOKEN
             minted_assistant=0
@@ -477,11 +485,6 @@ provision_internal_credentials() {
             unset IMBI_SLACKBOT_API_TOKEN
             minted_slackbot=0
             echo "WARNING: imbi-slackbot disabled: could not seed its service account; run 'imbi-api setup' first" >&2
-        fi
-        if [ "$minted_pm" = 1 ]; then
-            unset IMBI_PM_SA_CLIENT_ID IMBI_PM_SA_CLIENT_SECRET
-            minted_pm=0
-            echo "WARNING: imbi-pm disabled: could not seed its service account; run 'imbi-api setup' first" >&2
         fi
         if imbi-api setup-service-accounts; then
             return 0

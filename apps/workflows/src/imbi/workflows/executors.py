@@ -260,8 +260,14 @@ class Api:
             ) from e
         finally:
             # A token response ends an outage too; a kept token does not.
-            if self.credentials.responded_at != before:
-                self.answered_at = self.credentials.responded_at
+            # A wait for the lock must not replace a later response.
+            responded = self.credentials.responded_at
+            if (
+                responded
+                and responded != before
+                and (not self.answered_at or responded > self.answered_at)
+            ):
+                self.answered_at = responded
 
     async def request(  # noqa: PLR0913
         self,
