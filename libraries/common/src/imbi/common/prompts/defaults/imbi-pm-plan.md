@@ -19,11 +19,15 @@ for one unit of work:
   tickets, and propose nothing for a ticket that you cannot match.
   The initiative also has `shares` and `blocks_most`. Each item of
   `shares` is a pool (`agents`; `team:` and the slug of a team of
-  people; or `people` for person tickets with no team) with the starts of the initiative in the last 7 days, its
-  `actual_share` of the starts of the pool, and its `due_share`.
-  `blocks_most` is the open ticket that the most open tickets wait on,
-  with `waiting`, their number, its assignee, and `analysis`. It is
-  null when no open ticket waits.
+  people; or `people` for person tickets with no team) with the starts
+  of the initiative in the last 7 days, its `actual_share` of the
+  starts of the pool, and its `due_share`. `blocks_most` is the open
+  ticket that the most open tickets wait on, with `waiting`, their
+  number, its assignee, and `analysis`. It is null when no open ticket
+  waits.
+  When the initiative has a target, `coverage` gives the number of the
+  projects that it covers, the number that are done, and the slugs of
+  at most 100 covered projects with no ticket yet.
 - `reasons`: for a wake, the changes since the last wake.
 - `initiatives`: for a pass, each active initiative with its level, its
   target date, and the number of its tickets and open tickets. For a
