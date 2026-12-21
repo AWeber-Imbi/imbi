@@ -223,6 +223,15 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     the `imbi-pm/plan` prompt that exists. Add a version from
     `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
     the prompt CMS, or the model does not know the new actions.
+20. Agent requests on tickets of an initiative can follow its approval
+    setting (PRD H10). At the first start, Imbi adds the column `answerer`
+    to `tickets.requests` and the column `agents_answer_requests` to
+    `tickets.initiatives`. The setting is off on each initiative, so
+    requests go where they went before. When you turn it on for an
+    initiative with no approver, Imbi approves each approval request at
+    once, and the PM agent answers each question. Add a new version of the
+    `imbi-pm/plan` prompt again, as in item 19, for the `answer_request`
+    action.
 
 ## 2.87.0
 

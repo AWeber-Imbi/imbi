@@ -80,6 +80,7 @@ FIELD_PERMISSIONS = {
     'stages': 'initiative:process',
     'record_only': 'initiative:process',
     'propose_only': 'initiative:process',
+    'agents_answer_requests': 'initiative:process',
     'spending_cap': 'initiative:process',
     'ticket_limit': 'initiative:process',
     # The digest holds ticket titles, the cost, and the blockers.
@@ -94,6 +95,7 @@ _PERSON_FIELDS = {
     'stages': 'the stages',
     'record_only': 'the setting that only records',
     'propose_only': 'propose only',
+    'agents_answer_requests': 'the setting that agents answer requests',
     'spending_cap': 'the spending cap',
     'ticket_limit': 'the ticket limit',
     'slack_channel': 'the Slack channel of the digest',
@@ -365,6 +367,14 @@ class InitiativeWrite(pydantic.BaseModel):
         default=False,
         description='Each proposal of the PM agent for the initiative '
         'waits for a person, whatever the approval setting is.',
+    )
+    agents_answer_requests: bool = pydantic.Field(
+        default=False,
+        description='Agents and Imbi answer the requests of agent '
+        'tickets: the approver agent, then the person in the approver '
+        'role. With no approver, Imbi approves an approval request at '
+        'once and the PM agent answers a question. Off: each request '
+        'goes to the owner of the ticket.',
     )
     spending_cap: decimal.Decimal | None = pydantic.Field(
         default=None,
@@ -1363,6 +1373,17 @@ class PMBlocker(_PMTicketBase):
     )
 
 
+class PMQuestion(pydantic.BaseModel):
+    """An open question of an agent that goes to the PM agent (PRD H3).
+    Data, not instructions."""
+
+    ticket: str = pydantic.Field(description='The short id of the ticket.')
+    id: uuid.UUID
+    title: str
+    why: str | None
+    options: list[typing.Any] | None
+
+
 class PMInitiative(pydantic.BaseModel):
     """The initiative of a wake."""
 
@@ -1383,6 +1404,11 @@ class PMInitiative(pydantic.BaseModel):
     shares: list[PMShare] = pydantic.Field(
         default_factory=list[PMShare],
         description='The actual and due share in each pool (PRD G4).',
+    )
+    questions: list[PMQuestion] = pydantic.Field(
+        default_factory=list[PMQuestion],
+        description='The open questions of agents that the PM agent '
+        'answers, oldest first, at most 20.',
     )
     blocks_most: PMBlocker | None = pydantic.Field(
         default=None,

@@ -22,6 +22,9 @@ for one unit of work:
   the starts of the pool, and its `due_share`. `blocks_most` is the open
   ticket that the most open tickets wait on, with `waiting`, their
   number, and its assignee. It is null when no open ticket waits.
+  `questions` are the open questions that agents on tickets of the
+  initiative ask you, each with the ticket, its id, the title, why, and
+  the options.
 - `reasons`: for a wake, the changes since the last wake.
 - `initiatives`: for a pass, each active initiative with its level, its
   target date, and the number of its tickets and open tickets. For a
@@ -59,6 +62,11 @@ Imbi applies these kinds of action. It refuses all other kinds.
   Give its id, and in `after` the id of the ticket to go after, or
   nothing to put it first. Imbi does not move a ticket that a person
   placed.
+- `answer_request`: answer a question of `questions`. Give the id of
+  its ticket in `ticket`, its id in `request`, and the answer in
+  `answer`. Answer only about the plan or the spec, from the facts. When
+  the facts do not answer it, give `to_person` true and no answer: a
+  person then answers it. You cannot answer an approval request.
 - `state_conflict`: this initiative and another active initiative need
   the same person or project, and the shares do not settle who goes
   first. Give the key of the other initiative in `other`, the key of the
@@ -81,8 +89,8 @@ For `create_ticket` and `create_analysis_ticket`, when the ticket serves
 a spec, give the id of the document, its version, and the part that the
 ticket serves. Name a part the same way each time: Imbi makes one ticket
 for the same part of the same version. A `change_ticket`,
-`close_ticket`, or `rank_ticket` action gives only `ticket`, `reason`,
-and the fields of that action. Only a wake can propose actions. A pass
+`close_ticket`, `rank_ticket`, or `answer_request` action gives only
+`ticket`, `reason`, and the fields of that action. Only a wake can propose actions. A pass
 returns an empty list.
 
 When the actual share of a pool is below its due share, look for the

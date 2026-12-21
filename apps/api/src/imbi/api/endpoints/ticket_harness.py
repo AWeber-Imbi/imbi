@@ -41,7 +41,7 @@ import jsonschema
 import orjson
 import pydantic
 
-from imbi.api import harness, scoring, tickets
+from imbi.api import agent_requests, harness, scoring, tickets
 from imbi.api.auth import autonomous
 from imbi.api.endpoints import tickets as tasks_api
 from imbi.api.harness import auth as harness_auth
@@ -1035,7 +1035,11 @@ async def open_agent_task_request(
 
     """
     tasks_api.check_payload_size('The request', data.model_dump(mode='json'))
+    answerer = await agent_requests.route(db, store, task, data.kind)
+    kind, who = answerer or (None, None)
     sla, escalation = await _request_routing(db, org_slug, task)
+    if not agent_requests.for_person(answerer):
+        sla = None  # no person waits, so no team channel
     try:
         row, request, created = await store.open_request(
             org_id,
@@ -1052,14 +1056,21 @@ async def open_agent_task_request(
                 request_key=data.request_key,
                 escalate_after=sla,
                 escalation=escalation if sla else None,
+                # Imbi approves for nobody below: it is not stored.
+                answerer_kind=None if kind == 'nobody' else kind,
+                answerer=who,
             ),
             _agent_actor(task),
         )
     except _STORE_ERRORS as err:
         raise _translate(err, task['short_id']) from err
-    if created:
+    if created and agent_requests.for_person(answerer):
         await announce.publish(
             valkey_client, announce.entry(row, request, escalation)
+        )
+    elif created and answerer is not None:
+        row = await agent_requests.after_open(
+            db, store, org_slug, row, request, answerer
         )
     else:
         response.status_code = 200

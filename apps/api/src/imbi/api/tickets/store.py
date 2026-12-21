@@ -314,6 +314,11 @@ ActorKind = typing.Literal['human', 'agent', 'subagent', 'system']
 Channel = typing.Literal['web', 'slack', 'mcp', 'api', 'harness']
 Outcome = agent_step.Outcome
 AssigneeKind = typing.Literal['agent', 'person']
+#: Who answers a request: see :attr:`NewRequest.answerer_kind`.
+AnswererKind = typing.Literal['agent', 'person', 'pm']
+#: The origin kind of the ticket of an agent approver: its close
+#: answers the request (see :mod:`imbi.api.agent_requests`).
+REQUEST_ANSWER = 'request_answer'
 #: What the agent of an active ticket does now: ``working``,
 #: ``subagent`` (waits on an open child ticket), ``approval`` or
 #: ``person`` (waits on an open request), or ``stalled`` (running with
@@ -364,22 +369,52 @@ PersonOutcome = typing.Literal[
 #: The outcomes that release the dependents of a gating prerequisite.
 DONE_OUTCOMES: tuple[Outcome, ...] = ('done_acted', 'done_nothing_to_act_on')
 
+#: Request ``r`` is open and has not expired.
+_OPEN: typing.LiteralString = (
+    "r.status = 'open' AND (r.expires_at IS NULL OR r.expires_at > NOW())"
+)
+
+#: The person who answers request ``r`` of ticket ``t`` is
+#: ``%(email)s``: the person of its route, else the owner. An agent or
+#: the PM agent answers the others (PRD H10).
+_ANSWERS: typing.LiteralString = (
+    "CASE WHEN r.answerer_kind = 'person' THEN lower(r.answerer)"
+    ' WHEN r.answerer_kind IS NULL THEN lower(t.owner) END = %(email)s'
+)
+
 #: The open requests of the task ``t`` that a person can still resolve.
 #: A task that is not closed and has one waits on a person (O1), also
 #: when it is paused (Reply and hold).
 _OPEN_REQUESTS = sql.SQL(
-    'FROM tickets.requests AS r WHERE r.ticket_id = t.id'
-    " AND r.status = 'open'"
-    ' AND (r.expires_at IS NULL OR r.expires_at > NOW())'
+    'FROM tickets.requests AS r WHERE r.ticket_id = t.id AND '
+    + _OPEN
+    + " AND (r.answerer_kind IS NULL OR r.answerer_kind = 'person')"
 )
 
-#: The open requests on the open tickets of ``%(email)s``.
+#: The ids of the open requests that ``%(email)s`` answers, as two
+#: branches, so that each one uses its index: the owner of the ticket,
+#: and the person of the route.
+_MY_REQUESTS: typing.LiteralString = (
+    'SELECT o.id FROM tickets.requests AS o'
+    ' JOIN tickets.tickets AS ot ON ot.id = o.ticket_id'
+    ' WHERE ot.organization_id = %(org)s AND lower(ot.owner) = %(email)s'
+    " AND ot.status <> 'closed' AND o.status = 'open'"
+    ' AND o.answerer_kind IS NULL'
+    ' UNION ALL SELECT p.id FROM tickets.requests AS p'
+    " WHERE p.answerer_kind = 'person' AND lower(p.answerer) = %(email)s"
+    " AND p.status = 'open'"
+)
+
+#: The open requests on the open tickets that ``%(email)s`` answers.
 _WAITING_REQUESTS: typing.LiteralString = (
     ' FROM tickets.requests AS r'
     ' JOIN tickets.tickets AS t ON t.id = r.ticket_id'
-    ' WHERE t.organization_id = %(org)s AND lower(t.owner) = %(email)s'
-    " AND t.status <> 'closed' AND NOT t.hidden AND r.status = 'open'"
-    ' AND (r.expires_at IS NULL OR r.expires_at > NOW())'
+    ' WHERE t.organization_id = %(org)s'
+    " AND t.status <> 'closed' AND NOT t.hidden AND "
+    + _OPEN
+    + ' AND r.id IN ('
+    + _MY_REQUESTS
+    + ')'
 )
 
 #: The open person tickets assigned to ``%(email)s``.
@@ -554,13 +589,13 @@ _TODO: typing.LiteralString = (
     ' AND tp.ticket_id = t.id ORDER BY tp.added_at, tp.project_id)'
     ' AS projects'
     ' FROM tickets.tickets AS t'
-    # The oldest open request, on a ticket that the caller owns.
+    # The oldest open request that goes to the caller.
     ' LEFT JOIN LATERAL (SELECT r.id, r.title, r.opened_at'
-    ' FROM tickets.requests AS r WHERE r.ticket_id = t.id'
-    " AND r.status = 'open'"
-    ' AND (r.expires_at IS NULL OR r.expires_at > NOW())'
-    ' AND lower(t.owner) = %(email)s'
-    ' ORDER BY r.opened_at, r.id LIMIT 1) AS r ON TRUE'
+    ' FROM tickets.requests AS r WHERE r.ticket_id = t.id AND '
+    + _OPEN
+    + ' AND '
+    + _ANSWERS
+    + ' ORDER BY r.opened_at, r.id LIMIT 1) AS r ON TRUE'
     # The newest event that gave the ticket to the caller, for its note:
     # a change of owner while they own it, or of assignee while it is
     # with them. A note to the holder (the same from and to) counts
@@ -579,8 +614,17 @@ _TODO: typing.LiteralString = (
     ' ORDER BY e.seq DESC LIMIT 1) AS h ON TRUE'
     ' WHERE t.organization_id = %(org)s'
     " AND t.status <> 'closed' AND NOT t.hidden"
-    ' AND (lower(t.owner) = %(email)s'
-    " OR (t.assignee_kind = 'person' AND lower(t.assignee) = %(email)s))"
+    # Three branches, so that each one uses its index.
+    ' AND t.id IN (SELECT o.id FROM tickets.tickets AS o'
+    ' WHERE o.organization_id = %(org)s AND lower(o.owner) = %(email)s'
+    " AND o.status <> 'closed'"
+    ' UNION ALL SELECT a.id FROM tickets.tickets AS a'
+    " WHERE a.organization_id = %(org)s AND a.assignee_kind = 'person'"
+    " AND lower(a.assignee) = %(email)s AND a.status <> 'closed'"
+    # A request that goes to the caller by the approval setting.
+    ' UNION ALL SELECT r.ticket_id FROM tickets.requests AS r'
+    " WHERE r.answerer_kind = 'person' AND lower(r.answerer) = %(email)s"
+    ' AND ' + _OPEN + ')'
 )
 
 
@@ -1048,6 +1092,12 @@ class RequestNotOpen(ValueError):
         self.request = request
 
 
+class NotAnswerer(ValueError):
+    """The caller cannot answer the request: it is not the agent or
+    the PM agent that the request goes to, or it is the agent that did
+    the work of the ticket (PRD H3, H11)."""
+
+
 class DigestMismatch(ValueError):
     """The approved digests are not the digests of the request (I3)."""
 
@@ -1164,6 +1214,11 @@ class Actor:
     #: ``False``: the change does not wake the PM agent, because a
     #: proposal of the PM agent made it (ADR 0040).
     wakes_pm: bool = True
+
+
+#: The actor of Imbi when it approves a request that has no approver
+#: (PRD H10).
+IMBI = Actor('system', 'imbi', 'api')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1344,6 +1399,11 @@ class NewRequest:
     escalate_after: datetime.timedelta | None = None
     #: What the sweeper needs to post the request to the channel.
     escalation: Row | None = None
+    #: Who answers the request (PRD H10): ``person`` (``answerer`` is
+    #: the email), ``agent`` (the agent id), or ``pm`` (the PM agent).
+    #: ``None``: the person on the ticket.
+    answerer_kind: AnswererKind | None = None
+    answerer: str | None = None
 
 
 #: The status of a resolved request, by kind: feedback is answered,
@@ -5039,9 +5099,9 @@ class TicketStore:
                 'INSERT INTO tickets.requests (id, ticket_id,'
                 ' session_id, kind, title, why, options, artifacts,'
                 ' artifact_digests, expires_at, request_key,'
-                ' escalate_at, escalation)'
+                ' escalate_at, escalation, answerer_kind, answerer)'
                 ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
-                ' NOW() + %s::interval, %s)'
+                ' NOW() + %s::interval, %s, %s, %s)'
                 ' RETURNING *',
                 (
                     uuid.uuid4(),
@@ -5058,6 +5118,8 @@ class TicketStore:
                     # NOW() + NULL is NULL: no escalation.
                     request.escalate_after,
                     _jsonb(request.escalation),
+                    request.answerer_kind,
+                    request.answerer,
                 ),
             )
             if row is None:  # pragma: no cover - RETURNING yields a row
@@ -5077,6 +5139,8 @@ class TicketStore:
                         if request.expires_at is None
                         else request.expires_at.isoformat()
                     ),
+                    'answerer_kind': request.answerer_kind,
+                    'answerer': request.answerer,
                 },
                 actor,
                 session_id=request.session_id,
@@ -5142,6 +5206,8 @@ class TicketStore:
                 request['expires_at'] <= now
             ):
                 raise RequestNotOpen(request)
+            if not await _may_answer(write.conn, task, request, actor):
+                raise NotAnswerer(str(request_id))
             if resolution.status not in _RESOLVED_STATUSES[request['kind']]:
                 raise ResolutionInvalid(
                     f'a {request["kind"]} request cannot be '
@@ -5189,6 +5255,59 @@ class TicketStore:
             )
             await _unblock(write, 'request_resolved', actor)
         return write.task, request, True
+
+    async def request_to_person(
+        self,
+        organization_id: str,
+        short_id: str,
+        request_id: uuid.UUID,
+        actor: Actor,
+        *,
+        only_from: AnswererKind,
+    ) -> bool:
+        """Give an open request that goes to ``only_from`` to the person
+        in the approver role of the initiative, else to the person on
+        the ticket, with ``request.rerouted``. Return whether it
+        changed."""
+        async with self._write(organization_id, short_id) as write:
+            person = None
+            if write.task['initiative_id'] is not None:
+                found = await _fetch_one(
+                    write.conn,
+                    'SELECT approval, roles FROM tickets.initiatives'
+                    ' WHERE organization_id = %s AND id = %s',
+                    (organization_id, write.task['initiative_id']),
+                )
+                if found is not None:
+                    person = role_person(found['approval'], found['roles'])
+            kind = None if person is None else 'person'
+            cursor = await write.conn.execute(
+                'UPDATE tickets.requests'
+                ' SET answerer_kind = %s, answerer = %s'
+                " WHERE id = %s AND ticket_id = %s AND status = 'open'"
+                ' AND answerer_kind = %s RETURNING id',
+                (kind, person, request_id, write.task['id'], only_from),
+            )
+            if await cursor.fetchone() is None:
+                return False
+            await write.event(
+                'request.rerouted',
+                {
+                    'request_id': str(request_id),
+                    'answerer_kind': kind,
+                    'answerer': person,
+                },
+                actor,
+            )
+        return True
+
+    async def request_approver(
+        self, task: Row, approval: Row, roles: Row
+    ) -> HandOff | None:
+        """Who answers a request of the agent of ``task`` by the
+        approval setting ``approval``; see :func:`approver`."""
+        async with self._pool.connection() as conn:
+            return await approver(conn, task, approval, roles)
 
     async def report_usage(
         self,
@@ -7151,6 +7270,35 @@ def _approves(task: Row, process: Row, at: int, email: str | None) -> bool:
     return bool(held and email) and str(held).lower() == str(email).lower()
 
 
+async def _may_answer(
+    conn: Conn, task: Row, request: Row, actor: Actor
+) -> bool:
+    """Whether ``actor`` can answer the request. A person can: the
+    route checks ``ticket:resolve``. An agent can only answer a request
+    that goes to it, and never one of a ticket that it worked, so it
+    cannot answer its own request (PRD H11). The PM agent answers only
+    a question that goes to it (PRD H3). Imbi approves only an approval
+    with no approver (PRD H10)."""
+    kind = request['answerer_kind']
+    if actor.kind == 'human':
+        return True
+    if actor.kind == 'agent':
+        # Again at the answer: the agent can have worked the ticket
+        # since the route.
+        return bool(
+            actor.id
+            and kind == 'agent'
+            and request['answerer'] == actor.id
+            and actor.id != task['agent_id']
+            and not await _worked(conn, task, actor.id)
+        )
+    if actor == IMBI:
+        return kind is None and request['kind'] == 'approval'
+    return actor.kind == 'system' and (
+        kind == 'pm' and request['kind'] == 'feedback'
+    )
+
+
 async def _agent_nos(conn: Conn, task: Row, stage: str) -> int:
     """How many times an agent said no at the gate ``stage``."""
     cursor = await conn.execute(
@@ -7196,17 +7344,36 @@ async def _approver(
     on. An agent cannot approve its own work. The owner gets the ticket
     when there is no role to pass it to. Nobody gets it when nobody holds
     the role: the gate waits."""
-    task, approver = write.task, process['stages'][at]['approver']
+    gate = process['stages'][at]['approver']
+    if person:
+        gate = {**gate, 'agent': None}
+    return await approver(
+        write.conn, write.task, gate, process['roles']
+    ) or HandOff('person', owners.owner_person(write.task))
+
+
+def role_person(approval: Row, roles: Row) -> str | None:
+    """The person in the approver role of ``approval``, if any."""
+    role = approval.get('role')
+    return roles.get(role) if role else None
+
+
+async def approver(
+    conn: Conn, task: Row, approval: Row, roles: Row
+) -> HandOff | None:
+    """Who approves for ``approval``: its agent, when that agent did not
+    work the ticket (PRD H11) and can take work, else the person in its
+    role (``None`` when nobody has the role). ``None``: no approver."""
+    agent = approval.get('agent')
     if (
-        approver['agent']
-        and not person
-        and not await _worked(write.conn, task, approver['agent'])
-        and (to := await _agent(task, approver['agent']))
+        agent
+        and not await _worked(conn, task, agent)
+        and (to := await _agent(task, agent))
     ):
         return to
-    if approver['role']:
-        return HandOff('person', process['roles'].get(approver['role']))
-    return HandOff('person', owners.owner_person(task))
+    if approval.get('role'):
+        return HandOff('person', role_person(approval, roles))
+    return None
 
 
 async def _holder_of(
