@@ -244,6 +244,7 @@ class Api:
         self.answered_at: datetime.datetime | None = None
 
     async def bearer(self) -> str:
+        before = self.credentials.responded_at
         try:
             return await self.credentials.token()
         except credentials.TokenError as e:
@@ -258,12 +259,9 @@ class Api:
                 responded=True,
             ) from e
         finally:
-            # A token response ends an outage too.
-            responded = self.credentials.responded_at
-            if responded and (
-                self.answered_at is None or responded > self.answered_at
-            ):
-                self.answered_at = responded
+            # A token response ends an outage too; a kept token does not.
+            if self.credentials.responded_at != before:
+                self.answered_at = self.credentials.responded_at
 
     async def request(  # noqa: PLR0913
         self,
