@@ -244,9 +244,14 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
         await cursor.execute(_OTHERS, (org_id, initiative_id))
         others = await cursor.fetchall()
         await cursor.execute(
-            _QUESTIONS, (org_id, initiative_id, MAX_QUESTIONS)
+            _QUESTIONS, (org_id, initiative_id, MAX_QUESTIONS + 1)
         )
         questions = await cursor.fetchall()
+        if len(questions) > MAX_QUESTIONS:
+            # The claim took the reasons: the questions after these need
+            # a wake of their own.
+            questions = questions[:MAX_QUESTIONS]
+            await wakes.wake(conn, org_id, initiative_id, 'request.opened')
         pools = await numbers.pool_shares(
             conn, org_id, initiative_id, pm_digest.DAYS
         )

@@ -59,9 +59,13 @@ class AgentRequestTestCase(test_pm_proposals.PMProposalTestCase):
             tickets.Actor('agent', task['agent_id'], 'harness'),
         )
         if not agent_requests.for_person(answerer):
-            assert answerer is not None
-            task = await agent_requests.after_open(
-                self.graph, self.store, self.org, task, request, answerer
+            task, request = await agent_requests.after_open(
+                self.graph,
+                self.store,
+                self.org,
+                task,
+                request,
+                nobody=route_kind == 'nobody',
             )
         return task, await self.request_row(request['id'])
 

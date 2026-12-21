@@ -4685,6 +4685,7 @@ class TicketStore:
                 return task, session, False
             if task['status'] == 'held':
                 raise TicketHeld(short_id)
+            await _lock_agent(write.conn, task['agent_id'])
             if max_concurrent is not None:
                 await _check_concurrency(
                     write.conn,
@@ -7283,14 +7284,16 @@ async def _may_answer(
     if actor.kind == 'human':
         return True
     if actor.kind == 'agent':
+        if not (
+            actor.id and kind == 'agent' and request['answerer'] == actor.id
+        ):
+            return False
         # Again at the answer: the agent can have worked the ticket
-        # since the route.
-        return bool(
-            actor.id
-            and kind == 'agent'
-            and request['answerer'] == actor.id
-            and actor.id != task['agent_id']
-            and not await _worked(conn, task, actor.id)
+        # since the route. The lock holds off a new session until the
+        # answer commits.
+        await _lock_agent(conn, actor.id)
+        return actor.id != task['agent_id'] and not await _worked(
+            conn, task, actor.id
         )
     if actor == IMBI:
         return kind is None and request['kind'] == 'approval'
@@ -7849,6 +7852,19 @@ async def _stale(
     return bool(row and row[0])
 
 
+async def _lock_agent(conn: Conn, agent_id: str) -> None:
+    """Take the lock of the sessions of an agent, after the lock of the
+    ticket. An answer of the agent to a request takes it too, so a new
+    session of the agent cannot start between the check of
+    :func:`_worked` and the answer (PRD H11)."""
+    await conn.execute(
+        'SELECT pg_advisory_xact_lock(hashtext(%s))',
+        # The key of the previous release, which opens sessions too
+        # during a rolling deploy (ADR 0028).
+        (f'agent_runtime.sessions:{agent_id}',),
+    )
+
+
 async def _check_concurrency(
     conn: Conn,
     agent_id: str,
@@ -7870,15 +7886,10 @@ async def _check_concurrency(
     does not wait for it, so an open session of that parent counts. It
     also stops at a swarm project run: its planner does not wait for it.
 
-    The advisory lock makes concurrent opens for one agent count one at
-    a time, so two opens cannot both take the last place.
+    The lock of :func:`_lock_agent` makes concurrent opens for one agent
+    count one at a time, so two opens cannot both take the last place.
     """
-    await conn.execute(
-        'SELECT pg_advisory_xact_lock(hashtext(%s))',
-        # The key of the previous release, which opens sessions too
-        # during a rolling deploy (ADR 0028).
-        (f'agent_runtime.sessions:{agent_id}',),
-    )
+    await _lock_agent(conn, agent_id)
     cursor = await conn.execute(
         'SELECT EXISTS (SELECT 1 FROM tickets.sessions'
         ' WHERE ticket_id = %s AND closed_at IS NULL)',

@@ -161,7 +161,7 @@ class MayAnswerTests(unittest.IsolatedAsyncioTestCase):
             ticket_store, '_worked', mock.AsyncMock(return_value=worked)
         ):
             return await ticket_store._may_answer(
-                mock.Mock(), TASK, request, actor
+                mock.AsyncMock(), TASK, request, actor
             )
 
     async def test_a_person(self) -> None:

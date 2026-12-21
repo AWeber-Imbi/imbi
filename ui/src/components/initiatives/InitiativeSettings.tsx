@@ -205,8 +205,9 @@ function PMLimits({
         <label className="text-primary text-sm" htmlFor={answerId}>
           Agents answer requests
           <span className="text-warning block text-[12.5px]">
-            The approver agent or Imbi then approves the approval requests of
-            agents. With no approver, Imbi approves them at once.
+            The approver agent, else the person in the approver role, then
+            answers the requests of agents. With no agent and no role, Imbi
+            approves an approval request at once.
           </span>
         </label>
       </div>

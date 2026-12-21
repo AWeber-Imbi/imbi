@@ -32,7 +32,6 @@ import typing
 import uuid
 from collections import abc
 
-import fastapi
 from psycopg import rows
 
 from imbi.api import agent_refs, tickets
@@ -124,13 +123,15 @@ async def after_open(
     org_slug: str,
     task: Row,
     request: Row,
-    answerer: Route,
-) -> Row:
-    """Do the first step of the route of a new request: approve it for
-    nobody, or make the ticket of its agent approver. Return the task as
-    it is now."""
-    if answerer[0] == 'nobody':
-        task, _, _ = await store.resolve_request(
+    *,
+    nobody: bool,
+) -> tuple[Row, Row]:
+    """Do the first step of the route of a request: with ``nobody``,
+    approve it at once; for an open request of an agent approver, make
+    the ticket of that agent (a repeat finds the ticket by its key).
+    Return the task and the request as they are now."""
+    if nobody:
+        task, request, _ = await store.resolve_request(
             task['organization_id'],
             task['short_id'],
             request['id'],
@@ -142,9 +143,9 @@ async def after_open(
             ),
             tickets.IMBI,
         )
-    elif answerer[0] == 'agent' and answerer[1]:
-        await _ask_agent(db, store, org_slug, task, request, answerer[1])
-    return task
+    elif request['status'] == 'open' and request['answerer_kind'] == 'agent':
+        await _ask_agent(db, store, org_slug, task, request)
+    return task, request
 
 
 async def _ask_agent(
@@ -153,15 +154,11 @@ async def _ask_agent(
     org_slug: str,
     task: Row,
     request: Row,
-    agent_id: str,
 ) -> None:
     """Make the hidden ticket of the agent approver. When Imbi cannot,
     a person answers the request."""
     org_id, short_id = task['organization_id'], task['short_id']
-    slug = (await agent_refs.slugs_by_id(db, org_id, {agent_id})).get(agent_id)
-    owner = await tickets_api.owner_or_service_account(
-        db, org_slug, task['owner'], agent_id
-    )
+    agent_id = str(request['answerer'])
     origin = tickets_api.TaskOrigin(
         ORIGIN,
         str(request['id']),
@@ -174,7 +171,11 @@ async def _ask_agent(
         },
     )
     try:
-        if slug is None or owner is None:
+        slugs = await agent_refs.slugs_by_id(db, org_id, {agent_id})
+        owner = await tickets_api.owner_or_service_account(
+            db, org_slug, task['owner'], agent_id
+        )
+        if agent_id not in slugs or owner is None:
             raise LookupError('the approver agent cannot take the ticket')
         with tickets_api.write_errors(short_id):
             await tickets_api.make_task(
@@ -183,7 +184,7 @@ async def _ask_agent(
                 org_slug,
                 org_id,
                 tickets_api.AgentTaskCreate(
-                    agent_slug=slug,
+                    agent_slug=slugs[agent_id],
                     title=f'Answer the {request["kind"]} request of '
                     f'{short_id}'[:200],
                     description=_instruction(task, request),
@@ -195,7 +196,7 @@ async def _ask_agent(
                 ANSWER_SCHEMA,
                 hidden=True,
             )
-    except (fastapi.HTTPException, ValueError, LookupError):
+    except Exception:  # noqa: BLE001 - a person answers, not nobody
         LOGGER.warning(
             'The approver agent of request %s of %s gets no ticket; a '
             'person answers it',

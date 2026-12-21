@@ -1068,11 +1068,18 @@ async def open_agent_task_request(
         await announce.publish(
             valkey_client, announce.entry(row, request, escalation)
         )
-    elif created and answerer is not None:
-        row = await agent_requests.after_open(
-            db, store, org_slug, row, request, answerer
-        )
     else:
+        # A repeat also makes the ticket of an agent approver that a
+        # failure after the commit did not make.
+        row, request = await agent_requests.after_open(
+            db,
+            store,
+            org_slug,
+            row,
+            request,
+            nobody=created and kind == 'nobody',
+        )
+    if not created:
         response.status_code = 200
     return RequestOpenResponse(
         request=tasks_api.RequestResponse.model_validate(request),
