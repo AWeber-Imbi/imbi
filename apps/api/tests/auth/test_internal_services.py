@@ -252,6 +252,26 @@ class InternalServiceSeedTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.created, [])
         self.assertEqual(db.issued('CREATE (n:'), [])
 
+    async def test_shared_client_id_fails_before_any_write(self) -> None:
+        db = FakeGraph({'MATCH (r:Role': [{'slug': 'role'}]})
+
+        with self.assertRaisesRegex(
+            internal_services.SeedError, 'same ClientCredential'
+        ):
+            await internal_services.seed_internal_services(
+                db,
+                'aweber',
+                {
+                    'IMBI_WORKFLOWS_SA_CLIENT_ID': 'cc_shared',
+                    'IMBI_WORKFLOWS_SA_CLIENT_SECRET': 'shhh',
+                    'IMBI_PM_SA_CLIENT_ID': 'cc_shared',
+                    'IMBI_PM_SA_CLIENT_SECRET': 'shhh',
+                },
+            )
+
+        self.assertEqual(db.created, [])
+        self.assertEqual(db.issued('CREATE (n:'), [])
+
     async def test_org_account_of_optional_service_is_skipped(self) -> None:
         """An organization account at imbi-pm stops only imbi-pm."""
 

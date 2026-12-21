@@ -187,6 +187,8 @@ async def seed_internal_services(
     # credential would keep that credential but lose its secret, and a
     # retry reports it unchanged.
     skipped: set[str] = set()
+    # The service that gives each supplied client id or key id.
+    supplied: dict[tuple[str, str], str] = {}
     for service in INTERNAL_SERVICES:
         try:
             await _refuse_org_account(db, service)
@@ -215,7 +217,16 @@ async def seed_internal_services(
             )
             skipped.add(service.slug)
         else:
-            await _refuse_bad_credential(db, service, env)
+            identifier = await _refuse_bad_credential(db, service, env)
+            if identifier is None:
+                continue
+            other = supplied.setdefault(identifier, service.slug)
+            if other != service.slug:
+                raise SeedError(
+                    f'{other!r} and {service.slug!r} are given the same '
+                    f'{identifier[0]} {identifier[1]!r}: each service needs '
+                    f'its own'
+                )
     results: list[SeededService] = []
     for service in INTERNAL_SERVICES:
         if service.slug in skipped:
@@ -356,23 +367,30 @@ async def _refuse_bad_credential(
     db: graph.Graph,
     service: InternalService,
     env: typing.Mapping[str, str],
-) -> None:
-    """Refuse a supplied credential that the write would refuse."""
+) -> tuple[str, str] | None:
+    """Refuse a supplied credential that the write would refuse.
+
+    Returns the node label and the identifier that the environment
+    supplies, or None when it supplies none.
+    """
     supplied = env.get(service.secret_var)
     if service.credential == 'api_key':
-        if supplied:
-            key_id, _secret = _supplied_api_key(service, supplied)
-            await _reject_foreign_owner(
-                db, 'APIKey', 'key_id', key_id, service.slug
-            )
-        return
+        if not supplied:
+            return None
+        key_id, _secret = _supplied_api_key(service, supplied)
+        await _reject_foreign_owner(
+            db, 'APIKey', 'key_id', key_id, service.slug
+        )
+        return 'APIKey', key_id
     _refuse_half_credential(service, env)
     id_var = service.client_id_var
     client_id = env.get(id_var) if id_var else None
-    if client_id:
-        await _reject_foreign_owner(
-            db, 'ClientCredential', 'client_id', client_id, service.slug
-        )
+    if not client_id:
+        return None
+    await _reject_foreign_owner(
+        db, 'ClientCredential', 'client_id', client_id, service.slug
+    )
+    return 'ClientCredential', client_id
 
 
 async def _ensure_client_credential(
