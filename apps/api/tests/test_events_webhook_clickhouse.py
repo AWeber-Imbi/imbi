@@ -66,6 +66,7 @@ class WebhookFilterTestCase(support.LiveClickhouseTestCase):
             models.Event(
                 project_id='',
                 type='webhook',
+                integration='',
                 metadata={'webhook_id': hook},
                 organization_id=org,
             )
