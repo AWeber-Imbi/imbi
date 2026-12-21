@@ -1022,12 +1022,12 @@ class RunTests(SwarmTestCase):
         self.assertEqual(run['state'], 'cancelled')
         self.assertEqual(run['counts'], {'cancelled': 2})
 
-    async def test_resume_cancels_the_run_of_a_cancelled_initiative(
+    async def paused_in_initiative(
         self,
-    ) -> None:
-        # The planner closed before the selection ended, then the
-        # initiative was cancelled before the sweep. A new planner has
-        # no initiative, so the sweep cannot find the run again.
+    ) -> tuple[dict[str, typing.Any], dict[str, typing.Any]]:
+        """A run whose planner in the initiative LEADS closed before the
+        selection ended, so the run paused. Return the run and the
+        initiative."""
         self.permissions |= {'initiative:read'}
         await self.active_swarm()
         run = (await self.start()).json()
@@ -1058,6 +1058,14 @@ class RunTests(SwarmTestCase):
             outcome_reason='model_not_configured',
         )
         self.assertEqual((await self.run_row(run['id']))['state'], 'paused')
+        return run, row
+
+    async def test_resume_cancels_the_run_of_a_cancelled_initiative(
+        self,
+    ) -> None:
+        # The initiative was cancelled before the sweep. A new planner
+        # has no initiative, so the sweep cannot find the run again.
+        run, row = await self.paused_in_initiative()
         await initiatives.set_status(
             self.graph,
             row,
@@ -1070,6 +1078,44 @@ class RunTests(SwarmTestCase):
         )
         self.assertEqual(response.json()['state'], 'cancelled', response.text)
         self.assertIsNone(await self.store.get(self.org, 'SWARM-2'))
+
+    async def test_resume_replans_when_the_initiative_ends_meanwhile(
+        self,
+    ) -> None:
+        # The initiative is done after the resume read it as active.
+        run, row = await self.paused_in_initiative()
+        await initiatives.set_status(
+            self.graph,
+            row,
+            'done',
+            initiatives.Actor('human', self.email),
+            10,
+        )
+        get = self.store.get
+        reads = 0
+
+        async def stale_get(*args: typing.Any) -> Row | None:
+            nonlocal reads
+            reads += 1
+            ticket = await get(*args)
+            if reads == 1 and ticket and ticket['initiative']:
+                ticket = {
+                    **ticket,
+                    'initiative': {
+                        **ticket['initiative'],
+                        'status': 'active',
+                    },
+                }
+            return ticket
+
+        with mock.patch.object(self.store, 'get', stale_get):
+            response = await self.client.post(
+                f'{self.base}/bump/runs/{run["id"]}/resume'
+            )
+        self.assertEqual(response.json()['state'], 'selecting', response.text)
+        planner = await self.store.get(self.org, 'SWARM-2')
+        assert planner is not None
+        self.assertIsNone(planner['initiative'])
 
     async def fleet(self) -> list[str]:
         """Three projects of one project type, and the initiative FLEET

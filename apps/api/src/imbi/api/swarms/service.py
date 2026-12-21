@@ -537,20 +537,25 @@ async def _replan(
     initiative: Row = (closed or {}).get('initiative') or {}
     if initiative.get('status') == 'cancelled':
         return await cancel(store, tasks, run)
-    planner = await make_ticket(
-        db,
-        tasks,
-        org_slug,
-        swarm,
-        run,
-        kind=PLANNER_KIND,
-        title=f'{swarm["name"]}: select projects',
-        key=f'planner:{old}',
-        accountable=run['started_by'],
-        initiative=initiative.get('key')
-        if initiative.get('status') == 'active'
-        else None,
-    )
+    try:
+        planner = await make_ticket(
+            db,
+            tasks,
+            org_slug,
+            swarm,
+            run,
+            kind=PLANNER_KIND,
+            title=f'{swarm["name"]}: select projects',
+            key=f'planner:{old}',
+            accountable=run['started_by'],
+            initiative=initiative.get('key')
+            if initiative.get('status') == 'active'
+            else None,
+        )
+    except tickets.InitiativeClosed:
+        # The initiative ended after the read. Read it again: the rules
+        # above then apply to its new status.
+        return await _replan(db, store, tasks, run)
     await store.set_planner(run['id'], planner['id'])
     return None
 
