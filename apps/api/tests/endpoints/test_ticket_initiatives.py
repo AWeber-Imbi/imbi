@@ -227,14 +227,18 @@ class TicketInitiativeTests(TicketInitiativeTestCase):
 
         found = await initiatives()
         self.assertEqual([i['key'] for i in found], ['SEARCH'] * 3)
-        events = {e['type']: e['payload'] for e in await self.events_of(short_id)}
+        events = {
+            e['type']: e['payload'] for e in await self.events_of(short_id)
+        }
         self.assertEqual(events['ticket.created']['initiative'], 'LEADS')
         self.assertTrue(events['initiative.changed'])
         place = await self.client.get(self.url(f'{short_id}/place'))
         self.assertNotEqual(place.status_code, 403, place.text)
         self.permissions = set(self.permissions) - {'initiative:read'}
         self.assertEqual(await initiatives(), [None] * 3)
-        events = {e['type']: e['payload'] for e in await self.events_of(short_id)}
+        events = {
+            e['type']: e['payload'] for e in await self.events_of(short_id)
+        }
         self.assertNotIn('initiative', events['ticket.created'])
         self.assertEqual(events['initiative.changed'], {})
         params = {'initiative': 'LEADS'}

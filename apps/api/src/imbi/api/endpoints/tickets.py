@@ -1984,14 +1984,16 @@ async def _add_teams(db: graph.Graph, result: typing.Any) -> typing.Any:
 
 #: The ticket events whose payload is a fact about the initiative: its
 #: change, and the stages of its process (ADR 0039).
-INITIATIVE_EVENTS = frozenset({
-    'initiative.changed',
-    'stage.check_failed',
-    'stage.decided',
-    'stage.deploy_failed',
-    'stage.observed',
-    'stage.promotion',
-})
+INITIATIVE_EVENTS = frozenset(
+    {
+        'initiative.changed',
+        'stage.check_failed',
+        'stage.decided',
+        'stage.deploy_failed',
+        'stage.observed',
+        'stage.promotion',
+    }
+)
 
 
 def hide_initiative_events(

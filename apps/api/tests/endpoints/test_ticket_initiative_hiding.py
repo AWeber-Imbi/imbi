@@ -9,7 +9,10 @@ from imbi.api.endpoints import tickets
 class HideInitiativeEventsTests(unittest.TestCase):
     def test_log_events_lose_the_facts(self) -> None:
         events = [
-            {'type': 'ticket.created', 'payload': {'title': 'A', 'initiative': 'K'}},
+            {
+                'type': 'ticket.created',
+                'payload': {'title': 'A', 'initiative': 'K'},
+            },
             {'type': 'initiative.changed', 'payload': {'to': 'K'}},
             {'type': 'stage.decided', 'payload': {'note': 'No'}},
             {'type': 'state.changed', 'payload': {'to': 'open'}},
