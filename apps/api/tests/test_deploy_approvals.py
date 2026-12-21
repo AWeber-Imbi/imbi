@@ -533,6 +533,7 @@ class DeployApprovalTestCase(ProcessTestCase):
                 approved_by=self.email,
                 reason=None,
                 override=False,
+                counts=True,
             ),
             team.since,
         )

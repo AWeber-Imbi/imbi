@@ -68,9 +68,8 @@ class DeployApproval(pydantic.BaseModel):
     approved_by: str
     reason: str | None
     override: bool
-    #: Whether the deploy gate counts the approval now. The approval
-    #: that :func:`approve` returns always counts.
-    counts: bool = True
+    #: Whether the deploy gate counts the approval now.
+    counts: bool
 
 
 class Team(typing.NamedTuple):
@@ -389,7 +388,7 @@ async def approve(
             kept = await cursor.fetchall()
     stored = dict(kept[0])
     del stored['created_at']
-    return DeployApproval(**stored)
+    return DeployApproval(**stored, counts=True)
 
 
 async def assert_approved(

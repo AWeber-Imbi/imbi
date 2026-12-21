@@ -34,8 +34,9 @@ async def list_deploy_approvals(
     """Return the newest approvals of deploys of the project. ``counts``
     tells whether the deploy gate counts the approval now: an approval
     stops counting when its approver leaves the Approval Team or is
-    deleted, or when the Approval Team of the environment changes or
-    is removed."""
+    deleted, or when the Approval Team of the environment changes. The
+    approvals of an environment with no Approval Team have ``counts``
+    false."""
     return await deploy_approvals.approvals(
         db, org_slug, project_id, environment
     )
@@ -105,6 +106,7 @@ async def approve_deploy(
         approved_by=user.email,
         reason=data.reason,
         override=override,
+        counts=True,
     )
     return await deploy_approvals.approve(
         db, org_slug, org_id, project_id, approval, team.since
