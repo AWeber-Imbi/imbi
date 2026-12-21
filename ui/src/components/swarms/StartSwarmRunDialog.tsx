@@ -7,7 +7,6 @@ import { toast } from 'sonner'
 
 import { startSwarmRun } from '@/api/endpoints'
 import { agentsPath } from '@/components/agents/agentsNav'
-import { ProjectPicker } from '@/components/agents/ProjectPicker'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -26,26 +25,30 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { useOrganization } from '@/contexts/OrganizationContext'
-import { useProjectTypes } from '@/hooks/useOrgResources'
 import { apiErrorCode, extractApiErrorDetail } from '@/lib/apiError'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
+import type { Initiative } from '@/types'
 
 import { SELECT } from './parts'
 import { capabilities } from './runs'
 import { useSwarmVersion } from './swarmQueries'
+import { TargetPicker } from './TargetPicker'
 import type { RunStart, Swarm } from './types'
 
 type Options = NonNullable<RunStart['options']>
 type Target = 'all' | 'projects' | 'repository' | 'type'
 
-/** Start a run of a swarm (design 3). */
+/** Start a run of a swarm (design 3). With `initiative`, each ticket of
+ * the run is in it, and the target starts as its target (PRD K4). */
 export function StartSwarmRunDialog({
+  initiative,
   onClose,
   orgSlug,
   runInProgress,
   swarm,
 }: {
+  initiative?: Pick<Initiative, 'key' | 'target'>
   onClose: () => void
   orgSlug: string
   /** A run of this swarm is open. */
@@ -62,11 +65,16 @@ export function StartSwarmRunDialog({
   const draftOnly = swarm.active_version === null
   const version = draftOnly ? swarm.draft_version : swarm.active_version
   const detail = useSwarmVersion(orgSlug, swarm.slug, version)
-  const types = useProjectTypes(orgSlug)
 
-  const [target, setTarget] = useState<Target>('projects')
-  const [projectIds, setProjectIds] = useState<string[]>([])
-  const [projectType, setProjectType] = useState('')
+  const [target, setTarget] = useState<Target>(
+    initiative?.target?.project_type ? 'type' : 'projects',
+  )
+  const [projectIds, setProjectIds] = useState<string[]>(
+    initiative?.target?.project_ids ?? [],
+  )
+  const [projectType, setProjectType] = useState(
+    initiative?.target?.project_type ?? '',
+  )
   const [repository, setRepository] = useState('')
   const [costLimit, setCostLimit] = useState('')
   const [options, setOptions] = useState<Options>({
@@ -102,6 +110,7 @@ export function StartSwarmRunDialog({
     ? capabilities(detail.data.definition, pushes ?? false)
     : null
   const body: RunStart = {
+    ...(initiative ? { initiative: initiative.key } : {}),
     options: { ...options, cost_limit: costLimit || null },
     target:
       target === 'projects'
@@ -150,6 +159,10 @@ export function StartSwarmRunDialog({
       void queryClient.invalidateQueries({
         queryKey: queryKeys.swarms(orgSlug, swarm.slug, 'runs'),
       })
+      if (initiative)
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.initiatives(orgSlug, initiative.key),
+        })
       onClose()
       navigate(agentsPath('swarms', swarm.slug, 'runs', run.id))
     },
@@ -182,6 +195,8 @@ export function StartSwarmRunDialog({
                   ? 'This swarm has no version to run.'
                   : `This swarm has no active version. Only a dry run of draft version ${version} can start.`
                 : `The run uses active version ${version}.`}
+              {initiative &&
+                ` Its tickets are in the initiative ${initiative.key}.`}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4 p-6">
@@ -203,36 +218,25 @@ export function StartSwarmRunDialog({
                 Repository
               </SegmentedControlItem>
             </SegmentedControl>
-            {target === 'projects' && (
+            {(target === 'projects' || target === 'type') && (
               <FormField
-                description="The filter is not applied."
-                htmlFor="swarm-run-projects"
-                label="Projects"
+                description={
+                  target === 'projects'
+                    ? 'The filter is not applied.'
+                    : undefined
+                }
+                htmlFor="swarm-run-target"
+                label={target === 'projects' ? 'Projects' : 'Project type'}
               >
-                <ProjectPicker
-                  id="swarm-run-projects"
-                  isOpen
-                  onChange={setProjectIds}
+                <TargetPicker
+                  id="swarm-run-target"
+                  kind={target}
+                  onProjectIds={setProjectIds}
+                  onProjectType={setProjectType}
                   orgSlug={orgSlug}
-                  value={projectIds}
+                  projectIds={projectIds}
+                  projectType={projectType}
                 />
-              </FormField>
-            )}
-            {target === 'type' && (
-              <FormField htmlFor="swarm-run-type" label="Project type">
-                <select
-                  className={SELECT}
-                  id="swarm-run-type"
-                  onChange={(e) => setProjectType(e.target.value)}
-                  value={projectType}
-                >
-                  <option value="">Select a project type</option>
-                  {(types.data ?? []).map((t) => (
-                    <option key={t.slug} value={t.slug}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
               </FormField>
             )}
             {target === 'repository' && (

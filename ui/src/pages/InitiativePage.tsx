@@ -11,6 +11,7 @@ import { InitiativeNumbers } from '@/components/initiatives/InitiativeNumbers'
 import { InitiativeOverview } from '@/components/initiatives/InitiativeOverview'
 import { InitiativeProcess } from '@/components/initiatives/InitiativeProcess'
 import { InitiativeSettings } from '@/components/initiatives/InitiativeSettings'
+import { InitiativeTargets } from '@/components/initiatives/InitiativeTargets'
 import { InitiativeTickets } from '@/components/initiatives/InitiativeTickets'
 import { StatusActions } from '@/components/initiatives/StatusActions'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -23,6 +24,7 @@ const TABS = [
   ['tickets', 'Tickets'],
   ['board', 'Board'],
   ['process', 'Process'],
+  ['targets', 'Targets'],
   ['documents', 'Documents'],
   ['decisions', 'Decisions'],
   ['numbers', 'Numbers'],
@@ -121,6 +123,13 @@ export function InitiativePage() {
               initiative={initiative}
               key={initiative.id}
               linked={subId}
+              orgSlug={orgSlug}
+            />
+          )}
+          {tab === 'targets' && (
+            <InitiativeTargets
+              initiative={initiative}
+              key={initiative.id}
               orgSlug={orgSlug}
             />
           )}

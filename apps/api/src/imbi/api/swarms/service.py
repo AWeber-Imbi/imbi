@@ -119,8 +119,10 @@ async def make_ticket(
     accountable: str,
     projects: list[tuple[str, str]] | None = None,
     extra: Row | None = None,
+    initiative: str | None = None,
 ) -> Row:
     """Make a ticket of a run: the planner or one project run.
+    ``initiative`` is the key of the initiative of a planner.
 
     The ticket has no prompt version, so the claim selects the model of
     the owner team of the swarm, then of the organization. The agent
@@ -172,6 +174,8 @@ async def make_ticket(
         projects=projects or (),
         output_schema=PROJECT_RUN_OUTPUT if kind == PROJECT_RUN_KIND else None,
         team_id=swarm['owner_team_id'],
+        # A project run gets the initiative of its planner.
+        initiative=initiative,
         parent=run['planner_ticket_short_id']
         if kind == PROJECT_RUN_KIND
         else None,
@@ -516,6 +520,15 @@ async def _replan(
     if swarm is None:
         return
     org_slug, _ = await organization(db, run['organization_id'])
+    # The run row of a resume has no short id of its planner.
+    read = await store.run(run['organization_id'], run['id'])
+    short_id = (read or {}).get('planner_ticket_short_id')
+    closed = (
+        await tasks.get(run['organization_id'], short_id) if short_id else None
+    )
+    # The new planner stays in the initiative of the closed one. When
+    # that initiative ended, it has none: the sweep stops the run.
+    initiative: Row = (closed or {}).get('initiative') or {}
     planner = await make_ticket(
         db,
         tasks,
@@ -526,6 +539,9 @@ async def _replan(
         title=f'{swarm["name"]}: select projects',
         key=f'planner:{old}',
         accountable=run['started_by'],
+        initiative=initiative.get('key')
+        if initiative.get('status') == 'active'
+        else None,
     )
     await store.set_planner(run['id'], planner['id'])
 

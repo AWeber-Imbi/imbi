@@ -16,6 +16,9 @@ for one unit of work:
   most 100 open tickets, the oldest first. Imbi does not give the text
   of the earlier version of a document: compare the new text with the
   tickets, and propose nothing for a ticket that you cannot match.
+  When the initiative has a target, `coverage` gives the number of the
+  projects that it covers, the number that are done, and the slugs of
+  at most 100 covered projects with no ticket yet.
 - `reasons`: for a wake, the changes since the last wake.
 - `initiatives`: for a pass, each active initiative with its level, its
   target date, and the number of its tickets and open tickets.

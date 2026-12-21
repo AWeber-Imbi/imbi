@@ -28,7 +28,7 @@ import fastapi
 import pydantic
 import slugify
 
-from imbi.api import harness, storage, swarms, teams, tickets
+from imbi.api import harness, initiatives, storage, swarms, teams, tickets
 from imbi.api.auth import autonomous, organizations, permissions
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
@@ -323,6 +323,12 @@ class SwarmRunOptions(pydantic.BaseModel):
 class SwarmRunStart(pydantic.BaseModel):
     target: SwarmRunTarget
     options: SwarmRunOptions = pydantic.Field(default_factory=SwarmRunOptions)
+    initiative: tickets_api.InitiativeKey | None = pydantic.Field(
+        default=None,
+        description='The key of an active initiative of the org. Each '
+        'ticket of the run, the planner too, is in it, so the run counts '
+        'toward its share, cost, and coverage.',
+    )
     version: int | None = pydantic.Field(
         default=None,
         ge=1,
@@ -436,12 +442,6 @@ class SwarmProjectRun(pydantic.BaseModel):
 _AGENT_QUERY: typing.LiteralString = """
 MATCH (a:Agent {{slug: {slug}}})-[:BELONGS_TO]->(:Organization {{id: {org}}})
 RETURN a.id AS id
-"""
-
-_PROJECT_TYPE_QUERY: typing.LiteralString = """
-MATCH (t:ProjectType {{slug: {slug}}})
-      -[:BELONGS_TO]->(:Organization {{id: {org}}})
-RETURN t.id AS id
 """
 
 
@@ -1313,6 +1313,29 @@ async def start_swarm_run(
     )
 
 
+async def _active_initiative(db: graph.Graph, org_id: str, key: str) -> str:
+    """Return the key of the initiative ``key`` of the org.
+
+    Raises:
+        409: ``initiative_closed``: the initiative is not active.
+        422: ``initiative_not_found``.
+
+    """
+    row = await initiatives.get(db, org_id, key)
+    if row is None:
+        raise _unprocessable(
+            {
+                'error': 'initiative_not_found',
+                'message': f'Initiative {key!r} is not in the org',
+            }
+        )
+    if row['status'] != 'active':
+        raise conflict(
+            'initiative_closed', f'Initiative {key!r} is done or cancelled'
+        )
+    return str(row['key'])
+
+
 async def start_run(
     db: graph.Graph,
     store: swarms.SwarmStore,
@@ -1374,15 +1397,14 @@ async def start_run(
             db, org_slug, target.project_ids
         )
         candidates = [project_id for project_id, _ in found]
-    if target.project_type is not None and not await db.execute(
-        _PROJECT_TYPE_QUERY,
-        {'slug': target.project_type, 'org': org_id},
-        ['id'],
-    ):
-        raise _unprocessable(
-            f'Project type {target.project_type!r} is not in the org'
-        )
+    if target.project_type is not None:
+        await tickets_api.require_project_type(db, org_id, target.project_type)
     await _check_model(db, org_id, swarm['owner_team_id'])
+    initiative = (
+        await _active_initiative(db, org_id, data.initiative)
+        if data.initiative is not None
+        else None
+    )
     run = await store.create_run(
         {
             'id': run_id or uuid.uuid4(),
@@ -1423,6 +1445,7 @@ async def start_run(
             title=f'{swarm["name"]}: select projects',
             key='planner',
             accountable=started_by,
+            initiative=initiative,
         )
     except BaseException:
         failed = await store.set_run_state(

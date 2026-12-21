@@ -1297,6 +1297,35 @@ GET /organizations/{org}/initiatives/{key}/numbers?days=30
 GET /organizations/{org}/initiatives/pool-shares?team=platform&days=30
 ```
 
+### Targets of an initiative
+
+A target names the projects that an initiative covers: all the projects of
+one project type, or a list of projects. Archived projects are not covered.
+Set it on the **Targets** tab of the initiative, or in `target`:
+
+```json
+[{"op": "replace", "path": "/target",
+  "value": {"project_type": "api"}}]
+```
+
+The **Targets** tab also shows how many covered projects are done. A project is
+done when a ticket of the initiative for it closed as done, and no ticket
+of the initiative for it is open. Each project also shows if its tickets
+are open, if all of them closed and none as done, or if it has no ticket
+yet. The PM agent gets the same numbers, and the projects with no ticket.
+
+With `swarm:run`, **Run a swarm** starts a run of a swarm over the target.
+Each ticket of the run, the planner too, is in the initiative. The run then
+counts toward the share, the cost, and the coverage of the initiative. A
+ticket of the run that goes to a person stays in the initiative. To start
+such a run from the API, give `initiative` in the body:
+
+```http
+GET /organizations/{org}/initiatives/{key}/coverage
+POST /organizations/{org}/swarms/{slug}/runs
+{"target": {"project_type": "api"}, "initiative": "CVE"}
+```
+
 ### Work next
 
 When nothing in **To do** is past its target, **Home** shows **Work next**:

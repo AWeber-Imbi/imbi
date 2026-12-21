@@ -215,6 +215,13 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     new release: an older imbi-workflows ships a rollback as a promotion
     of the same commit. See
     [Signals and checks](../admin/tickets.md#signals-and-checks).
+19. At the first start, Imbi adds the column `target` to
+    `tickets.initiatives`. An initiative has no target until a person sets
+    one. The PM agent gets the coverage of the target in each wake. An
+    existing `imbi-pm/plan` prompt does not describe the new field: to
+    describe it, copy the new paragraph about `coverage` from the default
+    prompt into it. See
+    [Targets of an initiative](../admin/tickets.md#targets-of-an-initiative).
 
 ## 2.87.0
 

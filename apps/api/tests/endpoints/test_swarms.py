@@ -7,6 +7,7 @@ agent ``triage``, its service account, and its ticket ``T-1``.
 
 import asyncio
 import contextlib
+import decimal
 import io
 import tarfile
 import tomllib
@@ -1020,6 +1021,167 @@ class RunTests(SwarmTestCase):
         run = await self.run_row(run['id'])
         self.assertEqual(run['state'], 'cancelled')
         self.assertEqual(run['counts'], {'cancelled': 2})
+
+    async def fleet(self) -> list[str]:
+        """Three projects of one project type, and the initiative FLEET
+        whose target is that type. Return the project ids."""
+        self.permissions |= {'initiative:read', 'initiative:write'}
+        project3 = f'proj3-{self.org}'
+        type_slug = f'api-{self.org}'
+        await self.graph.execute(
+            """
+            MATCH (o:Organization {{id: {org}}}), (t:Team {{id: {team}}}),
+                  (p1:Project {{id: {p1}}}), (p2:Project {{id: {p2}}})
+            CREATE (p3:Project {{id: {p3}, slug: {p3}, name: 'P3'}})
+            CREATE (p3)-[:OWNED_BY]->(t)
+            CREATE (pt:ProjectType {{id: {type}, slug: {type}, name: 'API'}})
+            CREATE (pt)-[:BELONGS_TO]->(o)
+            CREATE (p1)-[:TYPE]->(pt)
+            CREATE (p2)-[:TYPE]->(pt)
+            CREATE (p3)-[:TYPE]->(pt)
+            RETURN 1 AS ok
+            """,
+            {
+                'org': self.org,
+                'team': self.team_id,
+                'p1': self.project_id,
+                'p2': self.project2,
+                'p3': project3,
+                'type': type_slug,
+            },
+            ['ok'],
+        )
+        for label, node in (('Project', project3), ('ProjectType', type_slug)):
+            self.addAsyncCleanup(
+                self.graph.execute,
+                f'MATCH (n:{label} {{{{id: {{id}}}}}}) DETACH DELETE n'
+                ' RETURN 1 AS ok',
+                {'id': node},
+                ['ok'],
+            )
+        response = await self.client.post(
+            f'/organizations/{self.org}/initiatives/',
+            json={
+                'key': 'FLEET',
+                'name': 'Fleet',
+                'kind': 'stream',
+                'target': {'project_type': type_slug},
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.addAsyncCleanup(
+            self._drop_initiative, uuid.UUID(response.json()['id'])
+        )
+        return [self.project_id, self.project2, project3]
+
+    async def coverage(self) -> dict[str, typing.Any]:
+        response = await self.client.get(
+            f'/organizations/{self.org}/initiatives/FLEET/coverage'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    async def test_a_run_of_an_initiative_covers_its_target(self) -> None:
+        """PRD K1 to K5: 3 projects of one type show 3 of 3 done after
+        the run, and the planner's cost counts."""
+        projects = await self.fleet()
+        found = await self.coverage()
+        self.assertEqual((found['done'], found['total']), (0, 3))
+        self.assertEqual({p['state'] for p in found['projects']}, {'none'})
+        await self.active_swarm()
+        response = await self.start(
+            target={'project_type': f'api-{self.org}'},
+            initiative='fleet',
+            options={'concurrency': 3},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        run = response.json()
+        planner_id = run['planner_ticket_short_id']
+        planner = await self.store.get(self.org, planner_id)
+        assert planner is not None
+        initiative_id = planner['initiative_id']
+        self.assertIsNotNone(initiative_id)
+
+        response = await self.runner(
+            'PUT', planner_id, '/candidates', {'project_ids': projects}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.runner(
+            'POST',
+            planner_id,
+            '/selections',
+            {
+                'rows': [
+                    {'project_id': p, 'selected': True} for p in projects
+                ],
+                'done': True,
+            },
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        short_ids = [p['short_id'] for p in await self.project_runs(run['id'])]
+        self.assertEqual(len(short_ids), 3)
+        for short_id in short_ids:
+            ticket = await self.store.get(self.org, short_id)
+            assert ticket is not None
+            self.assertEqual(ticket['initiative_id'], initiative_id)
+        found = await self.coverage()
+        self.assertEqual({p['state'] for p in found['projects']}, {'open'})
+
+        # K5: a ticket that goes to a person stays in the initiative.
+        handed = short_ids[0]
+        response = await self.client.post(
+            self.url(f'{handed}/hand-off'),
+            json={'assignee_kind': 'person', 'assignee': self.email},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        ticket = await self.store.get(self.org, handed)
+        assert ticket is not None
+        self.assertEqual(ticket['initiative_id'], initiative_id)
+        found = await self.coverage()
+        self.assertEqual({p['state'] for p in found['projects']}, {'open'})
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'closed',"
+                " outcome = 'done_acted', closed_at = now(),"
+                ' cost_total = 1 WHERE organization_id = %s'
+                ' AND short_id = ANY(%s)',
+                (self.org, short_ids),
+            )
+            await conn.execute(
+                'UPDATE tickets.tickets SET cost_total = 2.5'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, planner_id),
+            )
+        found = await self.coverage()
+        self.assertEqual((found['done'], found['total']), (3, 3))
+        response = await self.client.get(
+            f'/organizations/{self.org}/initiatives/FLEET'
+        )
+        self.assertEqual(
+            decimal.Decimal(response.json()['cost_total']),
+            decimal.Decimal('5.5'),
+        )
+
+    async def test_a_run_refuses_an_unknown_initiative(self) -> None:
+        await self.active_swarm()
+        response = await self.start(initiative='NOPE')
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'initiative_not_found'
+        )
+
+    async def test_a_target_needs_a_type_of_the_org(self) -> None:
+        self.permissions |= {'initiative:read', 'initiative:write'}
+        response = await self.client.post(
+            f'/organizations/{self.org}/initiatives/',
+            json={
+                'key': 'FLEET',
+                'name': 'Fleet',
+                'kind': 'stream',
+                'target': {'project_type': 'nothing'},
+            },
+        )
+        self.assertEqual(response.status_code, 422, response.text)
 
     async def _drop_initiative(self, initiative_id: uuid.UUID) -> None:
         async with self.pool.connection() as conn:

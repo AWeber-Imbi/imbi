@@ -1,0 +1,299 @@
+import { useState } from 'react'
+
+import { Link } from 'react-router-dom'
+
+import { useQuery } from '@tanstack/react-query'
+
+import { ApiError } from '@/api/client'
+import { getInitiativeCoverage, patchInitiative } from '@/api/endpoints'
+import { isRunOpen } from '@/components/swarms/runs'
+import { StartSwarmRunDialog } from '@/components/swarms/StartSwarmRunDialog'
+import { useSwarmRuns, useSwarms } from '@/components/swarms/swarmQueries'
+import { TargetPicker } from '@/components/swarms/TargetPicker'
+import type { Swarm } from '@/components/swarms/types'
+import { AdminTable } from '@/components/ui/admin-table'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { ErrorBanner } from '@/components/ui/error-banner'
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { StatCard } from '@/components/ui/stat-card'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
+import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
+import { projectPath } from '@/lib/project-path'
+import { queryKeys } from '@/lib/queryKeys'
+import type { Initiative, InitiativeCoverage } from '@/types'
+
+import { useInitiativeMutation } from './initiativeData'
+
+type Kind = 'none' | 'projects' | 'type'
+type State = InitiativeCoverage['projects'][number]['state']
+
+const STATES: Record<State, [string, StatusKind]> = {
+  closed: ['Closed, not done', 'neutral'],
+  done: ['Done', 'success'],
+  none: ['No ticket', 'pending'],
+  open: ['Open', 'running'],
+}
+
+/** The target of an initiative, the covered projects that are done, and
+ * a swarm run over the target (PRD K1 to K4). `?state=` filters the
+ * projects. */
+export function InitiativeTargets({
+  initiative,
+  orgSlug,
+}: {
+  initiative: Initiative
+  orgSlug: string
+}) {
+  const [params, patch] = useUrlPatch()
+  const state = params.get('state') as null | State
+  const { data, error, isLoading } = useQuery({
+    enabled: !!initiative.target,
+    queryFn: ({ signal }) =>
+      getInitiativeCoverage(orgSlug, initiative.key, signal),
+    queryKey: queryKeys.initiatives(orgSlug, initiative.key, 'coverage'),
+  })
+  const projects = data?.projects ?? []
+  const count = (s: State) => projects.filter((p) => p.state === s).length
+  return (
+    <div className="flex flex-col gap-6">
+      <TargetCard initiative={initiative} orgSlug={orgSlug} />
+      {error && <ErrorBanner error={error} title="Failed to load coverage" />}
+      {initiative.target && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <StatCard
+              label="Done"
+              loading={isLoading}
+              value={`${data?.done ?? 0} of ${data?.total ?? 0}`}
+            />
+            <StatCard
+              label="Open"
+              loading={isLoading}
+              value={String(count('open'))}
+            />
+            <StatCard
+              label="No ticket"
+              loading={isLoading}
+              value={String(count('none'))}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <SegmentedControl
+              ariaLabel="State"
+              onValueChange={(v) => patch({ state: v === 'all' ? null : v })}
+              value={state ?? 'all'}
+            >
+              <SegmentedControlItem value="all">All</SegmentedControlItem>
+              {(Object.keys(STATES) as State[]).map((s) => (
+                <SegmentedControlItem key={s} value={s}>
+                  {STATES[s][0]}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+            <RunSwarm initiative={initiative} orgSlug={orgSlug} />
+          </div>
+          <AdminTable
+            columns={[
+              {
+                header: 'Project',
+                key: 'project',
+                render: (p) => (
+                  <Link className="text-info" to={projectPath(p)}>
+                    {p.name}
+                  </Link>
+                ),
+              },
+              {
+                header: 'State',
+                key: 'state',
+                render: (p) => (
+                  <StatusBadge status={STATES[p.state][1]}>
+                    {STATES[p.state][0]}
+                  </StatusBadge>
+                ),
+              },
+            ]}
+            emptyMessage="The target covers no project."
+            getRowKey={(p) => p.id}
+            loading={isLoading}
+            rows={state ? projects.filter((p) => p.state === state) : projects}
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+/** The start dialog, with the open runs of the swarm. */
+function RunDialog({
+  initiative,
+  onClose,
+  orgSlug,
+  swarm,
+}: {
+  initiative: Initiative
+  onClose: () => void
+  orgSlug: string
+  swarm: Swarm
+}) {
+  const runs = useSwarmRuns(orgSlug, swarm.slug)
+  return (
+    <StartSwarmRunDialog
+      initiative={initiative}
+      onClose={onClose}
+      orgSlug={orgSlug}
+      runInProgress={!!runs.data?.some((r) => isRunOpen(r.state))}
+      swarm={swarm}
+    />
+  )
+}
+
+/** Pick a swarm with an active version, then start a run of it over the
+ * target. Each ticket of the run is in the initiative. */
+function RunSwarm({
+  initiative,
+  orgSlug,
+}: {
+  initiative: Initiative
+  orgSlug: string
+}) {
+  const canRun = useHasPermission('swarm:run', orgSlug)
+  const { data: swarms = [], error } = useSwarms(orgSlug)
+  const [slug, setSlug] = useState('')
+  const [open, setOpen] = useState(false)
+  if (!canRun || initiative.status !== 'active') return null
+  if (error instanceof ApiError && error.status === 403)
+    return (
+      <span className="text-tertiary text-sm">
+        A swarm run needs swarm:read.
+      </span>
+    )
+  const runnable = swarms.filter((s) => s.active_version !== null)
+  const swarm = runnable.find((s) => s.slug === slug)
+  return (
+    <div className="flex items-center gap-2">
+      <Select onValueChange={setSlug} value={slug}>
+        <SelectTrigger aria-label="Swarm" className="h-9 w-56">
+          <SelectValue placeholder="Select a swarm" />
+        </SelectTrigger>
+        <SelectContent>
+          {runnable.map((s) => (
+            <SelectItem key={s.slug} value={s.slug}>
+              {s.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button disabled={!swarm} onClick={() => setOpen(true)} size="sm">
+        Run a swarm
+      </Button>
+      {open && swarm && (
+        <RunDialog
+          initiative={initiative}
+          onClose={() => setOpen(false)}
+          orgSlug={orgSlug}
+          swarm={swarm}
+        />
+      )}
+    </div>
+  )
+}
+
+/** Set the projects that the initiative covers: a project type or a list
+ * of projects. */
+function TargetCard({
+  initiative,
+  orgSlug,
+}: {
+  initiative: Initiative
+  orgSlug: string
+}) {
+  const canWrite = useHasPermission('initiative:write', orgSlug)
+  const saved = initiative.target
+  const [kind, setKind] = useState<Kind>(
+    saved?.project_type ? 'type' : saved?.project_ids ? 'projects' : 'none',
+  )
+  const [projectType, setProjectType] = useState(saved?.project_type ?? '')
+  const [projectIds, setProjectIds] = useState(saved?.project_ids ?? [])
+  const save = useInitiativeMutation(orgSlug, () =>
+    patchInitiative(orgSlug, initiative.key, [
+      {
+        op: 'replace',
+        path: '/target',
+        value:
+          kind === 'type'
+            ? { project_type: projectType }
+            : kind === 'projects'
+              ? { project_ids: projectIds }
+              : null,
+      },
+    ]),
+  )
+  const ready =
+    kind === 'none' ||
+    (kind === 'type' && projectType !== '') ||
+    (kind === 'projects' && projectIds.length > 0)
+  const disabled = !canWrite || save.isPending
+  return (
+    <Card className="flex flex-col gap-4 p-5">
+      <div>
+        <h2 className="text-primary text-sm font-medium">Target</h2>
+        <p className="text-tertiary text-[12.5px]">
+          The projects that the initiative covers. Archived projects are not
+          covered.
+        </p>
+      </div>
+      <SegmentedControl
+        ariaLabel="Target"
+        onValueChange={(v) => setKind(v as Kind)}
+        value={kind}
+      >
+        <SegmentedControlItem disabled={disabled} value="none">
+          No target
+        </SegmentedControlItem>
+        <SegmentedControlItem disabled={disabled} value="type">
+          Project type
+        </SegmentedControlItem>
+        <SegmentedControlItem disabled={disabled} value="projects">
+          Projects
+        </SegmentedControlItem>
+      </SegmentedControl>
+      {kind !== 'none' && (
+        <div className="max-w-sm">
+          <TargetPicker
+            disabled={disabled}
+            id="initiative-target"
+            kind={kind}
+            onProjectIds={setProjectIds}
+            onProjectType={setProjectType}
+            orgSlug={orgSlug}
+            projectIds={projectIds}
+            projectType={projectType}
+          />
+        </div>
+      )}
+      {canWrite && (
+        <Button
+          className="self-end"
+          disabled={!ready || save.isPending}
+          onClick={() => save.mutate(undefined)}
+          type="button"
+        >
+          {save.isPending ? 'Saving…' : 'Save target'}
+        </Button>
+      )}
+    </Card>
+  )
+}

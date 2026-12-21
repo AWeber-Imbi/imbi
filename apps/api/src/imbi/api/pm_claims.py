@@ -14,7 +14,7 @@ import uuid
 import psycopg
 from psycopg import rows
 
-from imbi.api import initiatives
+from imbi.api import initiative_targets, initiatives
 from imbi.api.tickets import wakes
 from imbi.common import graph
 
@@ -45,7 +45,7 @@ _CLAIM_WAKE: typing.LiteralString = (
     ' AND (x.claimed_at IS NULL OR x.claimed_at <= now() - %(timeout)s)'
     ' ORDER BY x.due_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED)'
     ' RETURNING w.claim, w.claimed, i.id, i.key, i.name, i.guidance,'
-    ' i.notes'
+    ' i.notes, i.target'
 )
 
 _CLAIM_PASS: typing.LiteralString = (
@@ -132,6 +132,7 @@ async def claim(db: graph.Graph, org_id: str) -> Row | None:
                 **{k: wake[k] for k in ('key', 'name', 'guidance', 'notes')},
                 'documents': await _documents(db, wake),
                 'tickets': await _open_tickets(db, org_id, wake['id']),
+                'coverage': await _coverage(db, org_id, wake),
             },
             'reasons': wake['claimed'],
             'initiatives': [],
@@ -185,6 +186,19 @@ async def _open_tickets(
             (MAX_SPEC, MAX_TICKET_TEXT, org_id, initiative_id, MAX_TICKETS),
         )
         return await cursor.fetchall()
+
+
+async def _coverage(db: graph.Graph, org_id: str, wake: Row) -> Row | None:
+    """The coverage of the target, with the slugs of the covered projects
+    that have no ticket yet (PRD K3). None: no target."""
+    if not wake['target']:
+        return None
+    found = await initiative_targets.coverage(
+        db, org_id, wake['id'], wake['target']
+    )
+    projects = found.pop('projects')
+    no_ticket = [p['slug'] for p in projects if p['state'] == 'none']
+    return {**found, 'no_ticket': no_ticket[:MAX_TICKETS]}
 
 
 class Done(typing.NamedTuple):
