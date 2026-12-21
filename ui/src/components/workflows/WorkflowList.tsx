@@ -14,7 +14,7 @@ import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { AuthorCell, imbiAuthor } from '@/components/ui/author-cell'
 import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
-import type { StatusKind } from '@/components/ui/status-badge'
+import { StatusIcon, type StatusKind } from '@/components/ui/status-badge'
 import {
   headerWithFilter as header,
   useTableFacets,
@@ -452,10 +452,11 @@ function LastRun({ workflow }: { workflow: WorkflowSummary }) {
       <RelativeTime className="text-sm" value={workflow.last_run_at} />
       <span
         className={cn(
-          'text-xs',
+          'flex items-center gap-1 text-xs',
           (status && OUTCOME_TONE[status.kind]) ?? 'text-tertiary',
         )}
       >
+        {status && <StatusIcon status={status.kind} />}
         {status?.label ?? workflow.last_run_status}
       </span>
     </div>

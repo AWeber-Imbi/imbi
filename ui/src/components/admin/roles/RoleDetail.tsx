@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Table,
   TableBody,
@@ -494,9 +495,9 @@ export function RoleDetail({ onBack, onEdit, slug }: RoleDetailProps) {
                       />
                       <div className="flex items-center gap-2">
                         {user.is_active ? (
-                          <Badge variant="success">Active</Badge>
+                          <StatusBadge status="success">Active</StatusBadge>
                         ) : (
-                          <Badge variant="neutral">Inactive</Badge>
+                          <StatusBadge status="neutral">Inactive</StatusBadge>
                         )}
                         {user.is_service_account && (
                           <Badge variant="accent">Service</Badge>
@@ -598,9 +599,9 @@ export function RoleDetail({ onBack, onEdit, slug }: RoleDetailProps) {
                       </div>
                       <div>
                         {sa.is_active ? (
-                          <Badge variant="success">Active</Badge>
+                          <StatusBadge status="success">Active</StatusBadge>
                         ) : (
-                          <Badge variant="neutral">Inactive</Badge>
+                          <StatusBadge status="neutral">Inactive</StatusBadge>
                         )}
                       </div>
                       <div className="text-tertiary text-sm">

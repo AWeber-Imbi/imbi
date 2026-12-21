@@ -6,7 +6,6 @@ import { AlertCircle, Plus, RotateCw, Shield, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { listClientCredentials } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -19,6 +18,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Tooltip,
   TooltipContent,
@@ -188,7 +188,9 @@ export function ClientCredentialsSection({
                       <code className="bg-secondary text-secondary rounded px-2 py-0.5 text-xs">
                         {truncateClientId(cred.client_id)}
                       </code>
-                      {cred.revoked && <Badge variant="danger">Revoked</Badge>}
+                      {cred.revoked && (
+                        <StatusBadge status="danger">Revoked</StatusBadge>
+                      )}
                       {cred.scopes.length > 0 && cred.scopes[0] !== '*' && (
                         <span className="text-tertiary text-xs">
                           {cred.scopes.join(', ')}

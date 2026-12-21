@@ -2,13 +2,13 @@ import { Fragment, type ReactNode } from 'react'
 
 import { Link } from 'react-router-dom'
 
-import { Badge } from '@/components/ui/badge'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { FieldError } from '@/components/ui/field'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import { sanitizeHttpUrl } from '@/lib/utils'
 
-import { countOf, PROJECT_STATE, type Variant } from './runs'
+import { countOf, PROJECT_STATE } from './runs'
 
 /** The colour of each part of the progress bar, by project run state. */
 const BAR: Record<string, string> = {
@@ -169,8 +169,8 @@ export function StateBadge({
   states,
 }: {
   state: string
-  states: Record<string, { label: string; variant: Variant }>
+  states: Record<string, { kind: StatusKind; label: string }>
 }) {
-  const s = states[state] ?? { label: state, variant: 'neutral' as const }
-  return <Badge variant={s.variant}>{s.label}</Badge>
+  const s = states[state] ?? { kind: 'neutral' as const, label: state }
+  return <StatusBadge status={s.kind}>{s.label}</StatusBadge>
 }

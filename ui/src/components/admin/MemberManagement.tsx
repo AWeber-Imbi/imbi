@@ -12,7 +12,6 @@ import {
 } from '@/api/endpoints'
 import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -32,6 +31,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -218,9 +218,9 @@ export function MemberManagement() {
               ...header('status', 'Status', facet('status', 'Status')),
               render: (m) =>
                 m.is_active ? (
-                  <Badge variant="success">Active</Badge>
+                  <StatusBadge status="success">Active</StatusBadge>
                 ) : (
-                  <Badge variant="neutral">Inactive</Badge>
+                  <StatusBadge status="neutral">Inactive</StatusBadge>
                 ),
             },
           ] satisfies AdminTableColumn<OrganizationMember>[]

@@ -5,7 +5,6 @@ import { Cpu, Lock, Plus, Ruler, Thermometer, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { createPromptVersion } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -16,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Textarea } from '@/components/ui/textarea'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
@@ -602,9 +602,9 @@ function EvaluationPanel({
           Latest evaluation
         </span>
         {evaluation && (
-          <Badge variant={verdictVariant(evaluation.verdict)}>
+          <StatusBadge status={verdictKind(evaluation.verdict)}>
             {evaluation.verdict}
-          </Badge>
+          </StatusBadge>
         )}
       </header>
       <div className="px-4 py-2">
@@ -648,7 +648,7 @@ function EvaluationPanel({
   )
 }
 
-function verdictVariant(verdict: PromptEvalSummary['verdict']) {
+function verdictKind(verdict: PromptEvalSummary['verdict']) {
   if (verdict === 'pass') return 'success' as const
   if (verdict === 'fail') return 'danger' as const
   return 'warning' as const

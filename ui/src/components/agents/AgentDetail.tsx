@@ -7,7 +7,6 @@ import { ArrowLeft, Bot } from 'lucide-react'
 
 import { listAgentMarketplaces } from '@/api/endpoints'
 import { TagChips } from '@/components/tags/TagChip'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { MarkdownPreview } from '@/components/ui/markdown-editor/MarkdownPreview'
@@ -536,9 +535,9 @@ function MonthlyCap({
     <span className="flex items-center gap-2">
       {formatMoney(spent)} of {formatMoney(raw)}
       {status && (
-        <Badge variant={status.level === 'over' ? 'danger' : 'warning'}>
+        <StatusBadge status={status.level === 'over' ? 'danger' : 'warning'}>
           {formatShare(status.share)} of cap
-        </Badge>
+        </StatusBadge>
       )}
     </span>
   )

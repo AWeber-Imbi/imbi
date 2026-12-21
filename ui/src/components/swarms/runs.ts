@@ -1,35 +1,33 @@
-import type { BadgeProps } from '@/components/ui/badge'
+import type { StatusKind } from '@/components/ui/status-badge'
 import { plural } from '@/lib/plural'
 
 import type { ProjectRun, SwarmRun, SwarmRunState } from './types'
 
-export type Variant = NonNullable<BadgeProps['variant']>
-
 export const RUN_STATE: Record<
   SwarmRunState,
-  { label: string; variant: Variant }
+  { kind: StatusKind; label: string }
 > = {
-  cancelled: { label: 'Cancelled', variant: 'neutral' },
-  failed: { label: 'Failed', variant: 'danger' },
-  finished: { label: 'Done', variant: 'success' },
-  paused: { label: 'Paused', variant: 'warning' },
-  running: { label: 'Running', variant: 'info' },
-  selecting: { label: 'Selecting', variant: 'info' },
+  cancelled: { kind: 'neutral', label: 'Cancelled' },
+  failed: { kind: 'danger', label: 'Failed' },
+  finished: { kind: 'success', label: 'Done' },
+  paused: { kind: 'warning', label: 'Paused' },
+  running: { kind: 'running', label: 'Running' },
+  selecting: { kind: 'running', label: 'Selecting' },
 }
 
 /** The project run states (``swarms.project_runs.state``). */
 export const PROJECT_STATE: Record<
   string,
-  { label: string; variant: Variant }
+  { kind: StatusKind; label: string }
 > = {
-  active: { label: 'Running', variant: 'info' },
-  cancelled: { label: 'Cancelled', variant: 'neutral' },
-  conflict: { label: 'Conflict', variant: 'warning' },
-  failed: { label: 'Failed', variant: 'danger' },
-  interrupted: { label: 'Interrupted', variant: 'warning' },
-  pending: { label: 'Queued', variant: 'neutral' },
-  skipped: { label: 'Skipped', variant: 'neutral' },
-  succeeded: { label: 'Succeeded', variant: 'success' },
+  active: { kind: 'running', label: 'Running' },
+  cancelled: { kind: 'neutral', label: 'Cancelled' },
+  conflict: { kind: 'warning', label: 'Conflict' },
+  failed: { kind: 'danger', label: 'Failed' },
+  interrupted: { kind: 'warning', label: 'Interrupted' },
+  pending: { kind: 'pending', label: 'Queued' },
+  skipped: { kind: 'neutral', label: 'Skipped' },
+  succeeded: { kind: 'success', label: 'Succeeded' },
 }
 
 /** The count tiles of a run. Each tile filters the project run table. */

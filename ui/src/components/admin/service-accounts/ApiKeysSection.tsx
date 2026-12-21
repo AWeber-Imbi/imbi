@@ -5,7 +5,6 @@ import type { UseMutationResult } from '@tanstack/react-query'
 import { AlertCircle, Key, Plus, RotateCw, Trash2 } from 'lucide-react'
 
 import { listServiceAccountApiKeys } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -17,6 +16,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Tooltip,
   TooltipContent,
@@ -137,7 +137,9 @@ export function ApiKeysSection({
                       <code className="bg-secondary text-secondary rounded px-2 py-0.5 text-xs">
                         {key.key_id.substring(0, 7)}...
                       </code>
-                      {key.revoked && <Badge variant="danger">Revoked</Badge>}
+                      {key.revoked && (
+                        <StatusBadge status="danger">Revoked</StatusBadge>
+                      )}
                     </div>
                     <div className="text-tertiary mt-1 text-xs">
                       Created{' '}

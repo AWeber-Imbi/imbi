@@ -30,6 +30,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { useUrlParam } from '@/hooks/useUrlParam'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
@@ -538,7 +539,7 @@ function PromptView({
   )
 }
 
-function verdictVariant(verdict: PromptEvalSummary['verdict']) {
+function verdictKind(verdict: PromptEvalSummary['verdict']) {
   if (verdict === 'pass') return 'success' as const
   if (verdict === 'fail') return 'danger' as const
   return 'warning' as const
@@ -592,9 +593,9 @@ function VersionList({
                 {v.content_sha256.slice(0, 8)}
               </span>
               {evaluation && (
-                <Badge variant={verdictVariant(evaluation.verdict)}>
+                <StatusBadge status={verdictKind(evaluation.verdict)}>
                   {evaluation.verdict}
-                </Badge>
+                </StatusBadge>
               )}
             </div>
             {v.summary && (

@@ -39,6 +39,7 @@ import {
 } from '@/api/endpoints'
 import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { StatusIcon, type StatusKind } from '@/components/ui/status-badge'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
@@ -1604,6 +1605,14 @@ const LATEST_LABEL: Record<DeploymentStatus, string> = {
   success: 'deployed',
 }
 
+const LATEST_KIND: Record<DeploymentStatus, StatusKind> = {
+  failed: 'danger',
+  in_progress: 'running',
+  pending: 'pending',
+  rolled_back: 'danger',
+  success: 'success',
+}
+
 // The environments of a deployable project, or the release of a
 // releasable one. The project list and Work › Deployments show it.
 // fallow-ignore-next-line complexity
@@ -1646,6 +1655,7 @@ function LatestDeploymentPill({
     <p
       className={`mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-xs ${tone}`}
     >
+      <StatusIcon status={LATEST_KIND[latest.status]} />
       <span>{latest.tag ?? latest.committish ?? '—'}</span>
       <span>{LATEST_LABEL[latest.status]}</span>
     </p>

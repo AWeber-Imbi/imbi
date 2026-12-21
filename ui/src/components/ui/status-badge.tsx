@@ -36,22 +36,34 @@ const KINDS: Record<
 }
 
 /**
- * A Badge in the color of its status, with the status icon. The
- * `status-icon` rule in index.css hides the icon, and shows it only in a
- * color vision mode, so that a status does not show its meaning by color
- * alone.
+ * A Badge in the color of its status, with the status icon. `variant`
+ * keeps a badge color that differs from the color of the status.
  */
 export function StatusBadge({
   children,
   className,
   status,
+  variant,
   ...props
-}: Omit<BadgeProps, 'variant'> & { status: StatusKind }) {
-  const { icon: Icon, variant } = KINDS[status]
+}: BadgeProps & { status: StatusKind }) {
   return (
-    <Badge className={cn('gap-1', className)} variant={variant} {...props}>
-      <Icon aria-hidden className="status-icon size-3 shrink-0" />
+    <Badge
+      className={cn('gap-1', className)}
+      variant={variant ?? KINDS[status].variant}
+      {...props}
+    >
+      <StatusIcon status={status} />
       {children}
     </Badge>
   )
+}
+
+/**
+ * The icon of a status. The `status-icon` rule in index.css hides it, and
+ * shows it only in a color vision mode, so that a status does not show its
+ * meaning by color alone.
+ */
+export function StatusIcon({ status }: { status: StatusKind }) {
+  const Icon = KINDS[status].icon
+  return <Icon aria-hidden className="status-icon size-3 shrink-0" />
 }

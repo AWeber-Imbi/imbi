@@ -1,4 +1,8 @@
-import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
+import {
+  StatusBadge,
+  StatusIcon,
+  type StatusKind,
+} from '@/components/ui/status-badge'
 import { cn } from '@/lib/utils'
 import type { ScheduledRun } from '@/types/scheduler'
 
@@ -46,10 +50,13 @@ export function RecentRuns({ runs }: { runs: ScheduledRun[] }) {
         const state = runDisplayState(run)
         return (
           <span
-            className={cn('size-2 rounded-full bg-current', DOT[state])}
+            className={cn('inline-flex', DOT[state])}
             key={run.run_id}
             title={STATE_LABELS[state]}
-          />
+          >
+            <span className="status-dot size-2 rounded-full bg-current" />
+            <StatusIcon status={KIND[state]} />
+          </span>
         )
       })}
     </span>

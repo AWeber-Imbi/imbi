@@ -26,6 +26,7 @@ import { DiffText } from '@/components/ui/diff-text'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
@@ -364,7 +365,7 @@ function VersionRow({
       role="listitem"
     >
       <span className="w-10 font-medium">v{v.version}</span>
-      <Badge variant={STATE_BADGE[v.state]}>{v.state}</Badge>
+      <StatusBadge status={STATE_BADGE[v.state]}>{v.state}</StatusBadge>
       <span className="text-tertiary font-mono text-xs">
         {shortSha(v.source_commit_sha)}
       </span>

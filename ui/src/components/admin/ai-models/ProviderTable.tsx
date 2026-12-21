@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Sk } from '@/components/ui/skeleton'
 import { SortButton, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Switch } from '@/components/ui/switch'
 import {
   Table,
@@ -442,7 +443,7 @@ function BaseUrl({ custom, url }: { custom: boolean; url: null | string }) {
 
 function CredentialsCell({ provider }: CredentialsCellProps) {
   if (!provider) {
-    return <Badge variant="neutral">Not configured</Badge>
+    return <StatusBadge status="neutral">Not configured</StatusBadge>
   }
   if (provider.auth_kind === 'iam') {
     return <Badge variant="info">IAM role</Badge>
@@ -453,7 +454,7 @@ function CredentialsCell({ provider }: CredentialsCellProps) {
   if (provider.has_credentials) {
     return (
       <span className="flex items-center gap-2">
-        <Badge variant="success">Key set</Badge>
+        <StatusBadge status="success">Key set</StatusBadge>
         {provider.credential_hint && (
           <span className="text-tertiary font-mono text-xs">
             ••••{provider.credential_hint}
@@ -462,7 +463,7 @@ function CredentialsCell({ provider }: CredentialsCellProps) {
       </span>
     )
   }
-  return <Badge variant="warning">No key</Badge>
+  return <StatusBadge status="warning">No key</StatusBadge>
 }
 
 const cents = new Intl.NumberFormat('en-US', {

@@ -10,14 +10,14 @@ import {
 } from '@/components/packages/AdvisoryChips'
 import { ComponentNotesDialog } from '@/components/packages/ComponentNotesDialog'
 import { EnvironmentChips } from '@/components/packages/EnvironmentChips'
-import { statusLabel, statusVariant } from '@/components/packages/status'
+import { statusKind, statusLabel } from '@/components/packages/status'
 import { useComponentGovernance } from '@/components/packages/useComponentGovernance'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FilterPopover } from '@/components/ui/filter-popover'
 import { Sk } from '@/components/ui/skeleton'
 import { SortButton, useSort } from '@/components/ui/sortable'
 import { StatCard } from '@/components/ui/stat-card'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Table,
   TableBody,
@@ -269,9 +269,9 @@ function FindingRow({
         </TableCell>
         <TableCell className="px-4 py-2">
           {row.status ? (
-            <Badge variant={statusVariant(row.status)}>
+            <StatusBadge status={statusKind(row.status)}>
               {statusLabel(row.status)}
-            </Badge>
+            </StatusBadge>
           ) : (
             <span className="text-tertiary text-xs">—</span>
           )}

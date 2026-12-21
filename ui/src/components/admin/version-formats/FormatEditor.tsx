@@ -2,10 +2,10 @@ import { useState } from 'react'
 
 import { AlertTriangle } from 'lucide-react'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { schemeError, schemePattern } from '@/lib/calverSchemes'
 import { fullMatch, isValidPattern } from '@/lib/versionFormats'
 
@@ -115,8 +115,8 @@ export function FormatEditor({
           placeholder="Test a version"
           value={test}
         />
-        {matched && <Badge variant="success">Match</Badge>}
-        {noMatch && <Badge variant="danger">No match</Badge>}
+        {matched && <StatusBadge status="success">Match</StatusBadge>}
+        {noMatch && <StatusBadge status="danger">No match</StatusBadge>}
       </div>
       <div className="mt-4 flex justify-end gap-2">
         <Button onClick={onCancel} size="sm" variant="ghost">

@@ -1,14 +1,15 @@
+import type { StatusKind } from '@/components/ui/status-badge'
 import type { ComponentStatus } from '@/types'
 
 /**
- * Badge variant per governance status.
+ * Status kind (badge color and icon) per governance status.
  *
  * There is no "current" value. An unmarked package or version is the
  * absence of a mark, and the absence renders as an invitation to set
  * one ("Set status") rather than as a green badge asserting a review
  * that never happened.
  */
-export const STATUS_VARIANT: Record<ComponentStatus, 'danger' | 'warning'> = {
+export const STATUS_KIND: Record<ComponentStatus, StatusKind> = {
   deprecated: 'warning',
   forbidden: 'danger',
 }
@@ -21,10 +22,10 @@ export const STATUS_LABEL: Record<ComponentStatus, string> = {
 /** The marks a status menu offers, strictest last. */
 export const STATUS_OPTIONS: ComponentStatus[] = ['deprecated', 'forbidden']
 
-export function statusLabel(status: ComponentStatus) {
-  return STATUS_LABEL[status]
+export function statusKind(status: ComponentStatus) {
+  return STATUS_KIND[status]
 }
 
-export function statusVariant(status: ComponentStatus) {
-  return STATUS_VARIANT[status]
+export function statusLabel(status: ComponentStatus) {
+  return STATUS_LABEL[status]
 }

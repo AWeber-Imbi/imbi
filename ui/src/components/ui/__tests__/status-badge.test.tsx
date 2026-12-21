@@ -41,6 +41,16 @@ describe('StatusBadge', () => {
     expect(screen.getByText('Running')).toHaveClass('bg-info')
   })
 
+  it('keeps a variant that differs from the status color', () => {
+    const { container } = render(
+      <StatusBadge status="success" variant="default">
+        Connected
+      </StatusBadge>,
+    )
+    expect(screen.getByText('Connected')).toHaveClass('bg-action')
+    expect(container.querySelector('svg.status-icon')).toBeInTheDocument()
+  })
+
   it('has an icon for a neutral status', () => {
     const { container } = render(
       <StatusBadge status="neutral">Paused</StatusBadge>,

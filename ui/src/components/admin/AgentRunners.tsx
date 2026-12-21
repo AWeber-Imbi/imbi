@@ -9,13 +9,14 @@ import { getEgressSyncStatus, listHarnessPools } from '@/api/endpoints'
 import { ticketsPath } from '@/components/agents/agentsNav'
 import { useNow } from '@/components/agents/useNow'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { Badge, type BadgeProps } from '@/components/ui/badge'
+import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Sk } from '@/components/ui/skeleton'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import {
   headerWithFilter,
   useTableFacets,
@@ -57,8 +58,8 @@ const SORT = {
 
 type SortKey = keyof typeof SORT
 
-const STATE_VARIANT: Record<HarnessRunner['state'], BadgeProps['variant']> = {
-  busy: 'info',
+const STATE_KIND: Record<HarnessRunner['state'], StatusKind> = {
+  busy: 'running',
   fenced: 'danger',
   idle: 'success',
   offline: 'neutral',
@@ -168,9 +169,9 @@ function ChainCell({ runner }: { runner: HarnessRunner }) {
     )
   }
   const badge = chain.state !== 'running' && (
-    <Badge variant={chain.state === 'stuck' ? 'danger' : 'warning'}>
+    <StatusBadge status={chain.state === 'stuck' ? 'danger' : 'warning'}>
       {chain.state}
-    </Badge>
+    </StatusBadge>
   )
   return (
     <span className="flex flex-wrap items-center gap-2 text-xs">
@@ -252,7 +253,9 @@ function PoolCard({
     },
     {
       ...header('state', 'State', facet('state', 'State')),
-      render: (r) => <Badge variant={STATE_VARIANT[r.state]}>{r.state}</Badge>,
+      render: (r) => (
+        <StatusBadge status={STATE_KIND[r.state]}>{r.state}</StatusBadge>
+      ),
     },
     {
       header: 'Chain',

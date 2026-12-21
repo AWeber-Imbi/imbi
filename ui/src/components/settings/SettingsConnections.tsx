@@ -12,11 +12,12 @@ import {
   refreshMyIdentity,
   startMyIdentity,
 } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
+import type { BadgeProps } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import {
   Table,
   TableBody,
@@ -69,14 +70,14 @@ const STATUS_LABEL: Record<'not_connected' | IdentityConnectionStatus, string> =
     revoked: 'Revoked',
   }
 
-const STATUS_VARIANT: Record<
+const STATUS_BADGE: Record<
   'not_connected' | IdentityConnectionStatus,
-  'default' | 'destructive' | 'outline' | 'secondary'
+  { kind: StatusKind; variant: BadgeProps['variant'] }
 > = {
-  active: 'default',
-  expired: 'destructive',
-  not_connected: 'outline',
-  revoked: 'secondary',
+  active: { kind: 'success', variant: 'default' },
+  expired: { kind: 'danger', variant: 'destructive' },
+  not_connected: { kind: 'neutral', variant: 'outline' },
+  revoked: { kind: 'danger', variant: 'secondary' },
 }
 
 // fallow-ignore-next-line complexity
@@ -405,6 +406,7 @@ export function SettingsConnections() {
                   : null
                 const status: 'not_connected' | IdentityConnectionStatus =
                   connection?.status ?? 'not_connected'
+                const badge = STATUS_BADGE[status]
                 return (
                   <TableRow
                     key={integrationId ?? `${plugin.slug}:${integration.slug}`}
@@ -413,9 +415,9 @@ export function SettingsConnections() {
                       <ProviderCell integration={integration} plugin={plugin} />
                     </TableCell>
                     <TableCell>
-                      <Badge variant={STATUS_VARIANT[status]}>
+                      <StatusBadge status={badge.kind} variant={badge.variant}>
                         {STATUS_LABEL[status]}
-                      </Badge>
+                      </StatusBadge>
                     </TableCell>
                     <TableCell className="text-secondary text-sm">
                       {formatDateTime(connection?.last_used_at ?? null)}
