@@ -292,6 +292,17 @@ class ApproverTests(AgentRequestTestCase):
             await self.todo_request(self.member, task['short_id']),
             request['id'],
         )
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT payload->>'reason' FROM tickets.events"
+                " WHERE type = 'request.rerouted'"
+                " AND payload->>'request_id' = %s",
+                (str(request['id']),),
+            )
+            self.assertEqual(
+                await cursor.fetchone(),
+                ('The approver agent gave no answer that Imbi could use',),
+            )
 
     async def test_a_cancel_gives_the_request_to_the_role(self) -> None:
         reviewer = await self.make_agent('reviewer')

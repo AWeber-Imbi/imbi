@@ -287,6 +287,47 @@ class AfterOpenTests(unittest.IsolatedAsyncioTestCase):
         sent = publish.await_args.args[1]
         self.assertEqual(sent['org_slug'], 'acme')
         self.assertEqual(sent['short_id'], 'T-1')
+        self.assertEqual(
+            store.request_to_person.await_args.kwargs['reason'],
+            'Imbi could not make the ticket of the approver agent',
+        )
+
+    async def test_no_ticket_create_gives_the_reason(self) -> None:
+        store = mock.AsyncMock()
+        store.request_to_person.return_value = None
+        request = {
+            'id': '7d4ad0d4-5c8c-4b2c-9d4a-1f6f3c3a5e10',
+            'status': 'open',
+            'answerer_kind': 'agent',
+            'answerer': 'reviewer',
+            'kind': 'approval',
+            'artifact_digests': None,
+        }
+        with (
+            mock.patch.object(
+                agent_requests.agent_refs,
+                'slugs_by_id',
+                mock.AsyncMock(return_value={'reviewer': 'reviewer'}),
+            ),
+            mock.patch.object(
+                agent_requests.tickets_api,
+                'owner_or_service_account',
+                mock.AsyncMock(return_value=None),
+            ),
+        ):
+            await agent_requests.after_open(
+                mock.Mock(),
+                store,
+                'acme',
+                {**TASK, 'owner': 'al@example.com'},
+                request,
+                nobody=False,
+            )
+        self.assertEqual(
+            store.request_to_person.await_args.kwargs['reason'],
+            'Neither the ticket owner nor the service account of the '
+            'approver agent has ticket:create',
+        )
 
     async def test_no_change_keeps_the_rows(self) -> None:
         request = {'status': 'open', 'answerer_kind': 'person'}

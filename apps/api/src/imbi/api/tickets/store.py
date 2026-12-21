@@ -5265,11 +5265,13 @@ class TicketStore:
         actor: Actor,
         *,
         only_from: AnswererKind,
+        reason: str | None = None,
     ) -> tuple[Row, Row] | None:
         """Give an open request that goes to ``only_from`` to the person
         in the approver role of the initiative, else to the person on
-        the ticket, with ``request.rerouted``. Return the task and the
-        request as they are now; ``None`` when it did not change."""
+        the ticket, with ``request.rerouted`` and why (``reason``).
+        Return the task and the request as they are now; ``None`` when
+        it did not change."""
         async with self._write(organization_id, short_id) as write:
             person = None
             if write.task['initiative_id'] is not None:
@@ -5299,6 +5301,7 @@ class TicketStore:
                     'request_id': str(request_id),
                     'answerer_kind': kind,
                     'answerer': person,
+                    'reason': reason,
                 },
                 actor,
             )

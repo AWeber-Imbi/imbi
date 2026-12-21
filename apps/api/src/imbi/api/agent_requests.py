@@ -180,13 +180,21 @@ async def _ask_agent(
             'digests': request['artifact_digests'],
         },
     )
+    reason = 'Imbi could not make the ticket of the approver agent'
     try:
         slugs = await agent_refs.slugs_by_id(db, org_id, {agent_id})
         owner = await tickets_api.owner_or_service_account(
             db, org_slug, task['owner'], agent_id
         )
-        if agent_id not in slugs or owner is None:
-            raise LookupError('the approver agent cannot take the ticket')
+        if agent_id not in slugs:
+            reason = 'The approver agent is not in the organization'
+            raise LookupError(reason)
+        if owner is None:
+            reason = (
+                'Neither the ticket owner nor the service account of the '
+                'approver agent has ticket:create'
+            )
+            raise LookupError(reason)
         with tickets_api.write_errors(short_id):
             await tickets_api.make_task(
                 db,
@@ -215,7 +223,14 @@ async def _ask_agent(
             exc_info=True,
         )
         return await to_person(
-            db, store, org_slug, org_id, short_id, request['id'], 'agent'
+            db,
+            store,
+            org_slug,
+            org_id,
+            short_id,
+            request['id'],
+            'agent',
+            reason=reason,
         )
     return None
 
@@ -267,6 +282,7 @@ async def to_person(
     request_id: uuid.UUID,
     only_from: ticket_store.AnswererKind,
     actor: tickets.Actor = tickets.IMBI,
+    reason: str | None = None,
 ) -> tuple[Row, Row] | None:
     """Give the request to the person in the approver role of the
     initiative, else to the person on the ticket, and send it to that
@@ -275,7 +291,12 @@ async def to_person(
     requests."""
     try:
         changed = await store.request_to_person(
-            organization_id, short_id, request_id, actor, only_from=only_from
+            organization_id,
+            short_id,
+            request_id,
+            actor,
+            only_from=only_from,
+            reason=reason,
         )
     except (tickets.TaskNotFound, tickets.TaskClosed):
         return None
@@ -379,6 +400,7 @@ async def answered(
         short_id,
         request_id,
         'agent',
+        reason='The approver agent gave no answer that Imbi could use',
     )
 
 

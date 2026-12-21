@@ -22,6 +22,14 @@ describe('systemText', () => {
         event(4, 'reopened', { outcome: 'done_acted', reason: 'Still broken' }),
       ),
     ).toBe('Reopened: Still broken')
+    expect(
+      systemText(
+        event(5, 'request.rerouted', {
+          answerer: null,
+          reason: 'No ticket:create',
+        }),
+      ),
+    ).toBe('Request given to the person on the ticket: No ticket:create')
   })
 
   it('words team and custom field changes', () => {

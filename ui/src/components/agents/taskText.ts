@@ -108,6 +108,8 @@ export function systemText(
       return `Reopened${p.reason ? `: ${p.reason}` : ''}`
     case 'request.opened':
       return `Asked for ${p.kind === 'approval' ? 'approval' : 'input'}: ${p.title}`
+    case 'request.rerouted':
+      return `Request given to ${p.answerer ? nameOf(String(p.answerer)) : 'the person on the ticket'}${p.reason ? `: ${p.reason}` : ''}`
     case 'request.resolved':
       return `${RESOLVED[p.status as TaskRequestView['status']] ?? p.status} by ${p.resolved_by ?? e.actor_id}`
     case 'roles.changed':
