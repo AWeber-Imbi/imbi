@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import css from '@/index.css?raw'
 import { render, screen } from '@/test/utils'
 
-import { StatusBadge } from '../status-badge'
+import { StatusBadge, StatusDot } from '../status-badge'
 
 // The two status-icon rules of index.css, without the rest of the file.
 const RULES = css.slice(
@@ -39,6 +39,19 @@ describe('StatusBadge', () => {
   it('maps a kind to its badge color', () => {
     render(<StatusBadge status="running">Running</StatusBadge>)
     expect(screen.getByText('Running')).toHaveClass('bg-info')
+  })
+
+  it('gives a status dot the status icon', () => {
+    const { container } = render(
+      <StatusDot className="size-2" data-bar="T-1" status="danger" />,
+    )
+    expect(container.querySelector('.status-dot')).toHaveAttribute(
+      'data-bar',
+      'T-1',
+    )
+    expect(container.querySelector('svg.status-icon')).toHaveClass(
+      'text-danger',
+    )
   })
 
   it('has an icon for a neutral status', () => {

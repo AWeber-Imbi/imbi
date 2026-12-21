@@ -1,15 +1,15 @@
 import { Check, ChevronDown } from 'lucide-react'
 
-import { Badge } from '@/components/ui/badge'
 import {
   Popover,
   PopoverClose,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { StatusBadge } from '@/components/ui/status-badge'
 import type { ComponentStatus } from '@/types'
 
-import { STATUS_LABEL, STATUS_OPTIONS, STATUS_VARIANT } from './status'
+import { STATUS_KIND, STATUS_LABEL, STATUS_OPTIONS } from './status'
 
 interface ComponentStatusMenuProps {
   disabled?: boolean
@@ -42,9 +42,9 @@ export function ComponentStatusMenu({
           type="button"
         >
           {status ? (
-            <Badge variant={STATUS_VARIANT[status]}>
+            <StatusBadge status={STATUS_KIND[status]}>
               {STATUS_LABEL[status]}
-            </Badge>
+            </StatusBadge>
           ) : (
             <span className="border-tertiary text-tertiary hover:text-secondary inline-flex h-5 items-center rounded border px-1.5 text-[11px] whitespace-nowrap">
               Set status
@@ -80,9 +80,9 @@ export function ComponentStatusMenu({
               <Check
                 className={`size-3 ${option === status ? 'text-action' : 'opacity-0'}`}
               />
-              <Badge variant={STATUS_VARIANT[option]}>
+              <StatusBadge status={STATUS_KIND[option]}>
                 {STATUS_LABEL[option]}
-              </Badge>
+              </StatusBadge>
             </button>
           </PopoverClose>
         ))}

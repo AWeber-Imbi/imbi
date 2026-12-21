@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { JsonBlock } from '@/components/workflows/JsonBlock'
 import { ViewTab } from '@/components/workflows/WorkflowsManagement'
@@ -173,10 +174,10 @@ export function SwarmDetail({
 /** Active, draft, or a new version that waits for activation. */
 export function SwarmStateBadge({ swarm }: { swarm: Swarm }) {
   const { active_version: active, draft_version: draft } = swarm
-  if (active === null) return <Badge variant="info">Draft</Badge>
+  if (active === null) return <StatusBadge status="info">Draft</StatusBadge>
   if (draft !== null && draft > active)
-    return <Badge variant="warning">New version available</Badge>
-  return <Badge variant="success">Active v{active}</Badge>
+    return <StatusBadge status="warning">New version available</StatusBadge>
+  return <StatusBadge status="success">Active v{active}</StatusBadge>
 }
 
 /** The versions, and the definition of the selected one (read-only). */
@@ -215,8 +216,8 @@ function Versions({ orgSlug, slug }: { orgSlug: string; slug: string }) {
               header: 'State',
               key: 'state',
               render: (v) => (
-                <Badge
-                  variant={
+                <StatusBadge
+                  status={
                     v.state === 'active'
                       ? 'success'
                       : v.state === 'draft'
@@ -225,7 +226,7 @@ function Versions({ orgSlug, slug }: { orgSlug: string; slug: string }) {
                   }
                 >
                   {v.state}
-                </Badge>
+                </StatusBadge>
               ),
             },
             {

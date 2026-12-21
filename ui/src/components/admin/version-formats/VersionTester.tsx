@@ -2,8 +2,8 @@ import { useState } from 'react'
 
 import { CircleCheck, CircleX } from 'lucide-react'
 
-import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { plural } from '@/lib/plural'
 import { fullMatch } from '@/lib/versionFormats'
 import type { TagFormat } from '@/types'
@@ -67,9 +67,9 @@ function VersionTesterResults({
           >
             <span className="text-secondary text-sm">{r.label}</span>
             {r.matched ? (
-              <Badge variant="success">Match</Badge>
+              <StatusBadge status="success">Match</StatusBadge>
             ) : (
-              <Badge variant="neutral">No match</Badge>
+              <StatusBadge status="neutral">No match</StatusBadge>
             )}
           </div>
         ))}

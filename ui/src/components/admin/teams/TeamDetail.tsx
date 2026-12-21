@@ -12,13 +12,13 @@ import {
 } from '@/api/endpoints'
 import { DefaultModelSelect } from '@/components/admin/ai-models/DefaultModelSelect'
 import { PersonPicker, usePeople } from '@/components/agents/ticketAttributes'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DynamicDetailFields } from '@/components/ui/dynamic-fields'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Table,
   TableBody,
@@ -305,9 +305,11 @@ export function TeamDetail({ onBack, onEdit, team }: TeamDetailProps) {
                       {member.email}
                     </TableCell>
                     <TableCell className="px-6 py-4">
-                      <Badge variant={member.is_active ? 'success' : 'neutral'}>
+                      <StatusBadge
+                        status={member.is_active ? 'success' : 'neutral'}
+                      >
                         {member.is_active ? 'Active' : 'Inactive'}
-                      </Badge>
+                      </StatusBadge>
                     </TableCell>
                     <TableCell className="px-6 py-4 text-right">
                       <TooltipProvider delayDuration={200}>

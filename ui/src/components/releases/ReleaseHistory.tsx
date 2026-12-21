@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { RichMarkdown } from '@/components/ui/rich-markdown'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
@@ -163,9 +164,9 @@ function BlockedNote({
             className="flex items-start gap-2 text-xs leading-relaxed"
             key={blocker.id || `${rel.tag}-${index}`}
           >
-            <Badge className="mt-px shrink-0" variant="danger">
+            <StatusBadge className="mt-px shrink-0" status="danger">
               {typeLabel(blocker.type)}
-            </Badge>
+            </StatusBadge>
             <span className="min-w-0 flex-1">
               {blocker.description}
               {blocker.created_by ? (

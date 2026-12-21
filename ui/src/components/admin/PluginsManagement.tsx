@@ -14,11 +14,11 @@ import {
 import { AdminSection } from '@/components/admin/AdminSection'
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EntityIcon } from '@/components/ui/entity-icon'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Switch } from '@/components/ui/switch'
 import {
   headerWithFilter,
@@ -215,9 +215,9 @@ export function PluginsManagement() {
                 ...header('status', 'Status', facet('status', 'Status')),
                 cellAlign: 'center',
                 render: (plugin) => (
-                  <Badge variant={plugin.enabled ? 'success' : 'warning'}>
+                  <StatusBadge status={plugin.enabled ? 'success' : 'warning'}>
                     {statusOf(plugin)}
-                  </Badge>
+                  </StatusBadge>
                 ),
               },
               {

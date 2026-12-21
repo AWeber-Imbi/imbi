@@ -21,7 +21,6 @@ import {
 
 import { resolveTicketRequest } from '@/api/endpoints'
 import { StageCardShell } from '@/components/deployments/StageCardShell'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ItemGroup } from '@/components/ui/item'
 import { ListRow } from '@/components/ui/list'
@@ -36,6 +35,7 @@ import {
   QuestionnaireTitle,
 } from '@/components/ui/questionnaire'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import { Textarea } from '@/components/ui/textarea'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useTheme } from '@/contexts/ThemeContext'
@@ -88,14 +88,12 @@ const OUTCOME: Partial<
 }
 
 /** The badge of the check verdicts the design knows; others show as is. */
-const VERDICT: Record<
-  string,
-  undefined | { label: string; variant: 'danger' | 'success' | 'warning' }
-> = {
-  fail: { label: 'Failing', variant: 'danger' },
-  pass: { label: 'Passing', variant: 'success' },
-  warn: { label: 'Watch', variant: 'warning' },
-}
+const VERDICT: Record<string, undefined | { kind: StatusKind; label: string }> =
+  {
+    fail: { kind: 'danger', label: 'Failing' },
+    pass: { kind: 'success', label: 'Passing' },
+    warn: { kind: 'warning', label: 'Watch' },
+  }
 
 /**
  * The latest report of each check: value, delta, baseline, verdict, and
@@ -135,9 +133,9 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
                   <span className="text-sm font-medium wrap-break-word">
                     {label(p.name)}
                   </span>
-                  <Badge variant={verdict?.variant ?? 'neutral'}>
+                  <StatusBadge status={verdict?.kind ?? 'neutral'}>
                     {verdict?.label ?? label(p.verdict ?? 'No verdict')}
-                  </Badge>
+                  </StatusBadge>
                 </div>
                 {detail.length > 0 && (
                   <div className="text-tertiary text-xs">

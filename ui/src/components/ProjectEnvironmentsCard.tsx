@@ -42,6 +42,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { StatusDot } from '@/components/ui/status-badge'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useEnvironmentEdgePatch } from '@/hooks/useEnvironmentEdgePatch'
 import { useLoginToEmail } from '@/hooks/useLoginToEmail'
@@ -51,6 +52,7 @@ import {
   formatFieldKey,
   formatFieldValue,
 } from '@/lib/project-field-formatting'
+import { DEPLOYMENT_STATUS, STATUS_TEXT } from '@/lib/status-colors'
 import { sanitizeUri } from '@/lib/utils'
 import type { DeploymentStatus, LatestDeployment, Project } from '@/types'
 
@@ -94,21 +96,6 @@ interface ProjectEnvironmentsCardProps {
 // URL is a base edge property (always present on the DEPLOYED_IN model); used
 // when the project's blueprints don't supply an explicit def for it.
 const URL_DEF: ProjectSchemaSectionProperty = { format: 'uri', type: 'string' }
-
-// Release lifecycle states for the project -> environment deployment edge.
-// Keyed by the ``DeploymentStatus`` enum (the ``current_status`` recorded on
-// the release -> environment edge), so the badges stay in lockstep with the
-// backend enum.
-const RELEASE_STATUS: Record<
-  DeploymentStatus,
-  { color: string; label: string; spin?: boolean }
-> = {
-  failed: { color: 'text-danger', label: 'Failed' },
-  in_progress: { color: 'text-warning', label: 'Deploying', spin: true },
-  pending: { color: 'text-tertiary', label: 'Queued' },
-  rolled_back: { color: 'text-warning', label: 'Rolled back' },
-  success: { color: 'text-success', label: 'Deployed' },
-}
 
 // Environment fields that are structural (the node itself) or already shown in
 // the header row. Everything else on the environment object is a dynamic,
@@ -743,14 +730,18 @@ function isDraftField(key: string, def: ProjectSchemaSectionProperty): boolean {
 
 // Status as a colored dot (spinner while deploying) beside a muted label.
 function ReleaseStatus({ status }: { status: string }) {
-  const meta = RELEASE_STATUS[status as DeploymentStatus]
+  const meta = DEPLOYMENT_STATUS[status as DeploymentStatus]
   if (!meta) return null
+  const color = STATUS_TEXT[meta.kind]
   return (
     <span className="text-secondary flex items-center gap-2 text-sm">
       {meta.spin ? (
-        <LoaderCircle className={`size-3 animate-spin ${meta.color}`} />
+        <LoaderCircle className={`size-3 animate-spin ${color}`} />
       ) : (
-        <span className={`size-2 rounded-full bg-current ${meta.color}`} />
+        <StatusDot
+          className={`size-2 rounded-full bg-current ${color}`}
+          status={meta.kind}
+        />
       )}
       {meta.label}
     </span>

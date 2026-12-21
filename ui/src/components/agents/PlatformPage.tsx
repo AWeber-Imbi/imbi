@@ -18,7 +18,6 @@ import { BindingReferenceSelect } from '@/components/admin/secrets/BindingRefere
 import { ServicePromptTab } from '@/components/admin/ServicePromptTab'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Alert } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -33,6 +32,7 @@ import {
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { Textarea } from '@/components/ui/textarea'
@@ -377,7 +377,7 @@ function MarketplacesCard({
                 render: (m) =>
                   m.sync_error ? (
                     <IconTooltip label={m.sync_error}>
-                      <Badge variant="danger">sync failed</Badge>
+                      <StatusBadge status="danger">sync failed</StatusBadge>
                     </IconTooltip>
                   ) : (
                     <span className="text-tertiary text-xs whitespace-nowrap">

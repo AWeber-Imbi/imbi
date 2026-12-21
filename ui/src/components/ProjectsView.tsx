@@ -39,6 +39,7 @@ import {
 } from '@/api/endpoints'
 import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { StatusIcon } from '@/components/ui/status-badge'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
@@ -51,6 +52,7 @@ import { sortByPipelineOrder } from '@/lib/environment-chains'
 import { absTime, parseServerTs, relTime } from '@/lib/formatDate'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
+import { DEPLOYMENT_STATUS } from '@/lib/status-colors'
 import { storage } from '@/lib/storage'
 import type { DeploymentStatus, LatestDeployment } from '@/types'
 
@@ -1638,14 +1640,16 @@ function LatestDeploymentPill({
   latest?: LatestDeployment | null
 }) {
   if (!latest) return null
+  const { kind } = DEPLOYMENT_STATUS[latest.status]
   const tone =
-    latest.status === 'failed' || latest.status === 'rolled_back'
+    kind === 'danger'
       ? 'border-danger bg-danger text-danger'
       : 'border-warning bg-warning text-warning'
   return (
     <p
       className={`mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-xs ${tone}`}
     >
+      <StatusIcon status={kind} />
       <span>{latest.tag ?? latest.committish ?? '—'}</span>
       <span>{LATEST_LABEL[latest.status]}</span>
     </p>

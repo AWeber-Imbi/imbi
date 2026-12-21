@@ -1,12 +1,12 @@
-import { Badge } from '@/components/ui/badge'
+import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 
 import type { WorkflowStatus } from './types'
 
-const VARIANT = {
+const KIND: Record<WorkflowStatus, StatusKind> = {
   active: 'success',
   draft: 'info',
   paused: 'neutral',
-} as const
+}
 
 export const LABEL: Record<WorkflowStatus, string> = {
   active: 'Active',
@@ -15,5 +15,5 @@ export const LABEL: Record<WorkflowStatus, string> = {
 }
 
 export function WorkflowStatusBadge({ status }: { status: WorkflowStatus }) {
-  return <Badge variant={VARIANT[status]}>{LABEL[status]}</Badge>
+  return <StatusBadge status={KIND[status]}>{LABEL[status]}</StatusBadge>
 }
