@@ -217,6 +217,16 @@ class InternalServiceSeedTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(result.account_created for result in results))
         self.assertEqual(db.created, [])
 
+    async def test_an_account_of_an_organization_is_refused(self) -> None:
+        """An org admin's account with a service slug gets no role."""
+        db = FakeGraph({'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}]})
+        db.match_result = [mock.Mock(org_id='org-1')]
+
+        with self.assertRaises(internal_services.SeedError):
+            await internal_services.seed_internal_services(db, 'aweber', {})
+
+        self.assertEqual(db.issued('MERGE (s)-[m:MEMBER_OF]->(o)'), [])
+
 
 class ClientCredentialTestCase(unittest.IsolatedAsyncioTestCase):
     """Credential handling for imbi-scheduler."""

@@ -187,6 +187,7 @@ async def seed_internal_services(
     # credential but lose its secret, and a retry reports it unchanged.
     skipped: set[str] = set()
     for service in INTERNAL_SERVICES:
+        await _refuse_org_account(db, service)
         if service.optional and not await _role_exists(db, service):
             if env.get(service.secret_var):
                 # The deployment gives this key to its service. Skipped,
@@ -231,6 +232,22 @@ async def _role_exists(db: graph.Graph, service: InternalService) -> bool:
             ['slug'],
         )
     )
+
+
+async def _refuse_org_account(
+    db: graph.Graph, service: InternalService
+) -> None:
+    """Refuse an account of the service's slug that an organization
+    owns (``org_id``). An admin of that organization made it and can
+    hold its credentials: the seed must not give it a service role."""
+    for account in await db.match(
+        models.ServiceAccount, {'slug': service.slug}
+    ):
+        if getattr(account, 'org_id', None):
+            raise SeedError(
+                f'The service account {service.slug!r} belongs to an '
+                f'organization: delete or rename it, then seed again'
+            )
 
 
 async def _ensure_account(
