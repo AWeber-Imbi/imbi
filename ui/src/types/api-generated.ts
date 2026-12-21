@@ -24854,7 +24854,7 @@ export interface components {
             blocks_most?: components["schemas"]["PMBlocker"] | null;
             /**
              * People
-             * @description By email: the people of the initiative, of its open tickets, and of the other initiatives who set their working hours. A person who is not here can be at work at any time.
+             * @description By email: the people of the initiative, of its open tickets, and of the other initiatives who set their working hours. A person who is not here can still be off.
              */
             people?: {
                 [key: string]: components["schemas"]["PMPerson"];
@@ -38077,8 +38077,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slug: string;
                 org_slug: string;
+                slug: string;
             };
             cookie?: never;
         };
