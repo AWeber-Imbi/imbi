@@ -541,21 +541,21 @@ async def delete_team(
             ['id', 'org_id'],
             conn=conn,
         )
-
-    if not records:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Team with slug {slug!r} not found',
+        if not records:
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Team with slug {slug!r} not found',
+            )
+        team_id, org_id = (
+            str(graph.parse_agtype(records[0][k])) for k in ('id', 'org_id')
         )
-    team_id, org_id = (
-        str(graph.parse_agtype(records[0][k])) for k in ('id', 'org_id')
-    )
+        # In the same transaction: a limit row with no team would hold
+        # back work.
+        await reviews.delete(conn, org_id, team_id)
     # A key that tickets use stays, so that no id is given again.
     with contextlib.suppress(prefixes.KeyLocked):
         async with db.pool.connection() as conn, conn.transaction():
             await prefixes.claim(conn, org_id, None, team_id=team_id)
-    async with db.pool.connection() as conn:
-        await reviews.delete(conn, org_id, team_id)
 
 
 class TeamKeySet(pydantic.BaseModel):
@@ -680,6 +680,7 @@ async def get_team_review_limit(
 @teams_router.put('/{slug}/review-limit')
 async def set_team_review_limit(
     org_id: organizations.MemberOrgId,
+    org_slug: str,
     slug: str,
     data: TeamReviewLimit,
     db: graph.Pool,
@@ -695,8 +696,9 @@ async def set_team_review_limit(
         404: No such team.
 
     """
-    team_id = await _team_id(db, org_id, slug)
-    async with db.pool.connection() as conn:
+    # The lock of delete_team: no limit for a team that is deleted.
+    async with deploy_approvals.team_lock(db, org_slug, slug) as conn:
+        team_id = await _team_id(db, org_id, slug)
         return TeamReviewQueue.model_validate(
             await reviews.write(
                 conn, org_id, team_id, data.review_limit, auth.principal_name

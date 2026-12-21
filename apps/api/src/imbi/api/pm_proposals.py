@@ -669,7 +669,6 @@ async def apply(
         initiative = await _initiative(conn, org_id, proposal['initiative_id'])
         if initiative is None:  # pragma: no cover - the rows go with it
             return proposal
-        off = await _off(conn, list(pending.values()))
     made: dict[int, str] = {}
     for index, action in pending.items():
         item = actions[index]
@@ -700,6 +699,8 @@ async def apply(
             named = await _in_initiative(
                 conn, org_id, proposal['initiative_id'], _tickets_named(action)
             )
+            # Time off as it is now: a decision can come days later.
+            off = await _off(conn, [action])
         if reason := _refusal(action, initiative, named, {}, off):
             item.update(state='refused', reason=reason)
         else:

@@ -176,6 +176,8 @@ class AvailabilityPreferences(pydantic.BaseModel):
 
     @pydantic.model_validator(mode='after')
     def _hours(self) -> typing.Self:
+        if self.start.tzinfo or self.end.tzinfo:
+            raise ValueError('start and end are times in timezone')
         if self.end <= self.start:
             raise ValueError('end must be after start')
         self.days = sorted(set(self.days))

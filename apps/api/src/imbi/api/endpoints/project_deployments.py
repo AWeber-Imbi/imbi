@@ -3357,7 +3357,7 @@ async def _assert_ref_unmoved(
 ) -> None:
     """Refuse with 409 when ``ref`` no longer names ``sha``.
 
-    ``None`` means no gate approved a sha, so there is nothing to check.
+    ``None`` means there is no sha to check.
     The dispatch sends a ref name, not the sha that the release-period
     gate checked. A failed resolve raises, so this fails closed. The
     window between this resolve and the dispatch stays open (#1321,
@@ -3368,12 +3368,13 @@ async def _assert_ref_unmoved(
     current = await call_with_timeout(
         handler.resolve_committish(ctx, credentials, committish=ref)
     )
-    if current.sha.lower() != sha.lower():
+    # ``sha`` can be a short commit, such as the committish of a cut.
+    if not versioning.same_commit(current.sha, sha):
         raise fastapi.HTTPException(
             status_code=409,
             detail=(
-                f'{ref} moved from {sha} to {current.sha} after Imbi '
-                f'checked it, so Imbi did not use it.'
+                f'{ref} names {current.sha}, not {sha}: it moved or was '
+                f'made at another commit, so Imbi did not use it.'
             ),
         )
 
@@ -3845,8 +3846,13 @@ async def _cut_tag_and_release(
         project_id=project_id,
         log_context=log_context,
     )
+    # A tag that was there before must name the requested commit too, so
+    # that the Release is not recorded for a commit the tag does not name.
+    expected = approved
+    if expected is None and cut == 'existed':
+        expected = from_committish
     await _assert_ref_unmoved(
-        handler, ctx, _resolve_credentials(ctx, credentials), tag, approved
+        handler, ctx, _resolve_credentials(ctx, credentials), tag, expected
     )
     release_info = await _create_remote_release(
         db,

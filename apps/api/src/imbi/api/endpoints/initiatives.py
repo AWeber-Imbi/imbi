@@ -1414,7 +1414,7 @@ class PMInitiative(pydantic.BaseModel):
         default_factory=dict[str, PMPerson],
         description='By email: the people of the initiative, of its open '
         'tickets, and of the other initiatives who set their working '
-        'hours. A person who is not here can be at work at any time.',
+        'hours. A person who is not here can still be off.',
     )
 
 

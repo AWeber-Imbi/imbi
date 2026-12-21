@@ -41,6 +41,7 @@ class ModelTests(unittest.TestCase):
             {'timezone': 'Mars/Base'},
             {'start': '17:00', 'end': '09:00'},
             {'days': [0]},
+            {'start': '09:00+02:00'},
             {'time_off': [{'start': '2026-12-26', 'end': '2026-12-24'}]},
         ):
             with self.assertRaises(pydantic.ValidationError, msg=body):
