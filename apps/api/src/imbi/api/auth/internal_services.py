@@ -12,7 +12,8 @@ own account for the deploy and rollback steps of a workflow (ADR 0021).
 imbi-assistant and imbi-slackbot forward the *caller's* token for
 their tool calls. Their own accounts only call models through imbi-api
 (``POST /ai/v1/messages`` and ``/ai/v1/decide``, ``ai_provider:token``).
-imbi-mcp has no entry.
+imbi-pm calls imbi-api as its own account to do the work of the PM
+agent (ADR 0040). imbi-mcp has no entry.
 
 Credentials come from the environment when it supplies them, so a
 deployment whose secret already lives in a Helm values file or an
@@ -115,6 +116,16 @@ INTERNAL_SERVICES: tuple[InternalService, ...] = (
         credential='api_key',
         client_id_var=None,
         secret_var='IMBI_SLACKBOT_API_TOKEN',
+        optional=True,
+    ),
+    InternalService(
+        slug=common_permissions.PM_ACCOUNT,
+        display_name='Imbi PM',
+        description='Does the work of the PM agent (ADR 0040)',
+        role_slug=common_permissions.PM_ACCOUNT,
+        credential='client_credential',
+        client_id_var='IMBI_PM_SA_CLIENT_ID',
+        secret_var='IMBI_PM_SA_CLIENT_SECRET',
         optional=True,
     ),
 )

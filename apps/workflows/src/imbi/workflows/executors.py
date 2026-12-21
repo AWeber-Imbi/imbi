@@ -58,6 +58,7 @@ import psycopg
 import pydantic
 
 from imbi.common import graph, models, versioning
+from imbi.common.api import credentials
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.llm import spend, typesafe
 from imbi.common.plugins import base
@@ -123,7 +124,6 @@ _DEPLOYMENT_PORTS = {'success': 0, 'failure': 1, 'cancelled': 1}
 #: The same for the status of a ``Deployment`` node.
 _DEPLOYMENT_NODE_PORTS = {'success': 0, 'failed': 1, 'rolled_back': 1}
 
-HTTP_OK = 200
 HTTP_CLIENT_ERROR = 400
 HTTP_FORBIDDEN = 403
 HTTP_SERVER_ERROR = 500
@@ -232,43 +232,38 @@ class Api:
     ) -> None:
         self._client = client
         self._config = config
-        self._token: str | None = None
-        self._expires_at = _now()
-        self._lock = asyncio.Lock()
+        self.credentials = credentials.ClientCredentials(
+            client,
+            config.api_base_url,
+            config.sa_client_id,
+            config.sa_client_secret,
+            'IMBI_WORKFLOWS_SA',
+        )
         #: When imbi-api last sent a response, so a later connection
         #: error starts a new outage.
         self.answered_at: datetime.datetime | None = None
 
     async def bearer(self) -> str:
-        async with self._lock:
-            if self._token and _now() < self._expires_at:
-                return self._token
-            secret = self._config.sa_client_secret
-            if not (self._config.sa_client_id and secret):
-                raise StepError('service_account_not_configured', retry=False)
-            response = await self._client.post(
-                self._config.api_base_url + '/auth/token',
-                data={
-                    'grant_type': 'client_credentials',
-                    'client_id': self._config.sa_client_id,
-                    'client_secret': secret.get_secret_value(),
-                },
-            )
-            self.answered_at = _now()
-            if response.status_code != HTTP_OK:
+        try:
+            return await self.credentials.token()
+        except credentials.TokenError as e:
+            if e.code == 'not_configured':
                 raise StepError(
-                    f'token_http_{response.status_code}',
-                    retry=response.status_code >= HTTP_SERVER_ERROR,
-                    responded=True,
-                )
-            body = response.json()
-            self._token = str(body['access_token'])
-            # Refresh a minute early, so a call never starts with a token
-            # about to lapse.
-            self._expires_at = _now() + datetime.timedelta(
-                seconds=int(body.get('expires_in', 900)) - 60
-            )
-            return self._token
+                    'service_account_not_configured', retry=False
+                ) from e
+            raise StepError(
+                e.code,
+                retry=(e.status_code or 0) >= HTTP_SERVER_ERROR
+                or e.code == 'token_invalid',
+                responded=True,
+            ) from e
+        finally:
+            # A token response ends an outage too.
+            responded = self.credentials.responded_at
+            if responded and (
+                self.answered_at is None or responded > self.answered_at
+            ):
+                self.answered_at = responded
 
     async def request(  # noqa: PLR0913
         self,

@@ -171,5 +171,5 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
 
         await self.planner.run_round()
 
-        self.assertIsNone(self.planner.api._token)
+        self.assertIsNone(self.planner.api.credentials._token)
         self.assertEqual(self._done(), [])

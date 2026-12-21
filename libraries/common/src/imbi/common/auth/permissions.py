@@ -915,6 +915,7 @@ GATEWAY_ACCOUNT = 'imbi-gateway'
 WORKFLOWS_ACCOUNT = 'imbi-workflows'
 ASSISTANT_ACCOUNT = 'imbi-assistant'
 SLACKBOT_ACCOUNT = 'imbi-slackbot'
+PM_ACCOUNT = 'imbi-pm'
 #: All the internal service accounts.
 INTERNAL_ACCOUNTS = frozenset(
     {
@@ -923,6 +924,7 @@ INTERNAL_ACCOUNTS = frozenset(
         WORKFLOWS_ACCOUNT,
         ASSISTANT_ACCOUNT,
         SLACKBOT_ACCOUNT,
+        PM_ACCOUNT,
     }
 )
 

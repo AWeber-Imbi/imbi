@@ -136,6 +136,7 @@ class InternalServiceSeedTestCase(unittest.IsolatedAsyncioTestCase):
             'imbi-workflows',
             'imbi-assistant',
             'imbi-slackbot',
+            'imbi-pm',
         ]
         self.assertEqual([result.service.slug for result in results], slugs)
         self.assertTrue(all(result.account_created for result in results))

@@ -15,13 +15,13 @@ model call is tried again later.
 
 import asyncio
 import contextlib
-import datetime
 import json
 import logging
 import typing
 
 import httpx
 
+from imbi.common.api import credentials
 from imbi.pm import settings
 
 LOGGER = logging.getLogger(__name__)
@@ -143,36 +143,13 @@ class Api:
     def __init__(self, client: httpx.AsyncClient, config: settings.PM) -> None:
         self._client = client
         self._config = config
-        self._token: str | None = None
-        self._expires_at = datetime.datetime.min.replace(tzinfo=datetime.UTC)
-
-    async def _bearer(self) -> str:
-        now = datetime.datetime.now(datetime.UTC)
-        if self._token is not None and now < self._expires_at:
-            return self._token
-        secret = self._config.sa_client_secret
-        if not (self._config.sa_client_id and secret):
-            raise RuntimeError(
-                'imbi-pm service account is not configured '
-                '(IMBI_PM_SA_CLIENT_ID / _SECRET)'
-            )
-        response = await self._client.post(
-            self._config.api_base_url + '/auth/token',
-            data={
-                'grant_type': 'client_credentials',
-                'client_id': self._config.sa_client_id,
-                'client_secret': secret.get_secret_value(),
-            },
+        self.credentials = credentials.ClientCredentials(
+            client,
+            config.api_base_url,
+            config.sa_client_id,
+            config.sa_client_secret,
+            'IMBI_PM_SA',
         )
-        response.raise_for_status()
-        body = response.json()
-        self._token = str(body['access_token'])
-        # Refresh a minute early, so a call never starts with a token
-        # about to expire.
-        self._expires_at = now + datetime.timedelta(
-            seconds=int(body.get('expires_in', 900)) - 60
-        )
-        return self._token
 
     async def request(
         self,
@@ -189,12 +166,12 @@ class Api:
             json=json_body,
             headers={
                 **(headers or {}),
-                'Authorization': f'Bearer {await self._bearer()}',
+                'Authorization': f'Bearer {await self.credentials.token()}',
             },
         )
         if response.status_code == HTTP_UNAUTHORIZED:
             # A rotated secret or a revoked token: get a new one next time.
-            self._token = None
+            self.credentials.invalidate()
         response.raise_for_status()
         return response
 
