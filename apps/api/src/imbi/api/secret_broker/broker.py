@@ -466,16 +466,23 @@ class Decision:
 
 #: The enabled grants of an organization that allow a binding for an
 #: agent, the projects of a task, a purpose, and a delivery mode. A
-#: grant with no project ids allows any project. A grant with project
-#: ids must list all the projects of the task; a task with no project
-#: matches only
-#: such a grant.
+#: grant with no project ids allows any project when ``%(org_wide)s``.
+#: A grant with project ids must list all the projects of the task; a
+#: task with no project matches only a grant with no project ids.
 #: The grant ``g`` allows the task projects ``%(projects)s``.
 PROJECTS_ALLOWED = (
-    '(cardinality(g.project_ids) = 0'
+    '((cardinality(g.project_ids) = 0 AND %(org_wide)s)'
     ' OR (cardinality(%(projects)s::TEXT[]) > 0'
     ' AND %(projects)s::TEXT[] <@ g.project_ids))'
 )
+
+
+def org_wide_allowed(origin_kind: str | None) -> bool:
+    """Whether a grant with no project ids applies to a ticket of
+    ``origin_kind``. An analysis ticket of the PM agent skips the process
+    of its initiative, so it does not (#1620)."""
+    return origin_kind != task_store.PM_ANALYSIS_ORIGIN
+
 
 #: The subject is an agent or a workflow; the other is NULL, which
 #: matches nothing.
@@ -746,10 +753,12 @@ async def evaluate(
     delivery_target: str | None = None,
     *,
     workflow_id: str | None = None,
+    org_wide: bool = True,
 ) -> Decision:
     """Return the decision for a request, or raise the denial.
 
-    The subject is ``agent_id`` or ``workflow_id``, never both. No
+    The subject is ``agent_id`` or ``workflow_id``, never both. With
+    ``org_wide`` false, a grant with no project ids does not apply. No
     provider call. The binding row is locked ``FOR SHARE`` until the
     transaction ends, so it cannot be deleted under a new resolution.
 
@@ -798,6 +807,7 @@ async def evaluate(
             'purpose': purpose,
             'mode': delivery_mode,
             'projects': list(project_ids),
+            'org_wide': org_wide,
         },
     )
     if not grants:
@@ -1155,17 +1165,8 @@ class Broker:
                     request.delivery_mode,
                     request.ttl_seconds,
                     target,
+                    org_wide=org_wide_allowed(task['origin_kind']),
                 )
-                # An analysis ticket of the PM agent skips the process of
-                # its initiative, so a grant for the whole organization
-                # does not apply to it (#1620).
-                if (
-                    task['origin_kind'] == task_store.PM_ANALYSIS_ORIGIN
-                    and not decision.grant['project_ids']
-                ):
-                    raise providers.BrokerError(
-                        'secret_access_denied', 'organization_grant_refused'
-                    )
             row = await _fetch_one(
                 conn,
                 'INSERT INTO secrets.resolutions (id, organization_id,'
@@ -1389,6 +1390,7 @@ class Broker:
                 'purpose': row['purpose'],
                 'mode': row['delivery_mode'],
                 'projects': row['project_ids'],
+                'org_wide': org_wide_allowed(task['origin_kind']),
                 'grant': row['grant_id'],
             },
         )

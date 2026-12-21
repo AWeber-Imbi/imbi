@@ -2235,13 +2235,17 @@ class AttachProjectTests(RunnerTestCase):
                 task['organization_id'],
                 task['agent_id'],
                 [*before, self.extra['id']],
+                org_wide=True,
             )
             references.reset_mock()
             response = await self.detach(self.extra['id'])
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()['secrets'], [row])
             references.assert_awaited_once_with(
-                task['organization_id'], task['agent_id'], before
+                task['organization_id'],
+                task['agent_id'],
+                before,
+                org_wide=True,
             )
 
     async def detach(self, project: str) -> httpx.Response:

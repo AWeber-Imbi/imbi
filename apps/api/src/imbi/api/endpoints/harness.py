@@ -901,7 +901,10 @@ async def _secret_references(
     return [
         platform.SecretReference.model_validate(row)
         for row in await secrets.agent_references(
-            task['organization_id'], task['agent_id'], project_ids
+            task['organization_id'],
+            task['agent_id'],
+            project_ids,
+            org_wide=broker.org_wide_allowed(task['origin_kind']),
         )
     ]
 
