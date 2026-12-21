@@ -414,11 +414,21 @@ class ApprovalTests(PMProposalTestCase):
             'UPDATE tickets.initiative_proposals SET actions = jsonb_set('
             """actions, '{1,state}', '"pending"') WHERE id = %s"""
         )
-        # An apply that runs holds the lock: the retry skips it.
-        async with pm_proposals._apply_lock(  # pyright: ignore[reportPrivateUsage]
-            self.graph, uuid.UUID(proposal['id']), wait=True
-        ):
-            held = await retry()
+        # An apply that runs holds the lock: the retry does not wait for
+        # it, and skips the proposal. A later round applies it.
+        key = f'pm-proposal-apply:{proposal["id"]}'
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'SELECT pg_advisory_lock(hashtextextended(%s, 0))', (key,)
+            )
+            await conn.commit()
+            try:
+                held = await retry()
+            finally:
+                await conn.execute(
+                    'SELECT pg_advisory_unlock(hashtextextended(%s, 0))',
+                    (key,),
+                )
         self.assertEqual(held[1]['state'], 'pending')
         # The ticket that the key made is not a new ticket, so the limit
         # does not refuse it.

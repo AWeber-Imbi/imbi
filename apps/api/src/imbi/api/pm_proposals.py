@@ -685,8 +685,6 @@ async def apply(
     org_slug: str,
     org_id: str,
     proposal: Row,
-    *,
-    wait: bool = True,
 ) -> Row:
     """Apply the pending actions of the proposal in order. Save the
     result of each action when it is done. Return the proposal with the
@@ -698,57 +696,36 @@ async def apply(
 
     One apply of a proposal runs at a time, under a Postgres advisory
     lock on its id. It reads the proposal again under the lock, so it
-    does not do an action that an earlier apply did. With ``wait``
-    false, when another apply holds the lock, return the proposal and
-    do nothing.
+    does not do an action that an earlier apply did. No caller waits
+    for the lock: when another apply holds it, return the proposal and
+    do nothing; that apply or a later :func:`retry` does the actions.
     """
-    async with _apply_lock(db, proposal['id'], wait=wait) as held:
-        if not held:
+    key = f'pm-proposal-apply:{proposal["id"]}'
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(
+            'SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS held',
+            (key,),
+        )
+        locked = await cursor.fetchone()
+        if not (locked and locked['held']):
             return proposal
-        async with (
-            db.pool.connection() as conn,
-            conn.cursor(row_factory=rows.dict_row) as cursor,
-        ):
+        try:
             await cursor.execute(
                 'SELECT * FROM tickets.initiative_proposals WHERE id = %s',
                 (proposal['id'],),
             )
             proposal = await cursor.fetchone() or proposal
-        return await _apply(db, store, org_slug, org_id, proposal)
-
-
-@contextlib.asynccontextmanager
-async def _apply_lock(
-    db: graph.Graph, proposal_id: uuid.UUID, *, wait: bool
-) -> abc.AsyncGenerator[bool]:
-    """Hold the apply lock of the proposal on one connection; yield
-    whether this caller holds it. The lock goes when the session ends,
-    so a stopped imbi-api does not keep it."""
-    key = f'pm-proposal-apply:{proposal_id}'
-    async with db.pool.connection() as conn:
-        if wait:
-            await conn.execute(
-                'SELECT pg_advisory_lock(hashtextextended(%s, 0))', (key,)
-            )
-            held = True
-        else:
-            cursor = await conn.execute(
-                'SELECT pg_try_advisory_lock(hashtextextended(%s, 0))',
-                (key,),
-            )
-            row = await cursor.fetchone()
-            held = bool(row and row[0])
-        # A session lock: end the transaction, keep the lock.
-        await conn.commit()
-        try:
-            yield held
+            # A session lock: end the transaction, keep the lock.
+            await conn.commit()
+            return await _apply(db, store, org_slug, org_id, proposal)
         finally:
-            if held:
-                await conn.execute(
-                    'SELECT pg_advisory_unlock(hashtextextended(%s, 0))',
-                    (key,),
-                )
-                await conn.commit()
+            await conn.execute(
+                'SELECT pg_advisory_unlock(hashtextextended(%s, 0))', (key,)
+            )
+            await conn.commit()
 
 
 async def _apply(
@@ -879,7 +856,7 @@ async def retry(db: graph.Graph, store: tickets.TicketStore) -> None:
     for proposal in found:
         org_id = proposal['organization_id']
         try:
-            await apply(db, store, slugs[org_id], org_id, proposal, wait=False)
+            await apply(db, store, slugs[org_id], org_id, proposal)
         except Exception:  # noqa: BLE001 -- the next round tries again
             LOGGER.warning(
                 'Retry of proposal %s failed', proposal['id'], exc_info=True
