@@ -18,8 +18,8 @@ for one unit of work:
   of the earlier version of a document: compare the new text with the
   tickets, and propose nothing for a ticket that you cannot match.
   The initiative also has `shares` and `blocks_most`. Each item of
-  `shares` is a pool (`agents`, or `team:` and the slug of a team of
-  people) with the starts of the initiative in the last 7 days, its
+  `shares` is a pool (`agents`; `team:` and the slug of a team of
+  people; or `people` for person tickets with no team) with the starts of the initiative in the last 7 days, its
   `actual_share` of the starts of the pool, and its `due_share`.
   `blocks_most` is the open ticket that the most open tickets wait on,
   with `waiting`, their number, its assignee, and `analysis`. It is

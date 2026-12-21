@@ -248,17 +248,10 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
             **{k: wake[k] for k in _WAKE_KEYS},
             'documents': await _documents(db, wake),
             'tickets': open_tickets,
-            # A pool is ``agents`` or ``team:<slug>`` (PRD G4): the
-            # prefix keeps a team with the slug ``agents`` apart.
-            'shares': [
-                {
-                    **p,
-                    'pool': f'team:{p["team"]["slug"]}'
-                    if p['team']
-                    else p['pool'],
-                }
-                for p in pools
-            ],
+            # A pool is ``agents``, ``team:<slug>``, or ``people`` for
+            # person tickets with no team or a deleted team (PRD G4).
+            # The prefix keeps a team with the slug ``agents`` apart.
+            'shares': [{**p, 'pool': _pool_name(p)} for p in pools],
             'blocks_most': blocks_most,
         },
         'reasons': wake['claimed'],
@@ -291,3 +284,10 @@ async def done(
         return Done(row[0])
     cursor = await conn.execute(_PASS_DONE, params)
     return Done(None) if cursor.rowcount == 1 else None
+
+
+def _pool_name(share: dict[str, typing.Any]) -> str:
+    """The name of the pool of ``share`` in the wake."""
+    if share['team']:
+        return f'team:{share["team"]["slug"]}'
+    return 'agents' if share['pool'] == 'agents' else 'people'

@@ -1347,8 +1347,8 @@ class PMShare(pydantic.BaseModel):
     """The share of the initiative in one pool, in the last 7 days."""
 
     pool: str = pydantic.Field(
-        description='``agents``, or ``team:`` and the slug of a team of '
-        'people.'
+        description='``agents``; ``team:`` and the slug of a team of '
+        'people; or ``people`` for person tickets with no team.'
     )
     starts: int
     actual_share: float | None = pydantic.Field(

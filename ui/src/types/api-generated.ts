@@ -24875,7 +24875,7 @@ export interface components {
         PMShare: {
             /**
              * Pool
-             * @description ``agents``, or ``team:`` and the slug of a team of people.
+             * @description ``agents``; ``team:`` and the slug of a team of people; or ``people`` for person tickets with no team.
              */
             pool: string;
             /** Starts */
