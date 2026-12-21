@@ -1268,6 +1268,9 @@ pm_cost = "NUMERIC(14, 6) NOT NULL DEFAULT 0"
 ticket_limit = "INTEGER"
 # The Slack channel ID of the status digest (PRD I4). NULL: no digest.
 slack_channel = "TEXT"
+# The projects that the initiative covers (PRD K1): `{project_type}`, a
+# project type slug, or `{project_ids}`. NULL: no target.
+target = "JSONB"
 created_by = "TEXT NOT NULL"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"

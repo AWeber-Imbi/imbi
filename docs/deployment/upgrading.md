@@ -223,6 +223,14 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     the `imbi-pm/plan` prompt that exists. Add a version from
     `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
     the prompt CMS, or the model does not know the new actions.
+20. At the first start, Imbi adds the column `target` to
+    `tickets.initiatives`. An initiative has no target until a person sets
+    one. The PM agent gets the coverage of the target in each wake. An
+    existing `imbi-pm/plan` prompt does not describe the new field: to
+    describe it, copy the new paragraph about `coverage` from the default
+    prompt into it. See
+    [Targets of an initiative](../admin/tickets.md#targets-of-an-initiative).
+
 22. Agent requests on tickets of an initiative can follow its approval
     setting (PRD H10). At the first start, Imbi adds the columns
     `answerer_kind` and `answerer` to `tickets.requests`, with the index

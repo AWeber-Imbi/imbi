@@ -119,8 +119,10 @@ async def make_ticket(
     accountable: str,
     projects: list[tuple[str, str]] | None = None,
     extra: Row | None = None,
+    initiative: str | None = None,
 ) -> Row:
     """Make a ticket of a run: the planner or one project run.
+    ``initiative`` is the key of the initiative of a planner.
 
     The ticket has no prompt version, so the claim selects the model of
     the owner team of the swarm, then of the organization. The agent
@@ -172,6 +174,8 @@ async def make_ticket(
         projects=projects or (),
         output_schema=PROJECT_RUN_OUTPUT if kind == PROJECT_RUN_KIND else None,
         team_id=swarm['owner_team_id'],
+        # A project run gets the initiative of its planner.
+        initiative=initiative,
         parent=run['planner_ticket_short_id']
         if kind == PROJECT_RUN_KIND
         else None,
@@ -452,7 +456,9 @@ async def resume(
     if resumed is None:
         return None
     if resumed['selection_done_at'] is None:
-        await _replan(db, store, tasks, resumed)
+        stopped = await _replan(db, store, tasks, resumed)
+        if stopped is not None:
+            return stopped
     for ticket in await store.open_tickets(resumed):
         if ticket['status'] == 'paused':
             await _control(tasks, resumed, ticket['short_id'], 'run')
@@ -506,28 +512,52 @@ async def _replan(
     store: swarm_store.SwarmStore,
     tasks: tickets.TicketStore,
     run: Row,
-) -> None:
+) -> Row | None:
     """Make a new planner ticket when the planner of ``run`` closed. The
-    key names the closed planner, so a repeat makes no second one."""
+    key names the closed planner, so a repeat makes no second one.
+    Return the cancelled run when the initiative of the closed planner
+    was cancelled, else ``None``."""
     old = run['planner_ticket_id']
     if any(t['id'] == old for t in await store.open_tickets(run)):
-        return
+        return None
     swarm = await store.swarm(run['organization_id'], run['swarm_id'])
     if swarm is None:
-        return
+        return None
     org_slug, _ = await organization(db, run['organization_id'])
-    planner = await make_ticket(
-        db,
-        tasks,
-        org_slug,
-        swarm,
-        run,
-        kind=PLANNER_KIND,
-        title=f'{swarm["name"]}: select projects',
-        key=f'planner:{old}',
-        accountable=run['started_by'],
+    # The run row of a resume has no short id of its planner.
+    read = await store.run(run['organization_id'], run['id'])
+    short_id = (read or {}).get('planner_ticket_short_id')
+    closed = (
+        await tasks.get(run['organization_id'], short_id) if short_id else None
     )
+    # The new planner stays in the initiative of the closed one. A new
+    # planner cannot join a cancelled initiative, and the sweep finds a
+    # run only through its planner, so cancel the run here. When the
+    # initiative is done, the new planner has no initiative.
+    initiative: Row = (closed or {}).get('initiative') or {}
+    if initiative.get('status') == 'cancelled':
+        return await cancel(store, tasks, run)
+    try:
+        planner = await make_ticket(
+            db,
+            tasks,
+            org_slug,
+            swarm,
+            run,
+            kind=PLANNER_KIND,
+            title=f'{swarm["name"]}: select projects',
+            key=f'planner:{old}',
+            accountable=run['started_by'],
+            initiative=initiative.get('key')
+            if initiative.get('status') == 'active'
+            else None,
+        )
+    except tickets.InitiativeClosed:
+        # The initiative ended after the read. Read it again: the rules
+        # above then apply to its new status.
+        return await _replan(db, store, tasks, run)
     await store.set_planner(run['id'], planner['id'])
+    return None
 
 
 async def _cancel_unclaimed(
