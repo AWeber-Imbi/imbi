@@ -21,12 +21,14 @@ import { cn } from '@/lib/utils'
 
 /** Projects as chips and a search that adds one. */
 export function ProjectPicker({
+  disabled,
   id,
   isOpen,
   onChange,
   orgSlug,
   value,
 }: {
+  disabled?: boolean
   id: string
   isOpen: boolean
   onChange: (ids: string[]) => void
@@ -47,10 +49,12 @@ export function ProjectPicker({
   const matches = projectList
     .filter((p) => !p.archived && (!q || p.slug.includes(q)))
     .sort((a, b) => a.slug.localeCompare(b.slug))
-  const toggle = (pid: string) =>
+  const toggle = (pid: string) => {
+    if (disabled) return
     onChange(
       value.includes(pid) ? value.filter((x) => x !== pid) : [...value, pid],
     )
+  }
   return (
     <div className="border-input bg-primary flex min-h-9 flex-wrap items-center gap-1 rounded-md border px-1.5 py-1">
       {selected.map((p) => (
@@ -61,7 +65,8 @@ export function ProjectPicker({
           {p.slug}
           <button
             aria-label={`Remove project ${p.slug}`}
-            className="text-tertiary hover:text-primary flex size-4.5 items-center justify-center rounded"
+            className="text-tertiary hover:text-primary flex size-4.5 items-center justify-center rounded disabled:pointer-events-none disabled:opacity-50"
+            disabled={disabled}
             onClick={() => toggle(p.id)}
             type="button"
           >
@@ -81,7 +86,8 @@ export function ProjectPicker({
           <button
             aria-expanded={open}
             aria-haspopup="listbox"
-            className="text-tertiary flex h-6.5 min-w-20 flex-1 items-center gap-1.5 px-1 text-left text-sm"
+            className="text-tertiary flex h-6.5 min-w-20 flex-1 items-center gap-1.5 px-1 text-left text-sm disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={disabled}
             id={id}
             type="button"
           >

@@ -456,7 +456,9 @@ async def resume(
     if resumed is None:
         return None
     if resumed['selection_done_at'] is None:
-        await _replan(db, store, tasks, resumed)
+        stopped = await _replan(db, store, tasks, resumed)
+        if stopped is not None:
+            return stopped
     for ticket in await store.open_tickets(resumed):
         if ticket['status'] == 'paused':
             await _control(tasks, resumed, ticket['short_id'], 'run')
@@ -510,15 +512,17 @@ async def _replan(
     store: swarm_store.SwarmStore,
     tasks: tickets.TicketStore,
     run: Row,
-) -> None:
+) -> Row | None:
     """Make a new planner ticket when the planner of ``run`` closed. The
-    key names the closed planner, so a repeat makes no second one."""
+    key names the closed planner, so a repeat makes no second one.
+    Return the cancelled run when the initiative of the closed planner
+    was cancelled, else ``None``."""
     old = run['planner_ticket_id']
     if any(t['id'] == old for t in await store.open_tickets(run)):
-        return
+        return None
     swarm = await store.swarm(run['organization_id'], run['swarm_id'])
     if swarm is None:
-        return
+        return None
     org_slug, _ = await organization(db, run['organization_id'])
     # The run row of a resume has no short id of its planner.
     read = await store.run(run['organization_id'], run['id'])
@@ -526,9 +530,13 @@ async def _replan(
     closed = (
         await tasks.get(run['organization_id'], short_id) if short_id else None
     )
-    # The new planner stays in the initiative of the closed one. When
-    # that initiative ended, it has none: the sweep stops the run.
+    # The new planner stays in the initiative of the closed one. A new
+    # planner cannot join a cancelled initiative, and the sweep finds a
+    # run only through its planner, so cancel the run here. When the
+    # initiative is done, the new planner has no initiative.
     initiative: Row = (closed or {}).get('initiative') or {}
+    if initiative.get('status') == 'cancelled':
+        return await cancel(store, tasks, run)
     planner = await make_ticket(
         db,
         tasks,
@@ -544,6 +552,7 @@ async def _replan(
         else None,
     )
     await store.set_planner(run['id'], planner['id'])
+    return None
 
 
 async def _cancel_unclaimed(

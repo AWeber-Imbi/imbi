@@ -33,6 +33,7 @@ export function TargetPicker({
   if (kind === 'projects')
     return (
       <ProjectPicker
+        disabled={disabled}
         id={id}
         isOpen
         onChange={onProjectIds}

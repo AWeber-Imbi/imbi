@@ -1022,6 +1022,55 @@ class RunTests(SwarmTestCase):
         self.assertEqual(run['state'], 'cancelled')
         self.assertEqual(run['counts'], {'cancelled': 2})
 
+    async def test_resume_cancels_the_run_of_a_cancelled_initiative(
+        self,
+    ) -> None:
+        # The planner closed before the selection ended, then the
+        # initiative was cancelled before the sweep. A new planner has
+        # no initiative, so the sweep cannot find the run again.
+        self.permissions |= {'initiative:read'}
+        await self.active_swarm()
+        run = (await self.start()).json()
+        row = await initiatives.create(
+            self.graph,
+            self.org,
+            InitiativeWrite(
+                key='LEADS', name='Leads', kind='stream'
+            ).model_dump(),
+            initiatives.Actor('human', self.email),
+            {},
+        )
+        self.addAsyncCleanup(self._drop_initiative, row['id'])
+        await self.store.set_initiative(
+            self.org,
+            'SWARM-1',
+            'LEADS',
+            ticket_store.Actor('human', self.email, 'web'),
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s",
+                (run['planner_ticket_id'],),
+            )
+        await self.close(
+            'SWARM-1',
+            outcome='failed_external',
+            outcome_reason='model_not_configured',
+        )
+        self.assertEqual((await self.run_row(run['id']))['state'], 'paused')
+        await initiatives.set_status(
+            self.graph,
+            row,
+            'cancelled',
+            initiatives.Actor('human', self.email),
+            10,
+        )
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/resume'
+        )
+        self.assertEqual(response.json()['state'], 'cancelled', response.text)
+        self.assertIsNone(await self.store.get(self.org, 'SWARM-2'))
+
     async def fleet(self) -> list[str]:
         """Three projects of one project type, and the initiative FLEET
         whose target is that type. Return the project ids."""

@@ -125,7 +125,11 @@ export function InitiativeTargets({
                 ),
               },
             ]}
-            emptyMessage="The target covers no project."
+            emptyMessage={
+              state
+                ? 'No projects match this state.'
+                : 'The target covers no project.'
+            }
             getRowKey={(p) => p.id}
             loading={isLoading}
             rows={state ? projects.filter((p) => p.state === state) : projects}
@@ -222,11 +226,32 @@ function TargetCard({
 }) {
   const canWrite = useHasPermission('initiative:write', orgSlug)
   const saved = initiative.target
-  const [kind, setKind] = useState<Kind>(
-    saved?.project_type ? 'type' : saved?.project_ids ? 'projects' : 'none',
-  )
-  const [projectType, setProjectType] = useState(saved?.project_type ?? '')
-  const [projectIds, setProjectIds] = useState(saved?.project_ids ?? [])
+  const savedKey = JSON.stringify(saved ?? null)
+  const draftOf = () =>
+    [
+      saved?.project_type ? 'type' : saved?.project_ids ? 'projects' : 'none',
+      saved?.project_type ?? '',
+      saved?.project_ids ?? [],
+    ] as const
+  const [kind, setKind] = useState<Kind>(draftOf()[0])
+  const [projectType, setProjectType] = useState<string>(draftOf()[1])
+  const [projectIds, setProjectIds] = useState<string[]>(draftOf()[2])
+  // The saved target that the draft started from, and if a person edited it.
+  const [base, setBase] = useState(savedKey)
+  const [dirty, setDirty] = useState(false)
+  if (savedKey !== base && !dirty) {
+    const [k, t, ids] = draftOf()
+    setBase(savedKey)
+    setKind(k)
+    setProjectType(t)
+    setProjectIds(ids)
+  }
+  const edit =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      set(value)
+      setDirty(true)
+    }
   const save = useInitiativeMutation(orgSlug, () =>
     patchInitiative(orgSlug, initiative.key, [
       {
@@ -257,7 +282,7 @@ function TargetCard({
       </div>
       <SegmentedControl
         ariaLabel="Target"
-        onValueChange={(v) => setKind(v as Kind)}
+        onValueChange={(v) => edit(setKind)(v as Kind)}
         value={kind}
       >
         <SegmentedControlItem disabled={disabled} value="none">
@@ -276,19 +301,26 @@ function TargetCard({
             disabled={disabled}
             id="initiative-target"
             kind={kind}
-            onProjectIds={setProjectIds}
-            onProjectType={setProjectType}
+            onProjectIds={edit(setProjectIds)}
+            onProjectType={edit(setProjectType)}
             orgSlug={orgSlug}
             projectIds={projectIds}
             projectType={projectType}
           />
         </div>
       )}
+      {dirty && savedKey !== base && (
+        <p className="text-amber-text text-[12.5px]">
+          The saved target changed. Save to replace it with your changes.
+        </p>
+      )}
       {canWrite && (
         <Button
           className="self-end"
           disabled={!ready || save.isPending}
-          onClick={() => save.mutate(undefined)}
+          onClick={() =>
+            save.mutate(undefined, { onSuccess: () => setDirty(false) })
+          }
           type="button"
         >
           {save.isPending ? 'Saving…' : 'Save target'}

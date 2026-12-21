@@ -73,6 +73,57 @@ describe('InitiativeTargets', () => {
     expect(screen.queryByText('Project a')).toBeNull()
   })
 
+  it('names the state filter when no project matches it', async () => {
+    window.history.replaceState({}, '', '/?state=closed')
+    render(<InitiativeTargets initiative={fleet} orgSlug="acme" />)
+    expect(
+      await screen.findByText('No projects match this state.'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows a new saved target in an unedited draft', async () => {
+    const { rerender } = render(
+      <InitiativeTargets initiative={fleet} orgSlug="acme" />,
+    )
+    expect(screen.getByRole('radio', { name: 'Project type' })).toBeChecked()
+    rerender(
+      <InitiativeTargets
+        initiative={{ ...fleet, target: null }}
+        orgSlug="acme"
+      />,
+    )
+    expect(screen.getByRole('radio', { name: 'No target' })).toBeChecked()
+    expect(screen.queryByText(/The saved target changed/)).toBeNull()
+  })
+
+  it('keeps an edited draft when the saved target changes', () => {
+    const { rerender } = render(
+      <InitiativeTargets initiative={fleet} orgSlug="acme" />,
+    )
+    fireEvent.click(screen.getByRole('radio', { name: 'Projects' }))
+    rerender(
+      <InitiativeTargets
+        initiative={{ ...fleet, target: null }}
+        orgSlug="acme"
+      />,
+    )
+    expect(screen.getByRole('radio', { name: 'Projects' })).toBeChecked()
+    expect(screen.getByText(/The saved target changed/)).toBeInTheDocument()
+  })
+
+  it('disables the project picker without initiative:write', () => {
+    held.permissions = new Set()
+    render(
+      <InitiativeTargets
+        initiative={{ ...fleet, target: { project_ids: ['a'] } }}
+        orgSlug="acme"
+      />,
+    )
+    expect(
+      screen.getByRole('button', { name: /Search projects|Add project/ }),
+    ).toBeDisabled()
+  })
+
   it('clears the target', async () => {
     vi.mocked(patchInitiative).mockResolvedValue(fleet)
     render(<InitiativeTargets initiative={fleet} orgSlug="acme" />)
