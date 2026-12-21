@@ -360,6 +360,83 @@ class ApprovalTests(PMProposalTestCase):
         response = await self.decide({'id': uuid.uuid4()}, 'reject')
         self.assertEqual(response.status_code, 404, response.text)
 
+    async def accept_only(
+        self, proposal: Row, cleared: frozenset[int] = frozenset()
+    ) -> Row:
+        """Accept the proposal, with no apply, as when imbi-api stops
+        after the decision commits. Return the proposal row."""
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT initiative_id FROM tickets.initiative_proposals'
+                ' WHERE id = %s',
+                (proposal['id'],),
+            )
+            row = await cursor.fetchone()
+        assert row is not None
+        found = await pm_proposals.decide(
+            self.graph,
+            self.org,
+            row[0],
+            uuid.UUID(proposal['id']),
+            self.email,
+            accept=True,
+            cleared=cleared,
+        )
+        assert found is not None
+        return found
+
+    async def retry(self, proposal: Row) -> list[Row]:
+        """Make the decision 10 minutes old, run the retry, and return
+        the actions."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.initiative_proposals SET decided_at ='
+                " now() - interval '10 minutes' WHERE id = %s",
+                (proposal['id'],),
+            )
+        await pm_proposals.retry(self.graph, self.store)
+        return (await self.proposals())[0]['actions']
+
+    async def test_a_retry_makes_a_ticket_after_its_prerequisite(
+        self,
+    ) -> None:
+        # imbi-api stopped after the first ticket: the retry makes the
+        # second, which requires the first ("#1").
+        await self.turn(propose_only=True)
+        proposal = await self.propose(
+            _ticket(part='Part 1'),
+            _ticket(part='Part 2', prerequisites='#1'),
+        )
+        accepted = await self.accept_only(proposal)
+        make = pm_proposals._make  # pyright: ignore[reportPrivateUsage]
+        calls: list[int] = []
+
+        async def stop_at_second(*args: typing.Any) -> str:
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError('imbi-api stopped')
+            return await make(*args)
+
+        with (
+            mock.patch.object(pm_proposals, '_make', stop_at_second),
+            self.assertRaises(RuntimeError),
+        ):
+            await pm_proposals.apply(
+                self.graph, self.store, self.org, self.org, accepted
+            )
+        stopped = (await self.proposals())[0]['actions']
+        self.assertEqual([a['state'] for a in stopped], ['applied', 'pending'])
+        self.assertEqual(await self.pm_tickets(), 1)
+        first, second = await self.retry(proposal)
+        self.assertEqual(second['state'], 'applied', second)
+        self.assertEqual(first['ticket'], stopped[0]['ticket'])
+        relations = await self.get(f'{second["ticket"]}/relations')
+        self.assertEqual(
+            [t['short_id'] for t in relations['requires']],
+            [first['ticket']],
+        )
+        self.assertEqual(await self.pm_tickets(), 2)
+
     async def test_a_retry_applies_what_a_stop_left(self) -> None:
         # imbi-api stopped after the decision committed, before the
         # apply: the sweep applies the actions later (#1620).
@@ -369,23 +446,7 @@ class ApprovalTests(PMProposalTestCase):
             _ticket(part='Part 2', prerequisites='#1'),
             _ticket(part='Part 3'),
         )
-        async with self.pool.connection() as conn:
-            cursor = await conn.execute(
-                'SELECT initiative_id FROM tickets.initiative_proposals'
-                ' WHERE id = %s',
-                (proposal['id'],),
-            )
-            row = await cursor.fetchone()
-        assert row is not None
-        await pm_proposals.decide(
-            self.graph,
-            self.org,
-            row[0],
-            uuid.UUID(proposal['id']),
-            self.email,
-            accept=True,
-            cleared=frozenset({2}),
-        )
+        await self.accept_only(proposal, frozenset({2}))
 
         async def retry() -> list[Row]:
             await pm_proposals.retry(self.graph, self.store)
