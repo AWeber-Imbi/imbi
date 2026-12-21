@@ -20,33 +20,10 @@ Errors of both routes have a ``detail`` of ``{'error': <code>}``:
 - ``503 slack_not_configured``: imbi-slackbot is not connected to Slack.
 """
 
-import re
-
 import pydantic
-
-from imbi.common.workflows.registry import slack
 
 RESOLVE_PATH = '/internal/slack/resolve'
 POST_PATH = '/internal/slack/post'
-
-_CHARS = r'[\\`*_~\[\]()#|]'
-_MARKDOWN = re.compile(f'({_CHARS})')
-_ESCAPED = re.compile(rf'\\({_CHARS})')
-
-
-def escape_markdown(value: str) -> str:
-    """Escape ``value`` for the Markdown text of a post, so that a value
-    from a user, such as a ticket title, shows as plain text: not as a
-    link, a heading, a quote, or a mention (issue #1613). It is
-    :func:`slack.escape` with a backslash before each Markdown
-    character."""
-    return _MARKDOWN.sub(r'\\\1', slack.escape(value))
-
-
-def unescape_markdown(value: str) -> str:
-    """Remove the backslashes that :func:`escape_markdown` added, for
-    example from an email in a mention, ``<@a\\_b@example.com>``."""
-    return _ESCAPED.sub(r'\1', value)
 
 
 class Ticket(pydantic.BaseModel):

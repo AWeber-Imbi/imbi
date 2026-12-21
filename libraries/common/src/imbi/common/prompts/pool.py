@@ -190,6 +190,7 @@ class _Worker:
         variables: collections.abc.Mapping[str, object],
         providers: collections.abc.Mapping[str, rendering.Provider],
         sources: collections.abc.Mapping[str, str],
+        markdown: collections.abc.Set[str] = frozenset(),
     ) -> dict[str, str]:
         self._next_id += 1
         self.renders += 1
@@ -205,6 +206,7 @@ class _Worker:
                 'variables': dict(variables),
                 'providers': sorted(providers),
                 'sources': dict(sources),
+                'markdown': sorted(markdown),
             }
         )
         failures: dict[int, BaseException] = {}
@@ -361,6 +363,7 @@ class RenderPool:
         variables: collections.abc.Mapping[str, object],
         providers: collections.abc.Mapping[str, rendering.Provider],
         sources: collections.abc.Mapping[str, str],
+        markdown: collections.abc.Set[str] = frozenset(),
     ) -> dict[str, str]:
         """Render ``sources`` in a worker; see :func:`.rendering.render`.
 
@@ -379,7 +382,7 @@ class RenderPool:
                     rendering.RENDER_TIMEOUT + KILL_GRACE
                 ):
                     result = await worker.render(
-                        schema, variables, providers, sources
+                        schema, variables, providers, sources, markdown
                     )
                 healthy = True
                 return result

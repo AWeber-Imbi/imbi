@@ -17,7 +17,7 @@ from slack_sdk import errors
 from slack_sdk.web import async_client
 from slackwright import render
 
-from imbi.common import slack_messages, slack_threads, valkey
+from imbi.common import slack_markdown, slack_messages, slack_threads, valkey
 from imbi.common.auth import core
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.slackbot import settings
@@ -168,14 +168,14 @@ async def _with_mentions(slack: SlackClient, text: str) -> str:
     """Return ``text`` with each ``<@email>`` replaced by a mention of the
     Slack user of the email, or by the bare email when there is no such
     user or Slack refuses the lookup. The email of a template value has
-    Markdown escapes (:func:`slack_messages.escape_markdown`); the lookup
+    Markdown escapes (:func:`slack_markdown.escape`); the lookup
     uses the email without them."""
     emails = set(slack_step.MENTION.findall(text))
     if not emails:
         return text
     user_ids = {
         email: await _user_id(
-            slack, slack_messages.unescape_markdown(email), any_refusal=True
+            slack, slack_markdown.unescape(email), any_refusal=True
         )
         for email in emails
     }

@@ -22,7 +22,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types import json as pg_json
 
-from imbi.common import graph, models, slack_messages
+from imbi.common import graph, models
 from imbi.common import settings as common_settings
 from imbi.common.auth import permissions as auth_permissions
 from imbi.common.prompts import pool as render_pool
@@ -40,7 +40,6 @@ from imbi.common.workflows.registry import (
     ticket_labels_changed,
     ticket_state_changed,
 )
-from imbi.common.workflows.registry import slack as slack_step
 from imbi.workflows import executors, settings, store
 
 LOGGER = logging.getLogger(__name__)
@@ -310,19 +309,15 @@ class Engine:
         node = _node(wf_graph, node_id)
         try:
             scope_steps, item = _item_scope(wf_graph, steps, node_id)
-            nodes = {n.id: n for n in wf_graph.nodes}
-            if node.type == 'slack':
-                params = await _render_slack(
-                    node.params, scope_steps, run['payload'], item, nodes
-                )
-            else:
-                params = await _render(
-                    node.params,
-                    scope_steps,
-                    {'trigger': run['payload'], **item},
-                    nodes,
-                    registry.require(node.type).raw_params,
-                )
+            step_type = registry.require(node.type)
+            params = await _render(
+                node.params,
+                scope_steps,
+                {'trigger': run['payload'], **item},
+                {n.id: n for n in wf_graph.nodes},
+                step_type.raw_params,
+                step_type.markdown_params,
+            )
         except rendering.RenderError as e:
             LOGGER.info('Run %s: %s: %s', run['id'], node.key, e)
             async with self.store.write(run['id']) as conn:
@@ -1274,81 +1269,6 @@ def _scope(
     return typed, text
 
 
-def _escaped[T](value: T, escape: abc.Callable[[str], str]) -> T:
-    """Return ``value`` with ``escape`` applied to each string in it.
-
-    Keys take only the mrkdwn escape (:func:`slack_step.escape`): a
-    template can print them with ``for`` or ``tojson``, and a Markdown
-    escape would break a lookup such as ``trigger.pull_request``.
-    """
-    if isinstance(value, str):
-        return typing.cast('T', escape(value))
-    if isinstance(value, dict):
-        mapping = typing.cast('dict[str, typing.Any]', value)
-        return typing.cast(
-            'T',
-            {
-                slack_step.escape(k): _escaped(v, escape)
-                for k, v in mapping.items()
-            },
-        )
-    if isinstance(value, list):
-        items = typing.cast('list[typing.Any]', value)
-        return typing.cast('T', [_escaped(v, escape) for v in items])
-    return value
-
-
-def _escaped_inputs(
-    steps: dict[str, store.Row],
-    payload: dict[str, typing.Any],
-    escape: abc.Callable[[str], str],
-) -> tuple[dict[str, store.Row], dict[str, typing.Any]]:
-    """Return the values that references can name, escaped.
-
-    ``escape`` applies to the trigger payload and to each step output,
-    so it changes each value that a template puts in a parameter, and
-    not the text of the template.
-    """
-    escaped = {
-        node_id: {**step, 'output': _escaped(step['output'], escape)}
-        for node_id, step in steps.items()
-    }
-    return escaped, _escaped(payload, escape)
-
-
-async def _render_slack(
-    params: dict[str, typing.Any],
-    steps: dict[str, store.Row],
-    payload: dict[str, typing.Any],
-    item: dict[str, typing.Any],
-    nodes: abc.Mapping[str, wf.Node],
-) -> dict[str, typing.Any]:
-    """Render the params of a slack step with each template value
-    escaped. ``text`` is Markdown, so its values take
-    :func:`slack_messages.escape_markdown` and a ticket title cannot add
-    a link. The other params (an email, a channel id) take only
-    :func:`slack_step.escape`, so an email such as ``a_b@x.com`` stays
-    as written."""
-    text = {k: v for k, v in params.items() if k == 'text'}
-    other = {k: v for k, v in params.items() if k != 'text'}
-    rendered: dict[str, typing.Any] = {}
-    for part, escape in (
-        (other, slack_step.escape),
-        (text, slack_messages.escape_markdown),
-    ):
-        if not any('{{' in str(v) or '{%' in str(v) for v in part.values()):
-            rendered |= part  # No template: skip the copy and the render.
-            continue
-        part_steps, part_payload = _escaped_inputs(steps, payload, escape)
-        rendered |= await _render(
-            part,
-            part_steps,
-            {'trigger': part_payload, **_escaped(item, escape)},
-            nodes,
-        )
-    return rendered
-
-
 def _lookup(path: str, scope: dict[str, typing.Any]) -> typing.Any:
     value: typing.Any = scope
     for part in path.split('.'):
@@ -1364,12 +1284,15 @@ async def _render(
     roots: dict[str, typing.Any],
     nodes: abc.Mapping[str, wf.Node],
     raw: frozenset[str] = frozenset(),
+    markdown: frozenset[str] = frozenset(),
 ) -> dict[str, typing.Any]:
     """Resolve the references in ``params`` (ADR 0021, References).
 
     A value that is one reference resolves to the typed value. Any other
     template renders as text in the sandbox of the prompt CMS. The
-    top-level keys in ``raw`` (a script's code) are kept as written.
+    top-level keys in ``raw`` (a script's code) are kept as written. The
+    templates of the top-level keys in ``markdown`` always render as
+    text, with each ``{{ }}`` value escaped for Slack Markdown.
 
     Raises:
         rendering.RenderError: A template fails.
@@ -1391,7 +1314,7 @@ async def _render(
         ):
             return value
         whole = wf.WHOLE_REFERENCE.match(value)
-        if whole:
+        if whole and parts[0] not in markdown:
             return _lookup(whole.group(1), scope)
         key = str(len(sources))
         sources[key] = value
@@ -1411,13 +1334,14 @@ async def _render(
         )
         for k in variables
     }
+    escaped = {k for k, parts in paths.items() if parts[0] in markdown}
     if render_pool.in_process():
         rendered = await rendering.render_sources_local(
-            schema, variables, {}, sources
+            schema, variables, {}, sources, escaped
         )
     else:
         rendered = await render_pool.get_pool().render_sources(
-            schema, variables, {}, sources
+            schema, variables, {}, sources, escaped
         )
     for key, text in rendered.items():
         _assign(resolved, paths[key], text)

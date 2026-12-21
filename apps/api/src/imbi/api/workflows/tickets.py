@@ -9,7 +9,7 @@ import typing
 
 from imbi.api import settings
 from imbi.api.tickets import store as ticket_store
-from imbi.common import graph, slack_messages
+from imbi.common import graph, slack_markdown
 from imbi.common.workflows.registry import slack
 
 _SLUGS_QUERY: typing.LiteralString = """
@@ -93,11 +93,11 @@ def with_ticket_block(
     """Return the Markdown ``text`` with a block that shows ``task``.
 
     Each value from the task goes through
-    :func:`slack_messages.escape_markdown`, so a title cannot add a
+    :func:`slack_markdown.escape`, so a title cannot add a
     mention or a link. The text is cut to keep the message in
     :data:`slack.MAX_TEXT`.
     """
-    escape = slack_messages.escape_markdown
+    escape = slack_markdown.escape
     label = escape(f'{task["short_id"]}: {task["title"]}')
     link = url(org_slug, task['short_id'])
     details = [

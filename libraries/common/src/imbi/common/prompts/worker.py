@@ -132,7 +132,11 @@ async def _render(
     providers = {name: provider(name) for name in message['providers']}
     try:
         rendered = await rendering.render_sources_local(
-            schema, message['variables'], providers, message['sources']
+            schema,
+            message['variables'],
+            providers,
+            message['sources'],
+            frozenset(message['markdown']),
         )
     except _ProviderFailed as e:
         return {

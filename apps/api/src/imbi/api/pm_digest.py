@@ -16,7 +16,7 @@ import fastapi
 
 from imbi.api import slackbot, teams
 from imbi.api.tickets import numbers, order
-from imbi.common import graph, slack_messages
+from imbi.common import graph, slack_markdown, slack_messages
 
 if typing.TYPE_CHECKING:
     from imbi.api.endpoints.initiatives import Initiative
@@ -44,7 +44,7 @@ _BLOCKED: typing.LiteralString = (
     ') AS b WHERE n <= %s ORDER BY n'
 )
 
-_e = slack_messages.escape_markdown
+_e = slack_markdown.escape
 
 
 class OrgData(typing.NamedTuple):

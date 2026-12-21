@@ -6653,12 +6653,25 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-    async def test_escape_applies_to_values_only(self) -> None:
-        """A value cannot add Slack markup; the template's own can."""
+    async def test_markdown_escape_applies_to_printed_values_only(
+        self,
+    ) -> None:
+        """A value printed in ``text`` cannot add Markdown or Slack
+        markup; the template's own can, and a comparison or a lookup
+        sees the value as it is."""
         with mock.patch.dict(
             'os.environ', {'IMBI_PROMPT_RENDER_INPROCESS': 'true'}
         ):
-            steps, payload = engine._escaped_inputs(
+            rendered = await engine._render(
+                {
+                    'text': '**{{ trigger.title }}**'
+                    '{% if trigger.action == "review_requested" %} ok'
+                    '{% endif %}',
+                    'whole': '{{ trigger.title }}',
+                    'step': '{{ a.summary }}',
+                    'keys': '{% for k in trigger.tags %}{{ k }}{% endfor %}',
+                    'user': '{{ trigger.user }}',
+                },
                 {
                     'a': {
                         'node_key': 'a',
@@ -6668,63 +6681,26 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                     }
                 },
                 {
-                    'title': '<!channel> a & b',
-                    'pr': {'labels': ['<x>']},
-                    'tags': {'<!channel>': 'v'},
-                },
-                engine.slack_step.escape,
-            )
-            rendered = await engine._render(
-                {
-                    'text': '<!here> {{ trigger.title }}',
-                    'whole': '{{ trigger.title }}',
-                    'nested': '{{ trigger.pr.labels[0] }}',
-                    'step': '{{ a.summary }}',
-                    'keys': '{% for k in trigger.tags %}{{ k }}{% endfor %}',
-                },
-                steps,
-                {'trigger': payload},
-                {},
-            )
-        self.assertEqual(
-            rendered,
-            {
-                'text': '<!here> &lt;!channel&gt; a &amp; b',
-                'whole': '&lt;!channel&gt; a &amp; b',
-                'nested': '&lt;x&gt;',
-                'step': '&lt;https://x|ok&gt;',
-                'keys': '&lt;!channel&gt;',
-            },
-        )
-
-    async def test_slack_text_values_are_markdown_escaped(self) -> None:
-        """A value in ``text`` shows as plain text, not as a link; an
-        email in ``user`` and the keys of the payload stay usable."""
-        with mock.patch.dict(
-            'os.environ', {'IMBI_PROMPT_RENDER_INPROCESS': 'true'}
-        ):
-            rendered = await engine._render_slack(
-                {
-                    'user': '{{ trigger.pull_request.user }}',
-                    'text': '**{{ trigger.pull_request.title }}** <@{{ '
-                    'trigger.pull_request.user }}>',
-                },
-                {},
-                {
-                    'pull_request': {
-                        'title': '[x](https://example.com)',
+                    'trigger': {
+                        'title': '[x](https://example.com) <!channel> & b',
+                        'action': 'review_requested',
+                        'tags': {'[k](https://example.com)': 'v'},
                         'user': 'a_b@example.com',
                     }
                 },
                 {},
-                {},
+                markdown=frozenset({'text', 'whole', 'step', 'keys'}),
             )
         self.assertEqual(
             rendered,
             {
+                'text': '**\\[x\\]\\(https://example.com\\) '
+                '&lt;!channel&gt; &amp; b** ok',
+                'whole': '\\[x\\]\\(https://example.com\\) '
+                '&lt;!channel&gt; &amp; b',
+                'step': '&lt;https://x\\|ok&gt;',
+                'keys': '\\[k\\]\\(https://example.com\\)',
                 'user': 'a_b@example.com',
-                'text': '**\\[x\\]\\(https://example.com\\)** '
-                '<@a\\_b@example.com>',
             },
         )
 
