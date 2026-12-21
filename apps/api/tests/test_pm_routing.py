@@ -195,3 +195,15 @@ class NameAgentsTests(unittest.TestCase):
                 {'assignee': 'a-gone', 'agent_id': 'a-gone'},
             ],
         )
+
+
+class PoolNameTests(unittest.TestCase):
+    def test_each_pool_has_one_name(self) -> None:
+        name = pm_claims._pool_name
+        self.assertEqual('agents', name({'team': None, 'pool': 'agents'}))
+        self.assertEqual(
+            'team:agents',
+            name({'team': {'slug': 'agents'}, 'pool': 'team:7'}),
+        )
+        self.assertEqual('people', name({'team': None, 'pool': 'team:'}))
+        self.assertEqual('people', name({'team': None, 'pool': 'team:9'}))

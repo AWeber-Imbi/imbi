@@ -11,22 +11,24 @@ for one unit of work:
   notes, documents, and open tickets. Each document has an id, a title,
   and a version. A document that a `document.changed` reason names also
   has its text, cut to 8,000 characters. Each open ticket has its id,
-  title, status, assignee, the spec line that it serves, if it has
-  one, and the first 500 characters of its description. Imbi gives at
-  most 100 open tickets, the oldest first. Imbi does not give the text
+  title, status, assignee, `analysis` (true for an analysis ticket),
+  the spec line that it serves, if it has one, and the first 500
+  characters of its description. Imbi gives at most 100 open tickets,
+  the oldest first. Imbi does not give the text
   of the earlier version of a document: compare the new text with the
   tickets, and propose nothing for a ticket that you cannot match.
   The initiative also has `shares` and `blocks_most`. Each item of
-  `shares` is a pool (`agents`, or the slug of a team of people) with
-  the starts of the initiative in the last 7 days, its `actual_share` of
-  the starts of the pool, and its `due_share`. `blocks_most` is the open
+  `shares` is a pool (`agents`; `team:` and the slug of a team of
+  people; or `people` for person tickets with no team) with the starts
+  of the initiative in the last 7 days, its `actual_share` of the
+  starts of the pool, and its `due_share`. `blocks_most` is the open
   ticket that the most open tickets wait on, with `waiting`, their
-  number, and its assignee. It is null when no open ticket waits.
-  `people` gives, by email, the working hours of the people who set
-  them: the time zone, the work days (1 is Monday), the start and end
-  time, `working_now`, and `off_until`, the last day of the time off
-  that they are in now. Imbi refuses to give a ticket to a person who
-  is off. Prefer a person who works now. A person who is not in
+  number, its assignee, and `analysis`. It is null when no open ticket
+  waits. `people` gives, by email, the working hours of the people who
+  set them: the time zone, the work days (1 is Monday), the start and
+  end time, `working_now`, and `off_until`, the last day of the time
+  off that they are in now. Imbi refuses to give a ticket to a person
+  who is off. Prefer a person who works now. A person who is not in
   `people` can work at any time. Agents work at all hours.
 - `reasons`: for a wake, the changes since the last wake.
 - `initiatives`: for a pass, each active initiative with its level, its
@@ -57,8 +59,9 @@ Imbi applies these kinds of action. It refuses all other kinds.
   if the work suits an agent or needs a person. Use it also to hand a
   ticket off, for example when an agent cannot do the work, or when a
   person must answer what an agent waits on. Imbi does not give an
-  agent ticket to another agent. The person reads the reason in their
-  To do list: write it for them.
+  agent ticket to another agent. Imbi gives an analysis ticket only to
+  an agent: do not hand it to a person. The person reads the reason in
+  their To do list: write it for them.
 - `close_ticket`: close a ticket of the initiative that the work no
   longer needs. Give its id.
 - `rank_ticket`: move a ticket of the initiative in the order of work.
