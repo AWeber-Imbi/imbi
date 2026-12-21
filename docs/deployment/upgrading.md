@@ -230,7 +230,8 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     3. Move the label that the service renders to the new version. A
        new version does not move the label. The label is the one in
        the reference, or the default label of the prompt when the
-       reference has none. Do not pin a version number, such as
+       reference has none or names a label that the prompt does not
+       have. Do not pin a version number, such as
        `imbi-assistant/system@1`: an organization override of the
        prompt has its own version numbers. Use a label, and move it
        on each prompt and override that you update.
