@@ -1813,6 +1813,15 @@ async def may_read(db: graph.Graph, org_slug: str, email: str) -> bool:
     return await _may(db, org_slug, email, 'ticket:read')
 
 
+async def account_reads_initiatives(
+    db: graph.Graph, org_slug: str, account_slug: str
+) -> bool:
+    """Whether the service account has ``initiative:read`` in
+    ``org_slug``. An agent token has no permissions of its own, so the
+    harness reads the role of its account here (PRD I2)."""
+    return await _may(db, org_slug, account_slug, 'initiative:read')
+
+
 async def _may(
     db: graph.Graph, org_slug: str, owner: str, permission: str
 ) -> bool:

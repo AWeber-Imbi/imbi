@@ -1171,7 +1171,9 @@ async def _claim(
         chain_id=chain['root_ticket_id'],
         attempt=chain['attempt'],
         organization_slug=org_slug,
-        task=tasks_api.AgentTaskResponse.model_validate(task),
+        task=tasks_api.AgentTaskResponse.model_validate(
+            await _shown(db, accounts[0].slug, org_slug, task)
+        ),
         bundle=await _identity(
             db, store, secrets, task, org_slug, chain['attempt'], nodes
         ),
@@ -2057,7 +2059,37 @@ async def list_harness_task_events(
 
     """
     task = await _chain_task(caller, short_id, db, store)
-    return await store.read_log(task, after_seq, limit)
+    events = await store.read_log(task, after_seq, limit)
+    hidden = tasks_api.hide_initiative_events(events)
+    account = caller.auth.service_account
+    if hidden == events or (
+        account is not None
+        and await tasks_api.account_reads_initiatives(
+            db,
+            (await organization_slugs(db, [task['organization_id']])).get(
+                task['organization_id'], ''
+            ),
+            account.slug,
+        )
+    ):
+        return events
+    return hidden
+
+
+async def _shown(
+    db: graph.Graph,
+    account_slug: str,
+    org_slug: str,
+    task: dict[str, typing.Any],
+) -> dict[str, typing.Any]:
+    """The ticket as the agent of ``account_slug`` may see it: with no
+    initiative fields without ``initiative:read`` (PRD I2). A ticket
+    with no initiative needs no check."""
+    if not any(task.get(n) for n in tasks_api.INITIATIVE_FIELDS):
+        return task
+    if await tasks_api.account_reads_initiatives(db, org_slug, account_slug):
+        return task
+    return tasks_api.hide_initiative(task)
 
 
 #: The origins whose ticket text can come from outside Imbi: a webhook
@@ -2632,9 +2664,10 @@ async def create_harness_child_task(
             'depth is capped at 2.',
         )
     org_slugs = await organization_slugs(db, [parent['organization_id']])
-    if not await tasks_api.may_create(
-        db, org_slugs.get(parent['organization_id'], ''), parent['owner']
-    ):
+    org_slug = org_slugs.get(parent['organization_id'], '')
+    account = caller.auth.service_account
+    assert account is not None  # noqa: S101 - agent_caller makes one.
+    if not await tasks_api.may_create(db, org_slug, parent['owner']):
         raise autonomous.forbidden(
             'owner_forbidden',
             f'{parent["owner"]!r} can no longer make agent tasks in the '
@@ -2647,7 +2680,7 @@ async def create_harness_child_task(
         )
         if existing is not None:
             response.status_code = 200
-            return existing
+            return await _shown(db, account.slug, org_slug, existing)
     if data.agent_id is not None:
         query, params = _AGENT_BY_ID_QUERY, {'id': data.agent_id}
     else:
@@ -2757,7 +2790,7 @@ async def create_harness_child_task(
         ) from e
     if not created:
         response.status_code = 200
-    return task
+    return await _shown(db, account.slug, org_slug, task)
 
 
 @harness_router.post(
