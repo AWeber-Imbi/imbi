@@ -1982,6 +1982,41 @@ async def _add_teams(db: graph.Graph, result: typing.Any) -> typing.Any:
     return result
 
 
+#: The ticket events whose payload is a fact about the initiative: its
+#: change, and the stages of its process (ADR 0039).
+INITIATIVE_EVENTS = frozenset({
+    'initiative.changed',
+    'stage.check_failed',
+    'stage.decided',
+    'stage.deploy_failed',
+    'stage.observed',
+    'stage.promotion',
+})
+
+
+def hide_initiative_events(
+    events: list[dict[str, typing.Any]],
+) -> list[dict[str, typing.Any]]:
+    """Return the ticket events with no fact about an initiative, for a
+    caller without ``initiative:read`` (PRD I2). An event of
+    :data:`INITIATIVE_EVENTS` gets an empty payload, and
+    ``ticket.created`` loses its ``initiative``. A feed row has no
+    payload, so it is dropped: its type is the fact."""
+    shown: list[dict[str, typing.Any]] = []
+    for event in events:
+        payload = event.get('payload')
+        kept: dict[str, typing.Any] | None = None
+        if event['type'] in INITIATIVE_EVENTS:
+            if payload is None:
+                continue
+            kept = {}
+        elif event['type'] == 'ticket.created' and isinstance(payload, dict):
+            items = typing.cast(dict[str, typing.Any], payload).items()
+            kept = {k: v for k, v in items if k != 'initiative'}
+        shown.append(event if kept is None else {**event, 'payload': kept})
+    return shown
+
+
 def _without_initiatives(result: typing.Any) -> typing.Any:
     """Apply :func:`hide_initiative` to the ticket rows of a route
     result, in the shapes that :func:`_add_teams` reads."""
@@ -3094,6 +3129,8 @@ async def read_ticket_feed(
     )
     for row in page['data']:
         row['at'] = clickhouse.as_utc(row['at'])
+    if not holds(auth, 'initiative:read'):
+        page['data'] = hide_initiative_events(page['data'])
     return page
 
 
@@ -3118,6 +3155,9 @@ async def get_agent_task(
 async def list_agent_task_events(
     task: ReadableTask,
     store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
     after_seq: typing.Annotated[int, fastapi.Query(ge=0)] = 0,
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=1000)] = 100,
 ) -> list[dict[str, typing.Any]]:
@@ -3126,9 +3166,14 @@ async def list_agent_task_events(
     To read new events, give the ``seq`` of the last event that you
     have as ``after_seq``. The events of an archived task come from
     ClickHouse, in the same shape. The service account of the task's
-    agent can read the events of its own task.
+    agent can read the events of its own task. A caller without
+    ``initiative:read`` gets the events of the initiative and its
+    stages with an empty payload.
     """
-    return await store.read_log(task, after_seq, limit)
+    events = await store.read_log(task, after_seq, limit)
+    if holds(auth, 'initiative:read'):
+        return events
+    return hide_initiative_events(events)
 
 
 @tickets_router.post('/{short_id}/pause', response_model=AgentTaskResponse)

@@ -160,8 +160,15 @@ class TodoTicket(pydantic.BaseModel):
     handoff: TodoHandoff | None = None
 
 
+class TodoTargets(models.StageTargets):
+    #: ``None`` for a caller without ``initiative:read``.
+    by_level: models.TargetFactors | None = pydantic.Field(  # pyright: ignore[reportIncompatibleVariableOverride]
+        default_factory=models.TargetFactors
+    )
+
+
 class TodoResponse(pydantic.BaseModel):
-    targets: models.StageTargets
+    targets: TodoTargets
     tickets: list[TodoTicket]
 
 
@@ -416,13 +423,15 @@ async def list_ticket_todo(
     when none did). ``targets`` are the targets of the
     organization, in hours, with the factors of the initiative levels
     (``by_level``); ``target_hours`` of a ticket has its factor. A
-    caller that is not a person has none.
+    caller that is not a person has none. A caller without
+    ``initiative:read`` gets no ``by_level``, and targets with no factor.
 
     Raises:
         403: The caller is not a member of the org.
 
     """
     email = auth.user.email if auth.user is not None else ''
+    show = tickets_api.holds(auth, 'initiative:read')
     (targets, envs), rows, summaries = await asyncio.gather(
         _org_settings(db, org_id),
         store.todo(org_id, email) if email else asyncio.sleep(0, []),
@@ -493,7 +502,7 @@ async def list_ticket_todo(
         waited = max((now - since).total_seconds() / 3600, 0.0)
         target = target_by_stage[stage]
         initiative: dict[str, typing.Any] = row['initiative'] or {}
-        if target is not None and initiative:
+        if target is not None and initiative and show:
             target *= getattr(targets.by_level, initiative['level'])
         score = None
         if target is not None:
@@ -581,9 +590,11 @@ async def list_ticket_todo(
             )
         )
     found.sort(key=_order)
-    if not tickets_api.holds(auth, 'initiative:read'):
+    shown = TodoTargets.model_validate(targets.model_dump())
+    if not show:
         found = [tickets_api.hide_initiative(t) for t in found]
-    return TodoResponse(targets=targets, tickets=found)
+        shown.by_level = None
+    return TodoResponse(targets=shown, tickets=found)
 
 
 @ticket_todo_router.get('/next', response_model=WorkNextResponse)

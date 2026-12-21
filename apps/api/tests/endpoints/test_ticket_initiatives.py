@@ -46,6 +46,11 @@ class TicketInitiativeTestCase(test_initiatives.InitiativeTestCase):
         assert row is not None
         return row['initiative'] and row['initiative']['key']
 
+    async def events_of(self, short_id: str) -> list[dict[str, typing.Any]]:
+        response = await self.client.get(self.url(f'{short_id}/events'))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
     async def moves(self, short_id: str) -> list[typing.Any]:
         response = await self.client.get(self.url(f'{short_id}/events'))
         return [
@@ -207,6 +212,8 @@ class TicketInitiativeTests(TicketInitiativeTestCase):
             agent_slug=None,
         )
         short_id = made['short_id']
+        response = await self.move(short_id, 'SEARCH')
+        self.assertEqual(response.status_code, 200, response.text)
 
         async def initiatives() -> list[typing.Any]:
             one = (await self.client.get(self.url(short_id))).json()
@@ -219,11 +226,17 @@ class TicketInitiativeTests(TicketInitiativeTestCase):
             return [t['initiative'] for t in (one, listed, work)]
 
         found = await initiatives()
-        self.assertEqual([i['key'] for i in found], ['LEADS'] * 3)
+        self.assertEqual([i['key'] for i in found], ['SEARCH'] * 3)
+        events = {e['type']: e['payload'] for e in await self.events_of(short_id)}
+        self.assertEqual(events['ticket.created']['initiative'], 'LEADS')
+        self.assertTrue(events['initiative.changed'])
         place = await self.client.get(self.url(f'{short_id}/place'))
         self.assertNotEqual(place.status_code, 403, place.text)
         self.permissions = set(self.permissions) - {'initiative:read'}
         self.assertEqual(await initiatives(), [None] * 3)
+        events = {e['type']: e['payload'] for e in await self.events_of(short_id)}
+        self.assertNotIn('initiative', events['ticket.created'])
+        self.assertEqual(events['initiative.changed'], {})
         params = {'initiative': 'LEADS'}
         for path in ('', 'counts', f'{short_id}/place'):
             with self.subTest(path):
