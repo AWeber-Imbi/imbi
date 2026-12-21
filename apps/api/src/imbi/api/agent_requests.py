@@ -96,15 +96,18 @@ async def route(
     if setting is None or not setting['agents_answer_requests']:
         return None
     approval: Row = setting['approval']
+    if not (approval.get('agent') or approval.get('role')):
+        if kind == 'approval':
+            return ('nobody', None)
+        return ('pm', None) if setting['pm_on'] else None
     if approval.get('agent') == task['agent_id']:
         # Its request can come before its first session, which is what
         # ``approver`` reads.
         approval = {**approval, 'agent': None}
     to = await store.request_approver(task, approval, setting['roles'])
     if to is None:
-        if kind == 'approval':
-            return ('nobody', None)
-        return ('pm', None) if setting['pm_on'] else None
+        # An approver that cannot answer: never approve for it.
+        return None
     if to.assignee_kind == 'agent':
         return ('agent', to.agent_id)
     return ('person', to.assignee) if to.assignee else None

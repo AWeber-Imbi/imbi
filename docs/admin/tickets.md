@@ -1789,9 +1789,9 @@ its agents (PRD H10):
 
 | Approval setting | Who answers |
 | --- | --- |
-| An agent | That agent, on a hidden ticket that Imbi makes for it. Its result answers the request. When it returns `needs_person`, or its ticket closes with no answer (a cancel, a lost runner), the person in the role answers, else the person on the ticket. |
+| An agent | That agent, on a hidden ticket that Imbi makes for it. Its result answers the request. When it returns `needs_person`, or its ticket closes with no answer (a cancel, a lost runner), the person in the role answers, else the person on the ticket. When the agent cannot answer (it is the agent of the ticket, it worked the ticket, or it cannot take work), the same people answer: Imbi never approves for it |
 | A role | The person in the role. With nobody in the role, the person on the ticket |
-| Nobody | An approval: Imbi approves it at once, as `imbi`. A question: the PM agent, with a proposal. With the PM agent off or paused, the person on the ticket |
+| No agent and no role | An approval: Imbi approves it at once, as `imbi`. A question: the PM agent, with a proposal. With the PM agent off or paused, the person on the ticket |
 
 A request that an agent or the PM agent answers is not in the To do list,
 in **Waiting on me**, or in a Slack message of a person. A person with

@@ -111,7 +111,18 @@ class RouteTests(_Patched):
     async def test_the_agent_of_the_ticket_is_not_its_approver(self) -> None:
         both = {'agent': 'worker', 'role': 'lead'}
         self.assertEqual(await self.route(both), ('person', 'jo@example.com'))
-        self.assertEqual(await self.route({'agent': 'worker'}), ('pm', None))
+
+    async def test_an_agent_that_cannot_answer_never_approves(self) -> None:
+        # The agent of the ticket, an agent that worked it, and an agent
+        # that cannot take work: the person on the ticket answers.
+        for kind in ('approval', 'feedback'):
+            self.assertIsNone(await self.route({'agent': 'worker'}, kind))
+            self.gone = {'reviewer'}
+            self.assertIsNone(await self.route({'agent': 'reviewer'}, kind))
+            self.gone = set()
+            self.worked = True
+            self.assertIsNone(await self.route({'agent': 'reviewer'}, kind))
+            self.worked = False
 
     async def test_a_role(self) -> None:
         found = await self.route({'role': 'lead'})

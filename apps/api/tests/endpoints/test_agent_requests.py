@@ -7,7 +7,7 @@ import typing
 from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_pm_proposals
-from imbi.api import agent_requests, tickets
+from imbi.api import agent_requests, stage_agents, tickets
 
 Row = dict[str, typing.Any]
 
@@ -15,6 +15,10 @@ Row = dict[str, typing.Any]
 class AgentRequestTestCase(test_pm_proposals.PMProposalTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
+        # The app lifespan registers it (stage_agents.hook); the test app
+        # does not, and with no resolver no agent can approve.
+        stage_agents.register(self.graph)
+        self.addCleanup(tickets.register_agent_resolver, None)
         response = await self.patch('LEADS', agents_answer_requests=True)
         self.assertEqual(response.status_code, 200, response.text)
 
@@ -274,6 +278,17 @@ class ApproverTests(AgentRequestTestCase):
 
 
 class OwnRequestTests(AgentRequestTestCase):
+    async def test_its_own_approval_goes_to_a_person(self) -> None:
+        made = await self.ticket(initiative='LEADS')
+        await self.approval(agent=made['agent_id'])
+        task, request = await self.ask('approval')
+        self.assertEqual(request['status'], 'open')
+        self.assertIsNone(request['answerer'])
+        self.assertEqual(
+            await self.todo_request(self.email, task['short_id']),
+            request['id'],
+        )
+
     async def test_an_agent_cannot_answer_its_own_request(self) -> None:
         made = await self.ticket(initiative='LEADS')
         agent_id = made['agent_id']
