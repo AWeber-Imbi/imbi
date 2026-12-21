@@ -24730,6 +24730,12 @@ export interface components {
              */
             agent_id?: string | null;
             /**
+             * Analysis
+             * @description An analysis ticket. Only an agent can take it.
+             * @default false
+             */
+            analysis: boolean;
+            /**
              * Waiting
              * @description The number of open tickets that wait on it.
              */
@@ -24909,7 +24915,7 @@ export interface components {
         PMShare: {
             /**
              * Pool
-             * @description ``agents``, or the slug of a team of people.
+             * @description ``agents``; ``team:`` and the slug of a team of people; or ``people`` for person tickets with no team.
              */
             pool: string;
             /** Starts */
@@ -24949,6 +24955,12 @@ export interface components {
              * @description The id of the agent of an agent ticket.
              */
             agent_id?: string | null;
+            /**
+             * Analysis
+             * @description An analysis ticket. Only an agent can take it.
+             * @default false
+             */
+            analysis: boolean;
             /**
              * Spec
              * @description The spec line of a ticket of the PM agent: the document, its version, and the part.

@@ -1334,6 +1334,10 @@ class _PMTicketBase(pydantic.BaseModel):
     agent_id: str | None = pydantic.Field(
         default=None, description='The id of the agent of an agent ticket.'
     )
+    analysis: bool = pydantic.Field(
+        default=False,
+        description='An analysis ticket. Only an agent can take it.',
+    )
 
 
 class PMTicket(_PMTicketBase):
@@ -1353,7 +1357,8 @@ class PMShare(pydantic.BaseModel):
     """The share of the initiative in one pool, in the last 7 days."""
 
     pool: str = pydantic.Field(
-        description='``agents``, or the slug of a team of people.'
+        description='``agents``; ``team:`` and the slug of a team of '
+        'people; or ``people`` for person tickets with no team.'
     )
     starts: int
     actual_share: float | None = pydantic.Field(

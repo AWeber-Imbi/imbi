@@ -75,11 +75,18 @@ MAX_QUESTIONS = 20
 #: A reason of :func:`initiatives.wake_for_document`: the document id.
 _CHANGED = re.compile(r'document\.changed (\S+) v\d+')
 
+# Only an agent can take an analysis ticket (see pm_proposals).
+_ANALYSIS: typing.LiteralString = (
+    "(origin_kind = '"
+    + ticket_store.PM_ANALYSIS_ORIGIN
+    + "') IS TRUE AS analysis"
+)
+
 # The spec of a ticket of the PM agent is a line of its description.
 _OPEN_TICKETS: typing.LiteralString = (
-    'SELECT short_id, title, status,'
-    ' assignee, agent_id,'
-    " left(substring(description FROM 'Spec: [^\\n]*'), %s) AS spec,"
+    'SELECT short_id, title, status, assignee, agent_id, '  # noqa: S608
+    + _ANALYSIS
+    + ", left(substring(description FROM 'Spec: [^\\n]*'), %s) AS spec,"
     ' left(description, %s) AS description'
     ' FROM tickets.tickets WHERE organization_id = %s'
     " AND initiative_id = %s AND status <> 'closed'"
@@ -89,8 +96,9 @@ _OPEN_TICKETS: typing.LiteralString = (
 # The open ticket of the initiative that the most open tickets wait on
 # (PRD G6), and who holds it. The count is the one that To do shows.
 _BLOCKS_MOST: typing.LiteralString = (
-    'SELECT short_id, title, status, assignee, agent_id, waiting FROM ('  # noqa: S608
-    'SELECT t.short_id, t.title, t.status, t.assignee, t.agent_id,'
+    'SELECT short_id, title, status, assignee, agent_id, analysis,'  # noqa: S608
+    ' waiting FROM (SELECT t.short_id, t.title, t.status, t.assignee,'
+    ' t.agent_id, ' + _ANALYSIS + ','
     ' t.created_at, t.id, '
     + ticket_store.DEPENDENTS
     + ' AS waiting FROM tickets.tickets AS t WHERE t.organization_id = %s'
@@ -257,11 +265,10 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
             **{k: wake[k] for k in _WAKE_KEYS},
             'documents': await _documents(db, wake),
             'tickets': open_tickets,
-            # A pool is ``agents`` or the slug of a team (PRD G4).
-            'shares': [
-                {**p, 'pool': p['team']['slug'] if p['team'] else p['pool']}
-                for p in pools
-            ],
+            # A pool is ``agents``, ``team:<slug>``, or ``people`` for
+            # person tickets with no team or a deleted team (PRD G4).
+            # The prefix keeps a team with the slug ``agents`` apart.
+            'shares': [{**p, 'pool': _pool_name(p)} for p in pools],
             'blocks_most': blocks_most,
             'questions': questions,
         },
@@ -295,3 +302,10 @@ async def done(
         return Done(row[0])
     cursor = await conn.execute(_PASS_DONE, params)
     return Done(None) if cursor.rowcount == 1 else None
+
+
+def _pool_name(share: dict[str, typing.Any]) -> str:
+    """The name of the pool of ``share`` in the wake."""
+    if share['team']:
+        return f'team:{share["team"]["slug"]}'
+    return 'agents' if share['pool'] == 'agents' else 'people'

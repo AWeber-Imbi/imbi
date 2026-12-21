@@ -210,6 +210,7 @@ class WakeFactTests(test_pm_ticket_changes.PMTicketChangeTestCase):
         # The actions name an agent by its slug.
         self.assertEqual(most['assignee'], 'triage')
         self.assertIsNotNone(most['agent_id'])
+        self.assertFalse(most['analysis'])
         self.assertEqual(
             {t['assignee'] for t in initiative['tickets']}, {'triage'}
         )
