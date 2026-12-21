@@ -777,11 +777,13 @@ async def apply(
 async def retry(db: graph.Graph, store: tickets.TicketStore) -> None:
     """Apply the pending actions of each applied proposal that was
     decided more than 5 minutes ago: imbi-api stopped before its apply
-    was done. The idempotency keys give a ticket that the first apply
-    made, not a second one.
+    was done. A new ticket is never made twice: its idempotency key has
+    a unique index in Postgres, so a retry gets the ticket that the first
+    apply made.
 
     shortcut: when Valkey is down, two instances can retry the same
-    proposal and do a change or a rank twice; lock the row if it matters.
+    proposal at the same time. Then a change, a close, or a rank of an
+    existing ticket can run twice; lock the row if it matters.
     """
     async with (
         db.pool.connection() as conn,
