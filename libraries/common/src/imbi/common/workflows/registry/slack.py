@@ -51,8 +51,9 @@ def escape(value: str) -> str:
 
     The engine applies it to each value that a template puts in a slack
     step, so a value from a webhook cannot add a mention such as
-    ``<!channel>`` or a link with a false label. Text that the author
-    writes is kept as written.
+    ``<!channel>``. ``text`` is Markdown, so its values take
+    :func:`imbi.common.slack_messages.escape_markdown` instead. Text
+    that the author writes is kept as written.
     """
     return (
         value.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')

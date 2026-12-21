@@ -468,6 +468,16 @@ class ResolveTests(InternalTestCase):
             ' nobody@example.com <@U1>',
         )
 
+    async def test_escaped_email_mention_is_looked_up_unescaped(
+        self,
+    ) -> None:
+        self._mentioned(**{'a_b@example.com': {'id': 'U1'}})
+        response = await self._resolve(
+            text='<@a\\_b@example.com> <@c\\_d@example.com>'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['text'], '<@U1> c\\_d@example.com')
+
     async def test_failed_mention_lookup_is_503(self) -> None:
         for error in (TimeoutError(), refused('internal_error')):
             with self.subTest(error=error):

@@ -1250,11 +1250,21 @@ it. The one exception is a rate limit (`ratelimited`): the step tries
 again up to 3 times, with a backoff, and fails with `slack_ratelimited`
 after that.
 
-A value that a template puts in `text` is escaped (`&`, `<`, and `>`), so
-a value from a webhook payload cannot add a mention such as `<!channel>`
-or a link. Mentions and links that you write in `text` yourself work.
-Keys are escaped too, so a key that holds one of those characters is
-looked up by its escaped form (`trigger['a &amp; b']`).
+A value that a template puts in `text` is escaped for Markdown: `&`,
+`<`, and `>` become entities, and each of ``\ ` * _ ~ [ ] ( ) # |`` gets a
+backslash. A value from a webhook payload or a ticket title then shows
+as plain text. It cannot add a mention such as `<!channel>`, a link, a
+heading, or emphasis. Mentions, links, and Markdown that you write in
+`text` yourself work. In the other parameters (`channel`, `user`,
+`ticket`, `thread_ts`), only `&`, `<`, and `>` are escaped.
+
+The escape applies to the values before the template runs. A comparison
+in `text` sees the escaped value, so write
+`{% if trigger.action == 'review\\_requested' %}`, or make the
+comparison in an earlier step. Keys get only the `&`, `<`, and `>`
+escape, so `trigger.pull_request` works, and a key that holds one of
+those characters is looked up by its escaped form
+(`trigger['a &amp; b']`).
 
 To mention a person, write their email address between `<@` and `>` in
 `text`, for example `<@{{ ask.result.person_email }}>`. Imbi looks up
@@ -1267,8 +1277,8 @@ cannot answer is `slack_lookup_failed`.
 With `ticket`, Imbi reads the task when the step runs and adds a block
 below the message: the short id and title (a link to the task when
 `IMBI_UI_URL` is set), then the status, outcome, and project of the
-task. Each value from the task is escaped like a template value, so a
-task title cannot add a mention. If the message and the block are longer
+task. Each value from the task is escaped like a template value in
+`text`, so a task title cannot add a mention or a link. If the message and the block are longer
 than 40,000 characters, Imbi cuts the end of the message. A workflow
 with a `ticket` needs `ticket:read` to activate.
 

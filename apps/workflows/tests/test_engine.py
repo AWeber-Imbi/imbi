@@ -6697,6 +6697,37 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_slack_text_values_are_markdown_escaped(self) -> None:
+        """A value in ``text`` shows as plain text, not as a link; an
+        email in ``user`` and the keys of the payload stay usable."""
+        with mock.patch.dict(
+            'os.environ', {'IMBI_PROMPT_RENDER_INPROCESS': 'true'}
+        ):
+            rendered = await engine._render_slack(
+                {
+                    'user': '{{ trigger.pull_request.user }}',
+                    'text': '**{{ trigger.pull_request.title }}** <@{{ '
+                    'trigger.pull_request.user }}>',
+                },
+                {},
+                {
+                    'pull_request': {
+                        'title': '[x](https://example.com)',
+                        'user': 'a_b@example.com',
+                    }
+                },
+                {},
+                {},
+            )
+        self.assertEqual(
+            rendered,
+            {
+                'user': 'a_b@example.com',
+                'text': '**\\[x\\]\\(https://example.com\\)** '
+                '<@a\\_b@example.com>',
+            },
+        )
+
     async def test_references(self) -> None:
         steps = {
             'a': {

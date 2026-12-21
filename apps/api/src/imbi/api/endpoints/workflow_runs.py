@@ -2213,7 +2213,7 @@ def _sender_line(
     """Return the first line of a slack step message: the workflow that
     sent it, linked to the run, and the ticket that started the run,
     linked to the ticket. No links when ``IMBI_UI_URL`` is not set."""
-    label = slack_step.escape(name)
+    label = slack_messages.escape_markdown(name)
     run_url = _run_url(slug, run)
     line = (
         f'Sent by workflow [{label}]({run_url})'
@@ -2221,7 +2221,7 @@ def _sender_line(
         else f'Sent by workflow {label}'
     )
     if short_id := _origin_ticket(run):
-        ticket = slack_step.escape(short_id)
+        ticket = slack_messages.escape_markdown(short_id)
         link = workflow_tickets.url(org_slug, short_id)
         line += f' for [{ticket}]({link})' if link else f' for {ticket}'
     # A block of its own: imbi-slackbot splits long text between blocks,

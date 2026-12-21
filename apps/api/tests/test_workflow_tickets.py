@@ -32,7 +32,7 @@ class TicketBlockTestCase(unittest.TestCase):
         self.assertEqual(
             tickets.with_ticket_block('Hi', _task(), 'eng'),
             'Hi\n\n**T-3: Fix &lt;!here&gt;**\n'
-            'Status: closed | Outcome: done_acted | Project: none',
+            'Status: closed | Outcome: done\\_acted | Project: none',
         )
 
     def test_long_text_is_cut_to_max_text(self) -> None:
@@ -43,6 +43,15 @@ class TicketBlockTestCase(unittest.TestCase):
             text.endswith(
                 '\n\n**[T-3: Fix &lt;!here&gt;]'
                 '(https://imbi.example.com/tickets/eng/T-3)**\n'
-                'Status: closed | Outcome: done_acted | Project: none'
+                'Status: closed | Outcome: done\\_acted | Project: none'
             )
+        )
+
+    def test_markdown_in_the_title_is_plain_text(self) -> None:
+        self.assertEqual(
+            tickets.with_ticket_block(
+                'Hi', _task(title='[x](https://example.com)'), 'eng'
+            ),
+            'Hi\n\n**T-3: \\[x\\]\\(https://example.com\\)**\n'
+            'Status: closed | Outcome: done\\_acted | Project: none',
         )

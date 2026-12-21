@@ -29,7 +29,9 @@ from imbi.common.workflows.registry import slack
 RESOLVE_PATH = '/internal/slack/resolve'
 POST_PATH = '/internal/slack/post'
 
-_MARKDOWN = re.compile(r'([\\`*_~\[\]()#|])')
+_CHARS = r'[\\`*_~\[\]()#|]'
+_MARKDOWN = re.compile(f'({_CHARS})')
+_ESCAPED = re.compile(rf'\\({_CHARS})')
 
 
 def escape_markdown(value: str) -> str:
@@ -39,6 +41,12 @@ def escape_markdown(value: str) -> str:
     :func:`slack.escape` with a backslash before each Markdown
     character."""
     return _MARKDOWN.sub(r'\\\1', slack.escape(value))
+
+
+def unescape_markdown(value: str) -> str:
+    """Remove the backslashes that :func:`escape_markdown` added, for
+    example from an email in a mention, ``<@a\\_b@example.com>``."""
+    return _ESCAPED.sub(r'\1', value)
 
 
 class Ticket(pydantic.BaseModel):

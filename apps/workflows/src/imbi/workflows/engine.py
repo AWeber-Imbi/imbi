@@ -22,7 +22,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types import json as pg_json
 
-from imbi.common import graph, models
+from imbi.common import graph, models, slack_messages
 from imbi.common import settings as common_settings
 from imbi.common.auth import permissions as auth_permissions
 from imbi.common.prompts import pool as render_pool
@@ -310,19 +310,19 @@ class Engine:
         node = _node(wf_graph, node_id)
         try:
             scope_steps, item = _item_scope(wf_graph, steps, node_id)
-            payload = run['payload']
+            nodes = {n.id: n for n in wf_graph.nodes}
             if node.type == 'slack':
-                scope_steps, payload = _escaped_inputs(
-                    scope_steps, payload, slack_step.escape
+                params = await _render_slack(
+                    node.params, scope_steps, run['payload'], item, nodes
                 )
-                item = _escaped(item, slack_step.escape)
-            params = await _render(
-                node.params,
-                scope_steps,
-                {'trigger': payload, **item},
-                {n.id: n for n in wf_graph.nodes},
-                registry.require(node.type).raw_params,
-            )
+            else:
+                params = await _render(
+                    node.params,
+                    scope_steps,
+                    {'trigger': run['payload'], **item},
+                    nodes,
+                    registry.require(node.type).raw_params,
+                )
         except rendering.RenderError as e:
             LOGGER.info('Run %s: %s: %s', run['id'], node.key, e)
             async with self.store.write(run['id']) as conn:
@@ -1277,8 +1277,9 @@ def _scope(
 def _escaped[T](value: T, escape: abc.Callable[[str], str]) -> T:
     """Return ``value`` with ``escape`` applied to each string in it.
 
-    Keys are escaped too: a template can print them with ``for`` or
-    ``tojson``.
+    Keys take only the mrkdwn escape (:func:`slack_step.escape`): a
+    template can print them with ``for`` or ``tojson``, and a Markdown
+    escape would break a lookup such as ``trigger.pull_request``.
     """
     if isinstance(value, str):
         return typing.cast('T', escape(value))
@@ -1286,7 +1287,10 @@ def _escaped[T](value: T, escape: abc.Callable[[str], str]) -> T:
         mapping = typing.cast('dict[str, typing.Any]', value)
         return typing.cast(
             'T',
-            {escape(k): _escaped(v, escape) for k, v in mapping.items()},
+            {
+                slack_step.escape(k): _escaped(v, escape)
+                for k, v in mapping.items()
+            },
         )
     if isinstance(value, list):
         items = typing.cast('list[typing.Any]', value)
@@ -1310,6 +1314,39 @@ def _escaped_inputs(
         for node_id, step in steps.items()
     }
     return escaped, _escaped(payload, escape)
+
+
+async def _render_slack(
+    params: dict[str, typing.Any],
+    steps: dict[str, store.Row],
+    payload: dict[str, typing.Any],
+    item: dict[str, typing.Any],
+    nodes: abc.Mapping[str, wf.Node],
+) -> dict[str, typing.Any]:
+    """Render the params of a slack step with each template value
+    escaped. ``text`` is Markdown, so its values take
+    :func:`slack_messages.escape_markdown` and a ticket title cannot add
+    a link. The other params (an email, a channel id) take only
+    :func:`slack_step.escape`, so an email such as ``a_b@x.com`` stays
+    as written."""
+    text = {k: v for k, v in params.items() if k == 'text'}
+    other = {k: v for k, v in params.items() if k != 'text'}
+    rendered: dict[str, typing.Any] = {}
+    for part, escape in (
+        (other, slack_step.escape),
+        (text, slack_messages.escape_markdown),
+    ):
+        if not any('{{' in str(v) or '{%' in str(v) for v in part.values()):
+            rendered |= part  # No template: skip the copy and the render.
+            continue
+        part_steps, part_payload = _escaped_inputs(steps, payload, escape)
+        rendered |= await _render(
+            part,
+            part_steps,
+            {'trigger': part_payload, **_escaped(item, escape)},
+            nodes,
+        )
+    return rendered
 
 
 def _lookup(path: str, scope: dict[str, typing.Any]) -> typing.Any:

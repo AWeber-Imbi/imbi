@@ -167,12 +167,16 @@ async def _user_id(
 async def _with_mentions(slack: SlackClient, text: str) -> str:
     """Return ``text`` with each ``<@email>`` replaced by a mention of the
     Slack user of the email, or by the bare email when there is no such
-    user or Slack refuses the lookup."""
+    user or Slack refuses the lookup. The email of a template value has
+    Markdown escapes (:func:`slack_messages.escape_markdown`); the lookup
+    uses the email without them."""
     emails = set(slack_step.MENTION.findall(text))
     if not emails:
         return text
     user_ids = {
-        email: await _user_id(slack, email, any_refusal=True)
+        email: await _user_id(
+            slack, slack_messages.unescape_markdown(email), any_refusal=True
+        )
         for email in emails
     }
     return slack_step.MENTION.sub(
