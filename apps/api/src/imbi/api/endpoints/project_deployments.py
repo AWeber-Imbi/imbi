@@ -3373,8 +3373,8 @@ async def _assert_ref_unmoved(
         raise fastapi.HTTPException(
             status_code=409,
             detail=(
-                f'{ref} names {current.sha}, not {sha}, so Imbi did not '
-                f'use it.'
+                f'{ref} names {current.sha}, not {sha}: it moved or was '
+                f'made at another commit, so Imbi did not use it.'
             ),
         )
 
