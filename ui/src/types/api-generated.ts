@@ -41330,8 +41330,8 @@ export interface operations {
             };
             header?: never;
             path: {
-                org_slug: string;
                 project_id: string;
+                org_slug: string;
             };
             cookie?: never;
         };

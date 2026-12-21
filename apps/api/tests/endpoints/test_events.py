@@ -11,6 +11,7 @@ from fastapi import testclient
 
 from apps.api.tests import support
 from imbi.api import models as api_models
+from imbi.api.auth import organizations
 from imbi.api.auth import permissions as api_permissions
 from imbi.api.endpoints import events
 from imbi.common import graph
@@ -258,7 +259,10 @@ class OrgListTests(_EventsTestBase):
         self.assertEqual(response.status_code, 200)
         sql, params = self.mock_query.await_args.args
         self.assertEqual(params['organization_id'], 'org-1')
-        self.assertIn('organization_id = {organization_id:String}', sql)
+        # The inner page query and the outer JSON read both filter.
+        self.assertEqual(
+            sql.count('organization_id = {organization_id:String}'), 2
+        )
 
     def test_list_filters_by_event_type_through_metadata(self) -> None:
         """``event_type`` filters on ``metadata.event_type`` so the
@@ -463,6 +467,19 @@ class GetEventByIdTests(_EventsTestBase):
 
 
 class ProjectScopedListTests(_EventsTestBase):
+    def test_project_of_another_organization_is_not_found(self) -> None:
+        # Org A's slug with the project id of org B: the project is not
+        # in org A, so the route returns 404 and reads no events.
+        del self.test_app.dependency_overrides[
+            organizations.member_project_org_id
+        ]
+        self.mock_db.execute.return_value = []
+        response = self.client.get(
+            '/organizations/eng/projects/org-b-project/events/'
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        self.mock_query.assert_not_awaited()
+
     def test_list_for_project(self) -> None:
         self.mock_query.return_value = [_row()]
         response = self.client.get('/organizations/eng/projects/p1/events/')
@@ -471,6 +488,7 @@ class ProjectScopedListTests(_EventsTestBase):
         params = call.args[1]
         # forced filter overrides query filter
         self.assertEqual(params['project_id'], 'p1')
+        self.assertEqual(params['organization_id'], 'org-1')
 
     def test_link_header_omits_cursor_in_first(self) -> None:
         self.mock_query.return_value = []

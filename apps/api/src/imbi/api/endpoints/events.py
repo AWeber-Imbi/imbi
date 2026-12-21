@@ -207,10 +207,17 @@ async def _list_impl(
     # *every* matching row before sorting and discarding all but the page —
     # enough to exhaust server memory on a busy project or organization.
     # Select the page's keys first using only the light ``(recorded_at, id)``
-    # columns, then read the heavy JSON for just those rows.
+    # columns, then read the heavy JSON for just those rows. The outer
+    # query repeats the cheap organization filter, so ClickHouse skips
+    # the rows of other organizations before it reads their JSON.
+    outer = (
+        'organization_id = {organization_id:String} AND '
+        if 'organization_id' in params
+        else ''
+    )
     sql: str = (
-        f'SELECT {_SELECT_COLUMNS} FROM events '  # noqa: S608
-        'WHERE (recorded_at, id) IN ('
+        f'SELECT {_SELECT_COLUMNS} FROM events WHERE {outer}'  # noqa: S608
+        '(recorded_at, id) IN ('
         'SELECT recorded_at, id FROM events WHERE '
         + where
         + ' ORDER BY recorded_at DESC, id DESC LIMIT {row_limit:UInt32})'
@@ -309,8 +316,8 @@ async def get_event(
 @events_project_router.get('/', response_model=EventsPage)
 async def list_project_events(
     request: fastapi.Request,
-    org_slug: str,
     project_id: str,
+    org_id: organizations.MemberOrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
@@ -326,12 +333,11 @@ async def list_project_events(
     until: str | None = None,
 ) -> fastapi.Response:
     """List events for a specific project."""
-    del org_slug
     return await _list_impl(
         request=request,
         limit=limit,
         cursor=cursor,
-        forced_filters={'project_id': project_id},
+        forced_filters={'project_id': project_id, 'organization_id': org_id},
         query_filters={
             'type': type,
             'attributed_to': attributed_to,

@@ -20,7 +20,7 @@ class WebhookFilterTestCase(support.LiveClickhouseTestCase):
                 'method': 'GET',
                 'scheme': 'http',
                 'server': ('test', 80),
-                'path': '/events/',
+                'path': '/organizations/eng/events/',
                 'query_string': b'',
                 'headers': [],
             }
