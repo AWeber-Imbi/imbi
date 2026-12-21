@@ -269,7 +269,8 @@ async def approvals(
     environment: str | None = None,
 ) -> list[DeployApproval]:
     """The newest approvals of the project, at most 100, each with
-    whether the deploy gate counts it now."""
+    whether the deploy gate counts it now. An environment that needs no
+    approval now counts none."""
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
@@ -290,13 +291,7 @@ async def approvals(
             counting |= {
                 id(r) for r in await _counting_for(db, org_slug, team, mine)
             }
-    return [
-        DeployApproval(
-            **{k: v for k, v in row.items() if k != 'created_at'},
-            counts=id(row) in counting,
-        )
-        for row in found
-    ]
+    return [DeployApproval(**row, counts=id(row) in counting) for row in found]
 
 
 async def _counting_for(
@@ -333,6 +328,7 @@ async def _approved(
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
+        # Only a pre-filter: _counting_for applies the rule.
         await cursor.execute(
             'SELECT sha, team, approved_by, override, created_at'
             ' FROM tickets.deploy_approvals'

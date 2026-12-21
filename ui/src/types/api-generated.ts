@@ -4815,7 +4815,8 @@ export interface paths {
          * @description Return the newest approvals of deploys of the project. ``counts``
          *     tells whether the deploy gate counts the approval now: an approval
          *     stops counting when its approver leaves the Approval Team or is
-         *     deleted, or when the Approval Team of the environment changes.
+         *     deleted, or when the Approval Team of the environment changes or
+         *     is removed.
          */
         get: operations["list_deploy_approvals_api_organizations__org_slug__projects__project_id__deploy_approvals_get"];
         put?: never;
