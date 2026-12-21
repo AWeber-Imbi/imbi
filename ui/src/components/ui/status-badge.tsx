@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 
 import { Badge, type BadgeProps } from '@/components/ui/badge'
+import { STATUS_TEXT } from '@/lib/status-colors'
 import { cn } from '@/lib/utils'
 
 /** The kind of a status. It sets the badge color and the icon. */
@@ -26,15 +27,15 @@ export type StatusKind =
 
 const KINDS: Record<
   StatusKind,
-  { icon: LucideIcon; text: string; variant: BadgeProps['variant'] }
+  { icon: LucideIcon; variant: BadgeProps['variant'] }
 > = {
-  danger: { icon: CircleX, text: 'text-danger', variant: 'danger' },
-  info: { icon: Info, text: 'text-info', variant: 'info' },
-  neutral: { icon: CircleMinus, text: 'text-tertiary', variant: 'neutral' },
-  pending: { icon: Clock, text: 'text-tertiary', variant: 'neutral' },
-  running: { icon: LoaderCircle, text: 'text-info', variant: 'info' },
-  success: { icon: CircleCheck, text: 'text-success', variant: 'success' },
-  warning: { icon: TriangleAlert, text: 'text-warning', variant: 'warning' },
+  danger: { icon: CircleX, variant: 'danger' },
+  info: { icon: Info, variant: 'info' },
+  neutral: { icon: CircleMinus, variant: 'neutral' },
+  pending: { icon: Clock, variant: 'neutral' },
+  running: { icon: LoaderCircle, variant: 'info' },
+  success: { icon: CircleCheck, variant: 'success' },
+  warning: { icon: TriangleAlert, variant: 'warning' },
 }
 
 /** A Badge in the color of its status, with the status icon. */
@@ -70,7 +71,7 @@ export function StatusDot({
     <>
       <span className={cn('status-dot', className)} {...props} />
       {/* The icon takes the status color, not the text color of the row. */}
-      <StatusIcon className={KINDS[status].text} status={status} />
+      <StatusIcon className={STATUS_TEXT[status]} status={status} />
     </>
   )
 }
