@@ -5287,6 +5287,7 @@ class TicketStore:
                 'UPDATE tickets.requests'
                 ' SET answerer_kind = %s, answerer = %s'
                 " WHERE id = %s AND ticket_id = %s AND status = 'open'"
+                ' AND (expires_at IS NULL OR expires_at > NOW())'
                 ' AND answerer_kind = %s RETURNING *',
                 (kind, person, request_id, write.task['id'], only_from),
             )

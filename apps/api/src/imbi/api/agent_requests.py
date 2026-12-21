@@ -282,9 +282,11 @@ async def to_person(
     if changed is not None:
         task, request = changed
         _, routing = await request_routing(db, org_slug, task)
-        await announce.publish(
-            valkey.get_client(), announce.entry(task, request, routing)
-        )
+        try:
+            client = valkey.get_client()
+        except RuntimeError:  # Valkey is not set up: the UI shows it.
+            return changed
+        await announce.publish(client, announce.entry(task, request, routing))
     return changed
 
 
