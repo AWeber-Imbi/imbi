@@ -1,13 +1,7 @@
-import { useState } from 'react'
-
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
-
 import { getTeamKey, setTeamKey } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useHasPermission } from '@/hooks/useHasPermission'
-import { extractApiErrorDetail } from '@/lib/apiError'
+import { useTeamSetting } from '@/hooks/useTeamSetting'
 import { queryKeys } from '@/lib/queryKeys'
 
 /** The prefix of the ids of the team's new tickets (ADR 0041). */
@@ -18,24 +12,13 @@ export function TeamKeyField({
   orgSlug: string
   teamSlug: string
 }) {
-  const queryClient = useQueryClient()
-  const canUpdate = useHasPermission('team:update', orgSlug)
-  const [draft, setDraft] = useState<null | string>(null)
-  const queryKey = queryKeys.teamKey(orgSlug, teamSlug)
-  const { data, isError, refetch } = useQuery({
-    queryFn: ({ signal }) => getTeamKey(orgSlug, teamSlug, signal),
-    queryKey,
-  })
-  const save = useMutation({
-    mutationFn: (key: null | string) => setTeamKey(orgSlug, teamSlug, key),
-    onError: (err: unknown) => toast.error(extractApiErrorDetail(err)),
-    onSuccess: async (saved) => {
-      // A read that started before the save must not put the old key back.
-      await queryClient.cancelQueries({ queryKey })
-      queryClient.setQueryData(queryKey, saved)
-      setDraft(null)
-    },
-  })
+  const { canUpdate, data, draft, isError, refetch, save, setDraft } =
+    useTeamSetting({
+      get: (signal) => getTeamKey(orgSlug, teamSlug, signal),
+      orgSlug,
+      queryKey: queryKeys.teamKey(orgSlug, teamSlug),
+      set: (key: null | string) => setTeamKey(orgSlug, teamSlug, key),
+    })
   if (!data) {
     return isError ? (
       <p className="text-danger flex items-center gap-2 text-xs">

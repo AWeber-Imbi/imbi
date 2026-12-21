@@ -136,6 +136,8 @@ export const queryKeys = {
   tags: (orgSlug: string) => ['tags', orgSlug] as const,
   teamKey: (orgSlug: string, teamSlug: string) =>
     ['teamKey', orgSlug, teamSlug] as const,
+  teamReviewLimit: (orgSlug: string, teamSlug: string) =>
+    ['teamReviewLimit', orgSlug, teamSlug] as const,
   teams: (orgSlug: string) => ['teams', orgSlug] as const,
   // Without a short id: the prefix for every task of the org.
   ticket: (orgSlug: string, ...shortId: string[]) =>

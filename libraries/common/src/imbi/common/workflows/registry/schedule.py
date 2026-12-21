@@ -9,7 +9,7 @@ import pydantic
 from imbi.common.workflows import step_type
 
 
-def _check_timezone(value: str) -> str:
+def check_timezone(value: str) -> str:
     try:
         zoneinfo.ZoneInfo(value)
     except (ValueError, zoneinfo.ZoneInfoNotFoundError) as e:
@@ -23,7 +23,7 @@ class Params(pydantic.BaseModel):
     cron: str = pydantic.Field(min_length=1)
     timezone: str = 'UTC'
 
-    _timezone = pydantic.field_validator('timezone')(_check_timezone)
+    _timezone = pydantic.field_validator('timezone')(check_timezone)
 
 
 class Output(pydantic.BaseModel):

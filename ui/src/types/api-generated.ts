@@ -2413,6 +2413,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/teams/{slug}/review-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Team Review Limit
+         * @description Return the review limit of a team, and its review queue now.
+         *
+         *     Raises:
+         *         404: No such team.
+         */
+        get: operations["get_team_review_limit_api_organizations__org_slug__teams__slug__review_limit_get"];
+        /**
+         * Set Team Review Limit
+         * @description Set the review limit of a team. New agent work of the team waits
+         *     while its review queue is full; work that started goes on.
+         *
+         *     Raises:
+         *         404: No such team.
+         */
+        put: operations["set_team_review_limit_api_organizations__org_slug__teams__slug__review_limit_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/teams/{slug}/members": {
         parameters: {
             query?: never;
@@ -24145,7 +24176,7 @@ export interface components {
          * @description The preference namespaces. Each has a model of its value.
          * @enum {string}
          */
-        Namespace: "slack_home" | "shortcuts" | "ui";
+        Namespace: "availability" | "slack_home" | "shortcuts" | "ui";
         /** Node */
         Node: {
             /** Id */
@@ -24933,6 +24964,13 @@ export interface components {
             questions?: components["schemas"]["PMQuestion"][];
             /** @description The open ticket that the most open tickets wait on (PRD G6). None: no open ticket waits. */
             blocks_most?: components["schemas"]["PMBlocker"] | null;
+            /**
+             * People
+             * @description By email: the people of the initiative, of its open tickets, and of the other initiatives who set their working hours. A person who is not here can still be off.
+             */
+            people?: {
+                [key: string]: components["schemas"]["PMPerson"];
+            };
             /** @description ``null``: the initiative has no target. */
             coverage?: components["schemas"]["PMCoverage"] | null;
         };
@@ -24958,6 +24996,36 @@ export interface components {
              * @description For a wake: the people who hold its open tickets.
              */
             people?: string[];
+        };
+        /**
+         * PMPerson
+         * @description When a person works, from their preference (PRD G3).
+         */
+        PMPerson: {
+            /** Timezone */
+            timezone: string;
+            /**
+             * Days
+             * @description The work days, 1 (Monday) to 7 (Sunday).
+             */
+            days: number[];
+            /**
+             * Start
+             * @description HH:MM in their time zone.
+             */
+            start: string;
+            /**
+             * End
+             * @description HH:MM in their time zone.
+             */
+            end: string;
+            /**
+             * Off Until
+             * @description The last day of the time off that they are in now. Imbi refuses to give them a ticket until then.
+             */
+            off_until: string | null;
+            /** Working Now */
+            working_now: boolean;
         };
         /**
          * PMQuestion
@@ -31737,6 +31805,30 @@ export interface components {
             /** Slug */
             slug: string;
         };
+        /**
+         * TeamReviewLimit
+         * @description The review limit of a team (PRD G7).
+         */
+        TeamReviewLimit: {
+            /**
+             * Review Limit
+             * @description When this many tickets of the team wait for a review, new agent work of the team waits. ``null``: no limit.
+             */
+            review_limit: number | null;
+        };
+        /** TeamReviewQueue */
+        TeamReviewQueue: {
+            /**
+             * Review Limit
+             * @description When this many tickets of the team wait for a review, new agent work of the team waits. ``null``: no limit.
+             */
+            review_limit: number | null;
+            /**
+             * Waiting
+             * @description The tickets of the team that wait for a review now.
+             */
+            waiting: number;
+        };
         /** TeamScoreHistoryPoint */
         TeamScoreHistoryPoint: {
             /** Timestamp */
@@ -38101,6 +38193,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TeamKey"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_team_review_limit_api_organizations__org_slug__teams__slug__review_limit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamReviewQueue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_team_review_limit_api_organizations__org_slug__teams__slug__review_limit_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamReviewLimit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamReviewQueue"];
                 };
             };
             /** @description Validation Error */

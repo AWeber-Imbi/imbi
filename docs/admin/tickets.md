@@ -1140,6 +1140,13 @@ itself.
       action fails and the person keeps the ticket. The spending cap and
       a wait on another initiative stop agent work. At an open gate, the
       action fails unless the new assignee is the approver.
+    - Availability (PRD G3): Imbi refuses a `create_ticket` or a
+      `change_ticket` that gives a ticket to a person who is in time off
+      today, in their time zone. Working hours only inform the PM agent:
+      its wake gives the hours of each person who set them, and whether
+      they work now. A person who did not set hours can work at any
+      time. A person sets them in **Settings > Availability**. The
+      hand-off route of people does not check them.
     - `close_ticket`: close a person ticket as `superseded`, with the
       reason as its note. An agent ticket gets a cancel.
     - `rank_ticket`: put a ticket right after another ticket (`after`),

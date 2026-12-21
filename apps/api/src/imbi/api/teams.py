@@ -3,6 +3,8 @@
 import typing
 from collections import abc
 
+import psycopg
+
 from imbi.api.auth import permissions
 from imbi.common import graph
 
@@ -20,14 +22,21 @@ RETURN t.id AS id, t.slug AS slug, t.name AS name
 
 
 async def ids_by_slug(
-    db: graph.Graph, org_id: str, slugs: list[str]
+    db: graph.Graph,
+    org_id: str,
+    slugs: list[str],
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> dict[str, str]:
     """Return ``{slug: id}`` for the teams of the org with these slugs.
-    A slug that is not a team of the org is not in the result."""
+    A slug that is not a team of the org is not in the result. ``conn``:
+    read on this connection, not one of the pool."""
     if not slugs:
         return {}
     records = await db.execute(
-        _BY_SLUG_QUERY, {'org_id': org_id, 'slugs': slugs}, ['slug', 'id']
+        _BY_SLUG_QUERY,
+        {'org_id': org_id, 'slugs': slugs},
+        ['slug', 'id'],
+        conn=conn,
     )
     return {
         str(graph.parse_agtype(r['slug'])): str(graph.parse_agtype(r['id']))

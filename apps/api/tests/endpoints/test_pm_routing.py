@@ -3,10 +3,11 @@ assignee of ``change_ticket``, state a conflict, and the facts of a wake
 that they use (plan slice 4.1), against the live Postgres that
 ``root:services`` boots."""
 
+import datetime
 import typing
 
 from apps.api.tests.endpoints import test_pm_ticket_changes
-from imbi.api import tickets
+from imbi.api import preferences, tickets
 from imbi.api.auth import permissions
 
 Row = dict[str, typing.Any]
@@ -193,6 +194,15 @@ class WakeFactTests(test_pm_ticket_changes.PMTicketChangeTestCase):
                 " WHERE organization_id = %s AND key = 'LEADS')",
                 (self.org, self.org),
             )
+        today = datetime.datetime.now(datetime.UTC).date().isoformat()
+        async with self.pool.connection() as conn:
+            await preferences.put(
+                conn,
+                self.member,
+                preferences.Namespace.availability,
+                {'time_off': [{'start': today, 'end': today}]},
+                0,
+            )
         overrides = self.test_app.dependency_overrides
         overrides[permissions.get_current_user] = self.robot
         try:
@@ -204,6 +214,10 @@ class WakeFactTests(test_pm_ticket_changes.PMTicketChangeTestCase):
         self.assertEqual(claim['kind'], 'wake')
         initiative = claim['initiative']
         self.assertEqual(initiative['level'], 'medium')
+        # The people of the other initiatives, with their hours (PRD G3).
+        self.assertEqual(
+            initiative['people'][self.member.lower()]['off_until'], today
+        )
         most = initiative['blocks_most']
         self.assertEqual(most['short_id'], blocker)
         self.assertEqual(most['waiting'], 2)

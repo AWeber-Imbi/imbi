@@ -16,7 +16,7 @@ from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import props_template, set_clause
 from imbi.api.relationships import relationship_link
-from imbi.api.tickets import prefixes
+from imbi.api.tickets import prefixes, reviews
 from imbi.common import blueprints, graph, models, relational
 from imbi.common import patch as json_patch
 
@@ -541,15 +541,17 @@ async def delete_team(
             ['id', 'org_id'],
             conn=conn,
         )
-
-    if not records:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Team with slug {slug!r} not found',
+        if not records:
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Team with slug {slug!r} not found',
+            )
+        team_id, org_id = (
+            str(graph.parse_agtype(records[0][k])) for k in ('id', 'org_id')
         )
-    team_id, org_id = (
-        str(graph.parse_agtype(records[0][k])) for k in ('id', 'org_id')
-    )
+        # In the same transaction: a limit row with no team would hold
+        # back work.
+        await reviews.delete(conn, org_id, team_id)
     # A key that tickets use stays, so that no id is given again.
     with contextlib.suppress(prefixes.KeyLocked):
         async with db.pool.connection() as conn, conn.transaction():
@@ -578,8 +580,13 @@ def key_conflicts(key: str | None) -> abc.Generator[None]:
             ) from e
 
 
-async def _team_id(db: graph.Graph, org_id: str, slug: str) -> str:
-    found = await teams.ids_by_slug(db, org_id, [slug])
+async def _team_id(
+    db: graph.Graph,
+    org_id: str,
+    slug: str,
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
+) -> str:
+    found = await teams.ids_by_slug(db, org_id, [slug], conn)
     if slug not in found:
         raise fastapi.HTTPException(
             status_code=404, detail=f'Team with slug {slug!r} not found'
@@ -633,6 +640,77 @@ async def set_team_key(
             await relational.lock_organization_shared(conn, org_id)
             await prefixes.claim(conn, org_id, data.key, team_id=team_id)
             return await prefixes.of_team(conn, org_id, team_id)
+
+
+class TeamReviewLimit(pydantic.BaseModel):
+    """The review limit of a team (PRD G7)."""
+
+    review_limit: int | None = pydantic.Field(
+        ge=0,
+        le=1000,
+        description='When this many tickets of the team wait for a review, '
+        'new agent work of the team waits. ``null``: no limit.',
+    )
+
+
+class TeamReviewQueue(TeamReviewLimit):
+    waiting: int = pydantic.Field(
+        description='The tickets of the team that wait for a review now.'
+    )
+
+
+@teams_router.get('/{slug}/review-limit')
+async def get_team_review_limit(
+    org_id: organizations.MemberOrgId,
+    slug: str,
+    db: graph.Pool,
+    _: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('team:read')),
+    ],
+) -> TeamReviewQueue:
+    """Return the review limit of a team, and its review queue now.
+
+    Raises:
+        404: No such team.
+
+    """
+    team_id = await _team_id(db, org_id, slug)
+    async with db.pool.connection() as conn:
+        return TeamReviewQueue.model_validate(
+            await reviews.read(conn, org_id, team_id)
+        )
+
+
+@teams_router.put('/{slug}/review-limit')
+async def set_team_review_limit(
+    org_id: organizations.MemberOrgId,
+    org_slug: str,
+    slug: str,
+    data: TeamReviewLimit,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('team:update')),
+    ],
+) -> TeamReviewQueue:
+    """Set the review limit of a team. New agent work of the team waits
+    while its review queue is full; work that started goes on.
+
+    Raises:
+        404: No such team.
+
+    """
+    # The lock of delete_team: no limit for a team that is deleted.
+    async with deploy_approvals.team_lock(db, org_slug, slug) as conn:
+        # On the lock's connection: a second one could wait on a full
+        # pool while this one holds the lock.
+        team_id = await _team_id(db, org_id, slug, conn)
+        return TeamReviewQueue.model_validate(
+            await reviews.write(
+                conn, org_id, team_id, data.review_limit, auth.principal_name
+            )
+        )
 
 
 @teams_router.get('/{slug}/members', name='list_team_members')

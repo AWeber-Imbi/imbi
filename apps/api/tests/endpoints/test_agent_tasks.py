@@ -28,6 +28,7 @@ from apps.api.tests import support
 from imbi.api import (
     harness,
     models,
+    preferences,
     secret_broker,
     swarms,
     tickets,
@@ -81,6 +82,8 @@ class AgentTaskTestCase(support.InternalServiceTestCase):
         await workflows.initialize()
         # A lost runner reads swarms.project_runs (ADR 0029).
         await swarms.initialize()
+        # The PM agent reads the availability of people (PRD G3).
+        await preferences.initialize()
         self.graph = graph.Graph()
         await self.graph.open()
         self.pool = tickets.create_pool()

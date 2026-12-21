@@ -44,6 +44,7 @@ import { canSee, SETTINGS_PAGES } from '@/lib/nav'
 import { SettingsAccount } from './SettingsAccount'
 import { SettingsApiKeys } from './SettingsApiKeys'
 import { SettingsAppearance } from './SettingsAppearance'
+import { SettingsAvailability } from './SettingsAvailability'
 import { SettingsConnections } from './SettingsConnections'
 import { SettingsNav } from './SettingsNav'
 import { SettingsSecurity } from './SettingsSecurity'
@@ -60,6 +61,7 @@ export const SETTINGS_COMPONENTS: Record<string, ComponentType> = {
   assistant: () => (
     <ServicePromptTab label="Assistant" service="imbi-assistant" />
   ),
+  availability: SettingsAvailability,
   blueprints: BlueprintManagement,
   connections: SettingsConnections,
   'default-prompts': PromptLibrary,

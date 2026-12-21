@@ -23,7 +23,7 @@ from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
 from imbi.api.harness import egress, tokens
-from imbi.api.tickets import log, order
+from imbi.api.tickets import log, order, reviews
 from imbi.api.tickets import store as task_store
 from imbi.common import pauses
 
@@ -99,6 +99,11 @@ _READY: typing.LiteralString = ''.join(
         OR c.state = 'queued')
    AND NOT """,
         pauses.PAUSED,
+        # New work waits while the review queue of its team is full
+        # (PRD G7). A chain that started goes on.
+        ' AND NOT (c.root_ticket_id IS NULL AND ',
+        reviews.QUEUE_FULL,
+        ')',
     )
 )
 

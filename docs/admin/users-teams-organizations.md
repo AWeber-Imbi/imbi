@@ -291,6 +291,11 @@ remove members.
 5. Click **Create Team**.
 6. Optional: open the team and set **Ticket key**, the start of the ids of
    its tickets. See [Ticket ids](tickets.md#ticket-ids).
+7. Optional: open the team and set **Review limit**. When this many
+   tickets of the team wait for a review (**Needs Review**), new agent
+   work of the team waits in the queue. It is not refused: it starts in
+   its place when the queue has room again. Work that started goes on.
+   Clear the field for no limit.
 
 ### Change the members of a team
 

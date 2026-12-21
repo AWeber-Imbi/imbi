@@ -273,6 +273,23 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     answers the question. Add a new version of the `imbi-pm/plan` prompt
     again, as in item 19, for the `answer_request` action.
 
+23. At the first start, Imbi adds the table `tickets.team_review_limits`
+    and the index `tickets_team_status_idx` on `tickets.tickets`. Writes
+    to tickets wait until the index build finishes, and the build time
+    grows with the size of the table. To avoid the wait on a large
+    table, build it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS
+    tickets_team_status_idx ON tickets.tickets (organization_id,
+    team_id, status)`; Imbi then skips it. If that build fails, it can
+    leave an invalid index that both commands skip. Before the deploy,
+    make sure that `SELECT indisvalid FROM pg_index WHERE indexrelid =
+    'tickets.tickets_team_status_idx'::regclass` gives true. If it
+    gives false, drop the index and build it again. A team with no review limit works as before. A person
+    can now set working hours and time off, and the PM agent cannot give
+    a ticket to a person who is off. The wake of the PM agent gives
+    `people`. Add a version of the `imbi-pm/plan` prompt from
+    `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md`
+    in the prompt CMS. Deploy imbi-api before imbi-pm.
+
 ## 2.87.0
 
 1. Deploy imbi-api and imbi-slackbot at the same time. A request or a
