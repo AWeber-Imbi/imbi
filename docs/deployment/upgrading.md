@@ -232,9 +232,12 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     [Targets of an initiative](../admin/tickets.md#targets-of-an-initiative).
 
 23. At the first start, Imbi adds the table `tickets.team_review_limits`
-    and the index `tickets_team_status_idx` on `tickets.tickets`. On a
-    large tickets table, the index build blocks writes to tickets for a
-    short time. A team with no review limit works as before. A person
+    and the index `tickets_team_status_idx` on `tickets.tickets`. Writes
+    to tickets wait until the index build finishes, and the build time
+    grows with the size of the table. To avoid the wait on a large
+    table, build it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS
+    tickets_team_status_idx ON tickets.tickets (organization_id,
+    team_id, status)`; Imbi then skips it. A team with no review limit works as before. A person
     can now set working hours and time off, and the PM agent cannot give
     a ticket to a person who is off. The wake of the PM agent gives
     `people`. Add a version of the `imbi-pm/plan` prompt from
