@@ -144,7 +144,11 @@ async def after_open(
             tickets.IMBI,
         )
     elif request['status'] == 'open' and request['answerer_kind'] == 'agent':
-        await _ask_agent(db, store, org_slug, task, request)
+        # A person can have it now.
+        return await _ask_agent(db, store, org_slug, task, request) or (
+            task,
+            request,
+        )
     return task, request
 
 
@@ -154,9 +158,10 @@ async def _ask_agent(
     org_slug: str,
     task: Row,
     request: Row,
-) -> None:
+) -> tuple[Row, Row] | None:
     """Make the hidden ticket of the agent approver. When Imbi cannot,
-    a person answers the request."""
+    a person answers the request: return the task and the request then.
+    """
     org_id, short_id = task['organization_id'], task['short_id']
     agent_id = str(request['answerer'])
     origin = tickets_api.TaskOrigin(
@@ -204,7 +209,8 @@ async def _ask_agent(
             short_id,
             exc_info=True,
         )
-        await to_person(store, org_id, short_id, request['id'], 'agent')
+        return await to_person(store, org_id, short_id, request['id'], 'agent')
+    return None
 
 
 def _instruction(task: Row, request: Row) -> str:
@@ -252,16 +258,17 @@ async def to_person(
     request_id: uuid.UUID,
     only_from: ticket_store.AnswererKind,
     actor: tickets.Actor = tickets.IMBI,
-) -> None:
+) -> tuple[Row, Row] | None:
     """Give the request to the person in the approver role of the
-    initiative, else to the person on the ticket. A closed ticket
-    withdrew its requests."""
+    initiative, else to the person on the ticket. Return the task and
+    the request; ``None`` when nothing changed. A closed ticket withdrew
+    its requests."""
     try:
-        await store.request_to_person(
+        return await store.request_to_person(
             organization_id, short_id, request_id, actor, only_from=only_from
         )
     except (tickets.TaskNotFound, tickets.TaskClosed):
-        return
+        return None
 
 
 async def answered(store: tickets.TicketStore, answer_task: Row) -> None:

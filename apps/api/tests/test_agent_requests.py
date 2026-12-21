@@ -240,6 +240,38 @@ class InstructionTests(unittest.TestCase):
         self.assertTrue(block.endswith('</untrusted>'))
 
 
+class AfterOpenTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_fallback_returns_the_new_rows(self) -> None:
+        store = mock.AsyncMock()
+        new = ({'short_id': 'T-1', 'last_seq': 9}, {'answerer_kind': None})
+        store.request_to_person.return_value = new
+        task = {**TASK, 'owner': 'al@example.com', 'title': 'Fix'}
+        request = {
+            'id': '7d4ad0d4-5c8c-4b2c-9d4a-1f6f3c3a5e10',
+            'status': 'open',
+            'answerer_kind': 'agent',
+            'answerer': 'reviewer',
+            'kind': 'approval',
+            'artifact_digests': None,
+        }
+        with mock.patch.object(
+            agent_requests.agent_refs,
+            'slugs_by_id',
+            mock.AsyncMock(side_effect=RuntimeError('graph down')),
+        ):
+            found = await agent_requests.after_open(
+                mock.Mock(), store, 'acme', task, request, nobody=False
+            )
+        self.assertEqual(found, new)
+
+    async def test_no_change_keeps_the_rows(self) -> None:
+        request = {'status': 'open', 'answerer_kind': 'person'}
+        found = await agent_requests.after_open(
+            mock.Mock(), mock.AsyncMock(), 'acme', TASK, request, nobody=False
+        )
+        self.assertEqual(found, (TASK, request))
+
+
 class WakeTests(unittest.TestCase):
     def test_only_a_question_for_the_pm_agent_wakes_it(self) -> None:
         actor = tickets.Actor('agent', 'worker', 'harness')

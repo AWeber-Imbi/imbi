@@ -5265,11 +5265,11 @@ class TicketStore:
         actor: Actor,
         *,
         only_from: AnswererKind,
-    ) -> bool:
+    ) -> tuple[Row, Row] | None:
         """Give an open request that goes to ``only_from`` to the person
         in the approver role of the initiative, else to the person on
-        the ticket, with ``request.rerouted``. Return whether it
-        changed."""
+        the ticket, with ``request.rerouted``. Return the task and the
+        request as they are now; ``None`` when it did not change."""
         async with self._write(organization_id, short_id) as write:
             person = None
             if write.task['initiative_id'] is not None:
@@ -5282,15 +5282,16 @@ class TicketStore:
                 if found is not None:
                     person = role_person(found['approval'], found['roles'])
             kind = None if person is None else 'person'
-            cursor = await write.conn.execute(
+            request = await _fetch_one(
+                write.conn,
                 'UPDATE tickets.requests'
                 ' SET answerer_kind = %s, answerer = %s'
                 " WHERE id = %s AND ticket_id = %s AND status = 'open'"
-                ' AND answerer_kind = %s RETURNING id',
+                ' AND answerer_kind = %s RETURNING *',
                 (kind, person, request_id, write.task['id'], only_from),
             )
-            if await cursor.fetchone() is None:
-                return False
+            if request is None:
+                return None
             await write.event(
                 'request.rerouted',
                 {
@@ -5300,7 +5301,8 @@ class TicketStore:
                 },
                 actor,
             )
-        return True
+        # The task as the event left it.
+        return write.task, request
 
     async def request_approver(
         self, task: Row, approval: Row, roles: Row

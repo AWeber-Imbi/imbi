@@ -9,6 +9,7 @@ from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_pm_proposals
 from imbi.api import agent_requests, stage_agents, tickets
+from imbi.api.endpoints import tickets as tickets_api
 
 Row = dict[str, typing.Any]
 
@@ -20,6 +21,13 @@ class AgentRequestTestCase(test_pm_proposals.PMProposalTestCase):
         # does not, and with no resolver no agent can approve.
         stage_agents.register(self.graph)
         self.addCleanup(tickets.register_agent_resolver, None)
+        # The test graph has no roles, so no owner may make the ticket of
+        # the agent approver; people in a real org hold ticket:create.
+        patcher = mock.patch.object(
+            tickets_api, 'may_create', mock.AsyncMock(return_value=True)
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
         response = await self.patch('LEADS', agents_answer_requests=True)
         self.assertEqual(response.status_code, 200, response.text)
 
