@@ -543,6 +543,38 @@ class DeployApprovalTestCase(ProcessTestCase):
         with self.assertRaises(fastapi.HTTPException):
             await self.check()
 
+    async def test_an_approval_saved_after_a_team_change_does_not_count(
+        self,
+    ) -> None:
+        # The request read the team 'ops' before the change.
+        team = await deploy_approvals.team_of(
+            self.graph, self.org, 'production'
+        )
+        assert team is not None
+        await self.graph.execute(
+            "MATCH (e:Environment {{slug: 'production'}})"
+            " SET e.approval_team = 'security' RETURN e.slug AS slug",
+            {},
+            ['slug'],
+        )
+        stored = await deploy_approvals.approve(
+            self.graph,
+            self.org,
+            self.org,
+            self.project_id,
+            deploy_approvals.DeployApproval(
+                environment='production',
+                sha=SHA,
+                team='ops',
+                approved_by=self.email,
+                reason=None,
+                override=False,
+                counts=True,
+            ),
+            team.since,
+        )
+        self.assertFalse(stored.counts)
+
     async def test_a_repeated_add_finishes_the_join_time(self) -> None:
         self.permissions |= {'team:update'}
         await self.graph.execute(

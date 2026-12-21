@@ -125,13 +125,17 @@ async def environments_of(
 
 
 async def team_of(
-    db: graph.Graph, org_slug: str, environment: str
+    db: graph.Graph,
+    org_slug: str,
+    environment: str,
+    conn: psycopg.AsyncConnection[typing.Any] | None = None,
 ) -> Team | None:
     """``None``: the environment needs no approval."""
     rows = await db.execute(
         _TEAM,
         {'environment': environment, 'org_slug': org_slug},
         ['team', 'since'],
+        conn=conn,
     )
     team = graph.parse_agtype(rows[0]['team']) if rows else None
     if not team:
@@ -370,8 +374,7 @@ async def approve(
     ):
         await cursor.execute(_APPROVAL, key)
         kept = await cursor.fetchall()
-        counting = await _counting_for(db, org_slug, team, kept, conn)
-        if not counting:
+        if not await _counting_for(db, org_slug, team, kept, conn):
             await cursor.execute(
                 'INSERT INTO tickets.deploy_approvals AS a (organization_id,'
                 ' project_id, environment, sha, team, approved_by, reason,'
@@ -391,9 +394,14 @@ async def approve(
             )
             await cursor.execute(_APPROVAL, key)
             kept = await cursor.fetchall()
-            counting = await _counting_for(db, org_slug, team, kept, conn)
+        # The team can change after the caller read it: count with the
+        # team of now, as the gate does.
+        now = await team_of(db, org_slug, approval.environment, conn)
+        counts = now is not None and bool(
+            await _counting_for(db, org_slug, now, kept, conn)
+        )
     # The key is unique, so ``kept`` has one row.
-    return DeployApproval(**kept[0], counts=bool(counting))
+    return DeployApproval(**kept[0], counts=counts)
 
 
 async def assert_approved(
