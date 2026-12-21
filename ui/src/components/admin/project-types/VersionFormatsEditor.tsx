@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { Check, Lock, Plus } from 'lucide-react'
 
 import { Alert } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Switch } from '@/components/ui/switch'
 import {
   buildRows,
@@ -157,9 +157,9 @@ export function VersionFormatsEditor({
   const saved = override && toFormats(rows).length > 0
 
   const statusBadge = saved ? (
-    <Badge variant="warning">Overriding defaults</Badge>
+    <StatusBadge status="warning">Overriding defaults</StatusBadge>
   ) : (
-    <Badge variant="neutral">Using defaults</Badge>
+    <StatusBadge status="neutral">Using defaults</StatusBadge>
   )
 
   return (

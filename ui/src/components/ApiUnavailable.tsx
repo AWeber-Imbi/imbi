@@ -8,11 +8,11 @@ import { apiUrl, refreshAccessToken } from '@/api/client'
 import logoDark from '@/assets/logo-dark.svg'
 import logoLight from '@/assets/logo-light.svg'
 import { Alert } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { RelativeTime } from '@/components/ui/RelativeTime'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useClipboard } from '@/hooks/useClipboard'
 import {
@@ -152,9 +152,9 @@ function ApiUnavailableScreen({
           />
           <span className="font-semibold">Imbi</span>
         </div>
-        <Badge className="ml-auto" variant="danger">
+        <StatusBadge className="ml-auto" status="danger">
           API offline
-        </Badge>
+        </StatusBadge>
       </header>
 
       <main className="flex grow justify-center px-6 py-16">

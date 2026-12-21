@@ -12,10 +12,10 @@ import {
 } from '@/api/releasePeriods'
 import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EnvironmentBadge } from '@/components/ui/environment-badge'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import {
   headerWithFilter,
   useTableFacets,
@@ -266,23 +266,23 @@ function PeriodState({
   if (period.state === 'active') {
     const left = daysBetween(today, period.end_date)
     return (
-      <Badge variant="warning">
+      <StatusBadge status="warning">
         {left === 0
           ? 'Active, ends today'
           : `Active, ends in ${plural(left, { one: '# day', other: '# days' })}`}
-      </Badge>
+      </StatusBadge>
     )
   }
   if (period.state === 'upcoming') {
     return (
-      <Badge variant="info">
+      <StatusBadge status="info">
         Upcoming, starts in{' '}
         {plural(daysBetween(today, period.start_date), {
           one: '# day',
           other: '# days',
         })}
-      </Badge>
+      </StatusBadge>
     )
   }
-  return <Badge variant="neutral">Ended</Badge>
+  return <StatusBadge status="neutral">Ended</StatusBadge>
 }

@@ -16,10 +16,10 @@ import { toTitleCase } from '@/components/admin/blueprints/blueprint-schema-util
 import { ColumnPicker, useHiddenColumns } from '@/components/admin/ColumnPicker'
 import { PageCreateButton } from '@/components/PageActions'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { sortHeader, useSort } from '@/components/ui/sortable'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Switch } from '@/components/ui/switch'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { IconTooltip } from '@/components/ui/tooltip'
@@ -171,13 +171,13 @@ export function ProvidersTab({ orgSlug }: { orgSlug: string }) {
                 !canTest(row) ? (
                   <span className="text-tertiary">No test</span>
                 ) : row.health_status ? (
-                  <Badge
-                    variant={
+                  <StatusBadge
+                    status={
                       row.health_status === 'healthy' ? 'success' : 'danger'
                     }
                   >
                     {row.health_reason ?? row.health_status}
-                  </Badge>
+                  </StatusBadge>
                 ) : (
                   <span className="text-tertiary">Not tested</span>
                 ),

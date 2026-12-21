@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { RichMarkdown } from '@/components/ui/rich-markdown'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { Textarea } from '@/components/ui/textarea'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -309,7 +310,7 @@ function MemoryFileView({
                 v{data.version} by {data.author},{' '}
                 <RelativeTime value={data.updated_at} />
               </span>
-              {data.stale && <Badge variant="warning">Stale</Badge>}
+              {data.stale && <StatusBadge status="warning">Stale</StatusBadge>}
             </div>
           )}
         </div>

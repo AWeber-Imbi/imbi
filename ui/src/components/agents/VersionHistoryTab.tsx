@@ -10,11 +10,11 @@ import {
   listAgentVersions,
   restoreAgentVersion,
 } from '@/api/endpoints'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/ui/status-badge'
 import { useHasPermission, useInTeam } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
@@ -111,7 +111,7 @@ export function VersionHistoryTab({ agent, orgSlug }: VersionHistoryTabProps) {
                 <span className="w-8.5 font-mono text-sm font-semibold tabular-nums">
                   v{v.n}
                 </span>
-                {current && <Badge variant="success">Current</Badge>}
+                {current && <StatusBadge status="success">Current</StatusBadge>}
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm">
                     {v.summary || 'No summary'}
