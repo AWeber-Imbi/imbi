@@ -48,6 +48,7 @@ from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects, pull_requests
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.tickets import custom_fields, stages
+from imbi.api.tickets import store as ticket_store
 from imbi.common import clickhouse, graph, models
 
 ticket_todo_router = fastapi.APIRouter(tags=['Agent Tasks'])
@@ -348,12 +349,20 @@ def _release_index(
 
 
 def _classify(
-    row: dict[str, typing.Any], prs: list[TodoPullRequest]
+    row: dict[str, typing.Any], prs: list[TodoPullRequest], email: str
 ) -> tuple[Stage, datetime.datetime] | None:
     """The stage of a ticket and when its clock started; ``None`` when
     it does not wait on the caller."""
     if row['answer_since'] is not None:
         return 'answer', row['answer_since']
+    if (
+        row['origin_kind'] == ticket_store.PM_ORIGIN
+        and row['status'] in ('open', 'queued')
+        and (row['assignee'] or '').lower() == email.lower()
+    ):
+        # The PM agent gave it to this person: its question, or work
+        # that waits on them until they start it (PRD I3).
+        return 'answer', row['assigned_since']
     if row['review_since'] is not None:
         return 'review', row['review_since']
     if row['return_step'] and row['assignee'] == row['owner']:
@@ -495,7 +504,7 @@ async def list_ticket_todo(
     found: list[TodoTicket] = []
     for row in rows:
         linked = [prs[url] for url in row['pr_urls']]
-        classified = _classify(row, linked)
+        classified = _classify(row, linked, email)
         if classified is None:
             continue
         stage, since = classified

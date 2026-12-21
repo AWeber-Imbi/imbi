@@ -3,8 +3,10 @@ Postgres that ``root:services`` boots."""
 
 import typing
 import uuid
+from unittest import mock
 
 from apps.api.tests.endpoints import test_pm_agent
+from imbi.api import models
 from imbi.api.auth import permissions
 
 Row = dict[str, typing.Any]
@@ -196,13 +198,22 @@ class ApplyTests(PMProposalTestCase):
         self.assertEqual([s for s, _ in states], ['applied'] * 3, states)
         question, work, other = (a['ticket'] for a in proposal['actions'])
         self.assertFalse((await self.ticket_row(question))['hidden'])
-        todo = {
-            row['short_id']: row
-            for row in await self.store.todo(self.org, self.member)
-        }
-        self.assertIn(question, todo)
-        self.assertEqual(todo[question]['dependents'], 1)
-        self.assertNotIn(work, todo)
+
+        async def todo() -> dict[str, typing.Any]:
+            response = await self.client.get(self.url('todo'))
+            self.assertEqual(response.status_code, 200, response.text)
+            return {t['short_id']: t for t in response.json()['tickets']}
+
+        # The owner (who made the initiative) does not answer it.
+        self.assertNotIn(question, await todo())
+        person = models.User(
+            id=self.member, email=self.member, display_name='Member'
+        )
+        with mock.patch.object(self, 'user', person):
+            found = await todo()
+        self.assertEqual(found[question]['stage'], 'answer')
+        self.assertEqual(found[question]['dependents'], 1)
+        self.assertNotIn(work, found)
         for short_id, requires in ((work, [question]), (other, [])):
             relations = await self.get(f'{short_id}/relations')
             self.assertEqual(
