@@ -237,7 +237,11 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     grows with the size of the table. To avoid the wait on a large
     table, build it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS
     tickets_team_status_idx ON tickets.tickets (organization_id,
-    team_id, status)`; Imbi then skips it. A team with no review limit works as before. A person
+    team_id, status)`; Imbi then skips it. If that build fails, it can
+    leave an invalid index that both commands skip. Before the deploy,
+    make sure that `SELECT indisvalid FROM pg_index WHERE indexrelid =
+    'tickets.tickets_team_status_idx'::regclass` gives true. If it
+    gives false, drop the index and build it again. A team with no review limit works as before. A person
     can now set working hours and time off, and the PM agent cannot give
     a ticket to a person who is off. The wake of the PM agent gives
     `people`. Add a version of the `imbi-pm/plan` prompt from
