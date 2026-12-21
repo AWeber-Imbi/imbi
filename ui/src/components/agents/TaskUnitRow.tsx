@@ -123,10 +123,10 @@ export function TaskUnitRow({
             />
           </span>
           <span className="text-tertiary flex items-center gap-2 text-xs">
-            {/* min-w-0: the icons of a color vision mode are wider than the bars. */}
+            {/* Color vision icons at 8px stay near the bar width; none is clipped. */}
             <span
               aria-hidden
-              className="flex min-w-0 items-center gap-0.5 overflow-hidden"
+              className="flex shrink-0 items-center gap-0.5 [&_.status-icon]:size-2"
             >
               {bars.map((item) => (
                 <IconTooltip
