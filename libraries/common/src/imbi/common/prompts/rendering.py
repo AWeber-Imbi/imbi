@@ -49,7 +49,7 @@ import jinja2.nodes
 import jinja2.runtime
 import jinja2.sandbox
 
-from imbi.common import models
+from imbi.common import models, slack_markdown
 
 #: Highest ``range()`` length a template may ask for.
 MAX_RANGE = 1000
@@ -513,6 +513,13 @@ def _finalize(value: object) -> object:
     return value
 
 
+def _finalize_markdown(value: object) -> object:
+    """:func:`_finalize`, then escape the value for Slack Markdown. Only
+    the ``{{ }}`` output is escaped: the text of the template, and the
+    values that a comparison or a lookup sees, stay as they are."""
+    return slack_markdown.escape(str(_finalize(value)))
+
+
 class _CodeGenerator(jinja2.compiler.CodeGenerator):
     """Send ``~`` through :meth:`_Sandbox.checked_concat`."""
 
@@ -665,14 +672,17 @@ class _Sandbox(jinja2.sandbox.ImmutableSandboxedEnvironment):
 
 
 def _environment(
-    *, enable_async: bool = True, keep_trailing_newline: bool = True
+    *,
+    enable_async: bool = True,
+    keep_trailing_newline: bool = True,
+    finalize: collections.abc.Callable[[object], object] = _finalize,
 ) -> _Sandbox:
     env = _Sandbox(
         enable_async=enable_async,
         undefined=jinja2.StrictUndefined,
         autoescape=False,
         keep_trailing_newline=keep_trailing_newline,
-        finalize=_finalize,
+        finalize=finalize,
     )
     # The stubs type these mappings by their default values only.
     env_globals = typing.cast('dict[str, object]', env.globals)  # type: ignore[redundant-cast]
@@ -708,6 +718,10 @@ def _environment(
 
 
 _ENV = _environment()
+
+#: The sandbox for Slack Markdown: each ``{{ }}`` value is escaped
+#: (:func:`_finalize_markdown`).
+_MARKDOWN_ENV = _environment(finalize=_finalize_markdown)
 
 #: The same sandbox for a caller that cannot await (:func:`render_text`).
 #: A trailing newline is dropped, as in a default Jinja environment.
@@ -989,8 +1003,12 @@ async def render_sources_local(
     variables: collections.abc.Mapping[str, object],
     providers: collections.abc.Mapping[str, Provider],
     sources: collections.abc.Mapping[str, str],
+    markdown: collections.abc.Set[str] = frozenset(),
 ) -> dict[str, str]:
     """Render each template in ``sources`` under one set of limits.
+
+    The templates whose keys are in ``markdown`` escape each ``{{ }}``
+    value for Slack Markdown (:func:`_finalize_markdown`).
 
     This is the sandbox itself. Services call :func:`render` and
     :func:`render_decision`, which run it in a worker process; only the
@@ -1012,11 +1030,12 @@ async def render_sources_local(
     }
     budget = MAX_OUTPUT
 
-    async def one(source: str) -> str:
+    async def one(key: str, source: str) -> str:
         nonlocal budget
         parts: list[str] = []
+        env = _MARKDOWN_ENV if key in markdown else _ENV
         try:
-            template = _ENV.from_string(_parse(source))
+            template = env.from_string(_parse(source))
             async for chunk in template.generate_async(context):
                 budget -= len(chunk)
                 if budget < 0:
@@ -1037,7 +1056,7 @@ async def render_sources_local(
     token = _work.set([MAX_WORK])
     try:
         async with asyncio.timeout(RENDER_TIMEOUT):
-            return {key: await one(text) for key, text in sources.items()}
+            return {key: await one(key, text) for key, text in sources.items()}
     except TimeoutError as e:
         raise RenderError(
             f'Render took longer than {RENDER_TIMEOUT} seconds'

@@ -46,19 +46,6 @@ MESSAGE_TS = re.compile(r'^[0-9]{10}\.[0-9]{6}$')
 _THREAD_TS = rf'^(?:[0-9]{{10}}\.[0-9]{{6}}|{graph.REFERENCE})$'
 
 
-def escape(value: str) -> str:
-    """Escape the control characters of Slack mrkdwn in ``value``.
-
-    The engine applies it to each value that a template puts in a slack
-    step, so a value from a webhook cannot add a mention such as
-    ``<!channel>`` or a link with a false label. Text that the author
-    writes is kept as written.
-    """
-    return (
-        value.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-    )
-
-
 #: The longest ``text`` that Slack accepts.
 MAX_TEXT = 40000
 
@@ -137,6 +124,7 @@ STEP = step_type.StepType(
     'a direct message.',
     params=Params,
     output=Output,
+    markdown_params=frozenset({'text'}),
     sample_output={
         'channel': 'C0123456789',
         'ts': '1700000000.000100',

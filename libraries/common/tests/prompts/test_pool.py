@@ -78,6 +78,26 @@ class RenderTestCase(PoolTestCase):
         self.assertEqual(len(pids), 1)
         self.assertNotEqual(pids[0], os.getpid())
 
+    async def test_markdown_sources_escape_printed_values(self) -> None:
+        rendered = await pool.get_pool().render_sources(
+            {'t': models.PromptVariable(type='str')},
+            {'t': '[x](https://example.com)'},
+            {},
+            {
+                'md': '*{{ t }}*'
+                '{% if t == "[x](https://example.com)" %}!{% endif %}',
+                'plain': '{{ t }}',
+            },
+            {'md'},
+        )
+        self.assertEqual(
+            rendered,
+            {
+                'md': '*\\[x\\]\\(https://example.com\\)*!',
+                'plain': '[x](https://example.com)',
+            },
+        )
+
     async def test_render_errors_keep_the_worker(self) -> None:
         with self.assertRaises(rendering.RenderError):
             await self.render('{{ missing }}')

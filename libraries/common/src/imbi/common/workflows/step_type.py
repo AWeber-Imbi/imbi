@@ -47,6 +47,9 @@ class StepType:
     #: Top-level parameters that are never rendered as templates or
     #: checked for references, such as the code of a script.
     raw_params: frozenset[str] = frozenset()
+    #: Top-level parameters that are Slack Markdown: each value that a
+    #: template prints in them is escaped, so it cannot add a link.
+    markdown_params: frozenset[str] = frozenset()
     #: ``params.output_fields`` declares the fields of ``output.result``.
     structured_output: bool = False
     #: The slug of the plugin that gives this type, else ``None``.
