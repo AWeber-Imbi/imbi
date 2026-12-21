@@ -62,6 +62,10 @@ const FIELDS = [
   ['prerequisites', 'Prerequisites'],
   ['after', 'After'],
   ['level', 'Level'],
+  ['other', 'Other initiative'],
+  ['first', 'Goes first'],
+  ['need', 'Needed'],
+  ['effect', 'Effect on target dates'],
   ['reason', 'Reason'],
 ] as const
 

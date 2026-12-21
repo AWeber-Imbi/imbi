@@ -13,7 +13,9 @@ from collections import abc
 
 from psycopg import rows
 
+from imbi.api import teams
 from imbi.api.tickets import log, order, store
+from imbi.common import graph
 
 type Row = dict[str, typing.Any]
 
@@ -119,6 +121,32 @@ def shares(
                 }
             )
     return found
+
+
+async def pool_shares(
+    conn: typing.Any,
+    organization_id: str,
+    initiative_id: uuid.UUID,
+    days: int,
+) -> list[Row]:
+    """:func:`shares` of the initiative in the last ``days`` days."""
+    by_day = await starts_by_day(conn, organization_id, initiative_id, days)
+    backlog = await order.Backlog.read(conn, organization_id)
+    return shares(by_day, backlog, order.lane_key(initiative_id))
+
+
+async def name_pools(
+    db: graph.Graph, organization_id: str, pools: list[Row]
+) -> None:
+    """Set ``team`` on each pool of :func:`shares`: the ``id``,
+    ``slug``, and ``name`` of its team, or None."""
+    names = await teams.by_id(
+        db,
+        organization_id,
+        sorted({t for p in pools if (t := order.team_of(p['pool']))}),
+    )
+    for pool in pools:
+        pool['team'] = names.get(order.team_of(pool['pool']) or '')
 
 
 async def done_by_day(

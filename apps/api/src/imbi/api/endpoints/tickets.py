@@ -3542,13 +3542,13 @@ async def hand_off_ticket(
         await _require_read(auth)
         # A second Take must not overwrite the first: the locked row
         # must still have no assignee.
-        check = _unassigned
+        check = unassigned
     else:
         await _require_party_or_manage(auth, task)
         if data.only_unassigned:
-            check = _unassigned
+            check = unassigned
     if data.assignee_kind == 'agent' == task['assignee_kind']:
-        raise _agent_ticket(short_id)
+        raise agent_ticket(short_id)
     if data.return_step and not owners.is_person(task['owner']):
         raise _unprocessable(
             'return_step needs an owner who is a person; the service '
@@ -3576,7 +3576,7 @@ async def hand_off_ticket(
             'ticket_changed', f'Task {short_id} was taken; read it again'
         ) from e
     except tickets.WrongAssigneeKind as e:
-        raise _agent_ticket(short_id) from e
+        raise agent_ticket(short_id) from e
     except tickets.SessionOpen as e:
         raise _session_open(short_id) from e
     except tickets.ChainPinned as e:
@@ -3649,7 +3649,7 @@ def _is_party(
     return auth.user is not None and auth.user.email.lower() in people
 
 
-def _unassigned(row: dict[str, typing.Any]) -> bool:
+def unassigned(row: dict[str, typing.Any]) -> bool:
     """Whether the locked row is a person ticket with no assignee."""
     return row['assignee_kind'] == 'person' and row['assignee'] is None
 
@@ -3906,7 +3906,7 @@ def _skips_gates(auth: permissions.AuthContext) -> bool:
     return auth.user is not None and holds(auth, 'initiative:process')
 
 
-def _agent_ticket(short_id: str) -> fastapi.HTTPException:
+def agent_ticket(short_id: str) -> fastapi.HTTPException:
     """409 for a handoff of an agent ticket to an agent."""
     return _conflict(
         'agent_ticket',
@@ -4123,7 +4123,7 @@ async def set_progress_note(
                 org_id, task['short_id'], data.note, request_actor(auth)
             )
     except tickets.WrongAssigneeKind as e:
-        raise _agent_ticket(short_id) from e
+        raise agent_ticket(short_id) from e
 
 
 @tickets_router.post('/{short_id}/nudge', status_code=204)

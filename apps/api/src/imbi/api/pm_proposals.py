@@ -13,6 +13,7 @@ the PM agent.
 """
 
 import contextlib
+import dataclasses
 import datetime
 import decimal
 import hashlib
@@ -44,6 +45,7 @@ KINDS = (
     'change_ticket',
     'close_ticket',
     'rank_ticket',
+    'state_conflict',
     'recommend_level',
 )
 
@@ -200,6 +202,27 @@ class TicketRank(_TicketAction):
         return value
 
 
+class Conflict(pydantic.BaseModel):
+    """A ``state_conflict`` action (PRD G8): this initiative and
+    ``other`` need the same person or project, and one goes first. When
+    Imbi applies it, both initiatives record it. The order of work does
+    not change: the levels and the shares make it."""
+
+    model_config = pydantic.ConfigDict(extra='forbid')
+
+    action: typing.Literal['state_conflict']
+    #: The key of the other initiative.
+    other: ShortId
+    #: The key of the initiative that goes first: this one or ``other``.
+    first: ShortId
+    #: The email of the person, or the slug of the project, that both
+    #: need.
+    need: str = pydantic.Field(min_length=1, max_length=320)
+    #: The effect on the target date of each initiative.
+    effect: str = pydantic.Field(min_length=1, max_length=4000)
+    reason: str = pydantic.Field(min_length=1, max_length=4000)
+
+
 class LevelRecommendation(pydantic.BaseModel):
     """A ``recommend_level`` action (PRD H1). Imbi never applies it."""
 
@@ -211,7 +234,12 @@ class LevelRecommendation(pydantic.BaseModel):
 
 
 type Action = (
-    NewTicket | TicketChange | TicketClose | TicketRank | LevelRecommendation
+    NewTicket
+    | TicketChange
+    | TicketClose
+    | TicketRank
+    | Conflict
+    | LevelRecommendation
 )
 
 _ACTIONS: pydantic.TypeAdapter[Action] = pydantic.TypeAdapter(
@@ -222,7 +250,7 @@ _ACTIONS: pydantic.TypeAdapter[Action] = pydantic.TypeAdapter(
 def _tickets_named(action: Action) -> set[str]:
     """The short ids of the tickets that a ticket action names, to look
     up."""
-    if isinstance(action, NewTicket | LevelRecommendation):
+    if isinstance(action, NewTicket | Conflict | LevelRecommendation):
         return set()
     after = getattr(action, 'after', None)
     prerequisites = getattr(action, 'prerequisites', [])
@@ -255,14 +283,21 @@ def _parse(
 
 
 def _refusal(
-    new: Action, initiative: Row, named: dict[str, Row]
+    new: Action,
+    initiative: Row,
+    named: dict[str, Row],
+    others: dict[str, Row],
 ) -> str | None:
     """Why Imbi refuses the parsed action, or None. ``named`` maps the
     short ids of the tickets of the initiative that the actions name to
-    their rows. A new ticket that is not refused takes one place of
-    ``initiative['room']``, so the next one sees the limit."""
+    their rows, and ``others`` the keys of the other active initiatives
+    that they name to their rows. A new ticket that is not refused takes
+    one place of ``initiative['room']``, so the next one sees the
+    limit."""
     if isinstance(new, LevelRecommendation):
         return None
+    if isinstance(new, Conflict):
+        return _conflict_refusal(new, initiative, others)
     for short_id in _tickets_named(new):
         if short_id not in named:
             return f'The ticket {short_id} is not in the initiative'
@@ -310,8 +345,18 @@ def _refusal(
     return None
 
 
+def _conflict_refusal(
+    new: Conflict, initiative: Row, others: dict[str, Row]
+) -> str | None:
+    if new.other not in others:
+        return f'{new.other} is not another active initiative'
+    if new.first not in (initiative['key'], new.other):
+        return 'The initiative that goes first is not one of the two'
+    return None
+
+
 _INITIATIVE: typing.LiteralString = (
-    'SELECT i.id, i.key, i.roles, i.approval, i.created_by,'
+    'SELECT i.id, i.organization_id, i.key, i.roles, i.approval, i.created_by,'
     ' i.propose_only OR coalesce(p.propose_only, TRUE) AS propose_only,'
     ' EXISTS (SELECT 1 FROM tickets.initiative_dependencies AS d'
     ' JOIN tickets.initiatives AS o ON o.id = d.depends_on_id'
@@ -344,6 +389,24 @@ async def _initiative(
             (initiatives.DEFAULT_TICKET_LIMIT, org_id, initiative_id),
         )
         return await cursor.fetchone()
+
+
+async def _conflicting(
+    conn: Conn, org_id: str, initiative: Row | None, actions: list[Action]
+) -> dict[str, Row]:
+    """The other active initiatives that the conflicts of ``actions``
+    name, by key."""
+    keys = {a.other for a in actions if isinstance(a, Conflict)}
+    if initiative is None or not keys:
+        return {}
+    async with conn.cursor(row_factory=rows.dict_row) as cursor:
+        await cursor.execute(
+            'SELECT id, organization_id, key FROM tickets.initiatives'
+            " WHERE organization_id = %s AND status = 'active'"
+            ' AND key = ANY(%s) AND id <> %s',
+            (org_id, sorted(keys), initiative['id']),
+        )
+        return {row['key']: row for row in await cursor.fetchall()}
 
 
 async def _in_initiative(
@@ -426,6 +489,9 @@ async def record(
             done.initiative_id,
             set[str]().union(*(_tickets_named(n) for n, _ in parsed if n)),
         )
+        others = await _conflicting(
+            conn, org_id, initiative, [n for n, _ in parsed if n]
+        )
         checked = [
             {
                 'action': action,
@@ -437,7 +503,7 @@ async def record(
             for reason in [
                 why
                 if new is None or initiative is None
-                else _refusal(new, initiative, named)
+                else _refusal(new, initiative, named, others)
             ]
         ]
         pending = any(item['state'] == 'pending' for item in checked)
@@ -571,13 +637,13 @@ async def apply(
     """
     actions: list[Row] = proposal['actions']
     # A recommendation is never pending, so each pending action makes or
-    # changes a ticket.
+    # changes a ticket, or records a conflict.
     pending = {
         index: action
         for index, item in enumerate(actions)
         if item['state'] == 'pending'
         for action in [_ACTIONS.validate_python(item['action'])]
-        if isinstance(action, NewTicket | _TicketAction)
+        if isinstance(action, NewTicket | _TicketAction | Conflict)
     }
     async with db.pool.connection() as conn:
         initiative = await _initiative(conn, org_id, proposal['initiative_id'])
@@ -597,11 +663,23 @@ async def apply(
         # ponytail: no lock between this check and the writes; a ticket
         # that moves in that window is changed. Lock the rows if it
         # matters.
+        if isinstance(action, Conflict):
+            async with db.pool.connection() as conn:
+                others = await _conflicting(conn, org_id, initiative, [action])
+            if reason := _conflict_refusal(action, initiative, others):
+                item.update(state='refused', reason=reason)
+            else:
+                await _conflict(
+                    db, initiative, others[action.other], proposal, action
+                )
+                item['state'] = 'applied'
+            proposal = await _save(db, org_id, proposal, actions)
+            continue
         async with db.pool.connection() as conn:
             named = await _in_initiative(
                 conn, org_id, proposal['initiative_id'], _tickets_named(action)
             )
-        if reason := _refusal(action, initiative, named):
+        if reason := _refusal(action, initiative, named, {}):
             item.update(state='refused', reason=reason)
         else:
             try:
@@ -885,18 +963,7 @@ async def _change(
             {f: {'from': task[f], 'to': v} for f, v in text.items()}
         )
     if action.assignee:
-        to = (
-            await tickets_api.person_assignee(db, org_slug, action.assignee)
-            if '@' in action.assignee
-            else await tickets_api.agent_assignee(
-                db, org_slug, action.assignee
-            )
-        )
-        await store.hand_off(org_id, short_id, to, actor)
-        changes['assignee'] = {
-            'from': task['assignee'] or task['agent_id'],
-            'to': action.assignee,
-        }
+        await _hand_off(db, store, org_slug, task, action, actor, changes)
     for prerequisite in action.prerequisites:
         with tickets_api.relation_errors():
             added = await store.add_dependency(
@@ -905,3 +972,76 @@ async def _change(
         if added:
             changes.setdefault('prerequisites', {'from': None, 'to': []})
             changes['prerequisites']['to'].append(prerequisite)
+
+
+async def _hand_off(
+    db: graph.Graph,
+    store: tickets.TicketStore,
+    org_slug: str,
+    task: Row,
+    action: TicketChange,
+    actor: tickets.Actor,
+    changes: Row,
+) -> None:
+    """Give ``task`` to the assignee of the action, with the rules of the
+    hand-off route. The reason is the note of the hand-off: To do shows
+    it to the person (PRD G9).
+
+    Raises:
+        _Failed: Somebody took the unassigned ticket first.
+
+    """
+    assignee, short_id = action.assignee or '', task['short_id']
+    if '@' in assignee:
+        to = await tickets_api.person_assignee(db, org_slug, assignee)
+    elif task['assignee_kind'] == 'agent':
+        raise tickets_api.agent_ticket(short_id)
+    else:
+        to = await tickets_api.agent_assignee(db, org_slug, assignee)
+    try:
+        await store.hand_off(
+            task['organization_id'],
+            short_id,
+            dataclasses.replace(to, note=action.reason),
+            actor,
+            # A person who took the ticket after the read keeps it.
+            check=tickets_api.unassigned
+            if tickets_api.unassigned(task)
+            else None,
+        )
+    except tickets.TaskChanged as e:
+        raise _Failed(f'Somebody took {short_id} first') from e
+    changes['assignee'] = {
+        'from': task['assignee'] or task['agent_id'],
+        'to': assignee,
+    }
+
+
+async def _conflict(
+    db: graph.Graph,
+    initiative: Row,
+    other: Row,
+    proposal: Row,
+    action: Conflict,
+) -> None:
+    """Record the conflict on both initiatives, as an event of the
+    service account of imbi-pm. It does not wake the PM agent."""
+    conflict = {
+        'initiatives': [initiative['key'], other['key']],
+        **action.model_dump(include={'first', 'need', 'effect', 'reason'}),
+        'proposal': str(proposal['id']),
+    }
+    actor = initiatives.Actor('system', proposal['proposed_by'])
+    async with db.pool.connection() as conn, conn.transaction():
+        await relational.lock_organization_shared(
+            conn, proposal['organization_id']
+        )
+        for row in (initiative, other):
+            await initiatives.event(
+                conn,
+                row,
+                'conflict.stated',
+                actor,
+                {'conflict': {'from': None, 'to': conflict}},
+                wake=False,
+            )
