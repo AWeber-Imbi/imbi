@@ -307,6 +307,7 @@ it.
 | `ticket:create` | Create tickets | yes | yes | yes |  | yes | yes |  |  |  |
 | `ticket:manage` | Pause, resume, cancel, and reassign tickets | yes | yes | yes |  |  |  |  |  |  |
 | `ticket:resolve` | Answer feedback requests and resolve approvals of tickets | yes | yes | yes |  |  |  |  |  |  |
+| `ticket:check` | Report checks on the work of tickets | yes |  |  |  |  |  |  |  |  |
 | `ticket:delete` | Delete closed tickets | yes |  |  |  |  |  |  |  |  |
 | `initiative:read` | View initiatives | yes | yes | yes | yes |  |  |  |  |  |
 | `initiative:write` | Create and edit initiatives | yes | yes |  |  |  |  |  |  |  |

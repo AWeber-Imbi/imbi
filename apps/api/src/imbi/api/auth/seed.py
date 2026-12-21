@@ -550,6 +550,12 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'resolve',
         'Answer feedback requests and resolve approvals of tickets',
     ),
+    (
+        'ticket:check',
+        'ticket',
+        'check',
+        'Report checks on the work of tickets',
+    ),
     # Granted to no non-admin default role.
     ('ticket:delete', 'ticket', 'delete', 'Delete closed tickets'),
     # Initiatives (ADR 0038). The level, the process, a cancel, and the

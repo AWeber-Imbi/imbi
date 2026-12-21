@@ -430,6 +430,15 @@ def short_committish(value: str) -> str:
     return value
 
 
+def same_commit(one: str, other: str) -> bool:
+    """Whether two SHAs name the same commit: the shorter is a prefix of
+    the longer, case ignored. An empty value never matches."""
+    one, other = one.lower(), other.lower()
+    return bool(one and other) and (
+        one.startswith(other) or other.startswith(one)
+    )
+
+
 def validate_version(version: str, fmt: VersionFormat) -> str:
     """Validate ``version`` against ``fmt`` and return it.
 

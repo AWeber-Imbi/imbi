@@ -118,6 +118,8 @@ export function systemText(
       return 'Session closed'
     case 'session.opened':
       return 'Session opened'
+    case 'stage.check_failed':
+      return checkFailedText(p)
     case 'stage.decided':
       return `${p.override ? 'Override: ' : ''}${p.decision === 'yes' ? 'Yes' : 'No'} to ${p.stage}`
     case 'stage.deploy_failed':
@@ -179,6 +181,19 @@ function changedKeys(from: unknown, to: unknown): string[] {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
     .sort()
+}
+
+/** What Imbi did after checks failed in the environment of a promotion. */
+function checkFailedText(p: TicketEvent['payload']): string {
+  const names = ((p.checks ?? []) as { name?: unknown }[])
+    .map((c) => String(c.name))
+    .join(', ')
+  const rollback =
+    p.action === 'rollback' ? ` Imbi rolls back ${String(p.environment)}.` : ''
+  const next = p.stopped
+    ? ' Checks failed too many times, so a person decides.'
+    : ` The ticket goes back to ${words(String(p.to))}.`
+  return `Checks failed after the deploy to ${String(p.environment)}: ${names}.${rollback}${next}`
 }
 
 /** A hand-off to the one who holds the ticket only tells them its note. */

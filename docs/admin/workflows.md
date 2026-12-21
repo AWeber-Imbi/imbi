@@ -223,6 +223,7 @@ with one output port has no port name.
 | `get_ticket` | Get ticket | Actions | `Found`, `Not found` |
 | `update_ticket` | Update ticket | Actions | `Updated`, `Nobody`, `Not found`, `Stage refused` |
 | `create_ticket` | Create ticket | Actions | `Created`, `Failed` |
+| `report_check` | Report check | Actions | One |
 | `deploy` | Deploy | Actions | `Succeeded`, `Failed` |
 | `release` | Release | Actions | `Succeeded`, `Failed` |
 | `rollback` | Rollback | Actions | One |
@@ -251,6 +252,7 @@ count:
 | `get_ticket` | 1 minute | 2 |
 | `update_ticket` | 1 minute | 0 |
 | `create_ticket` | 1 minute | 2 |
+| `report_check` | 1 minute | 2 |
 | `deploy`, `release`, `rollback` | 1 hour | 2 |
 | `search_logs` | 5 minutes | 2 |
 | `memory_read` | 1 minute | 2 |
@@ -1637,6 +1639,30 @@ ticket attributes `title`, `url`, `project`, `agent`, `cost_usd`,
 `type`, `priority`, `due_date`, `labels`, `roles`, `team`, and
 `custom_fields`. On `Failed`, the output has only `error` and `message`.
 
+### Report check
+
+Reports a [check](tickets.md#signals-and-checks) on the work of a ticket,
+such as the health of a deploy. imbi-api writes the `check.reported` event
+with the service account of the workflow as the actor. A failed check holds
+the promotions of the ticket, and a check that fails after Imbi promoted the
+work sends the ticket back.
+
+| Parameter | What to enter |
+|---|---|
+| `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
+| `name` | The name of the check, at most 100 characters |
+| `verdict` | `pass`, `fail`, or `warn`, or a reference that gives one |
+| `value`, `baseline`, `delta` | Optional. A number or a short text |
+| `source` | Optional. A URL of the evidence, or a short text |
+| `sha` | Optional. The commit that the check is about |
+| `environment` | Optional. The slug of the environment that the check is about |
+
+A workflow with this step needs `ticket:check` to activate. The step fails
+when the ticket is not found, or when a rendered value is not
+valid for a check (`invalid_check`). A retry writes the event one time.
+
+**Output:** `task_id` and `event_id`, the id of the event.
+
 ### Deploy
 
 Deploys a version of a project to an environment, then waits for the
@@ -1711,6 +1737,7 @@ Deploys an earlier version of a project again.
 | `environment` | An environment slug | Required |
 | `target` | `last_healthy`, `previous`, or `version` | `last_healthy` |
 | `version` | The tag or commit. Required when `target` is `version` | None |
+| `avoid_commit` | For `last_healthy` and `previous`: a commit that the rollback never deploys | None |
 
 - `last_healthy`: the newest successful release that is not the release of
   the newest attempt.

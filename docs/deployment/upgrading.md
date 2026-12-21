@@ -183,11 +183,38 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 16. A stage that waits for `released` can now promote, and a stage that
     promotes can have a review agent (ADR 0039). At the first start, Imbi
     adds the column `review_task_id` to `tickets.promotions` and the
-    statuses `reviewing` and `declined` to its check. When imbi-workflows
-    already runs the promotion loop, deploy it before imbi-api: the new
-    imbi-api can queue a release with no environments, and only the
-    release step of the new imbi-workflows can cut one. Nothing changes
-    until a person selects **Imbi releases** or a review agent on a stage.
+    statuses `reviewing` and `declined` to its check. Deploy imbi-api
+    before imbi-workflows: the new imbi-workflows needs the `kind` of a
+    claim (item 18). Only the release step of the new imbi-workflows can
+    cut a release, so select **Imbi releases** only after both run the
+    new release. Nothing changes until a person selects **Imbi releases**
+    or a review agent on a stage.
+17. **Behavior change: a promotion whose deployment fails is now
+    `failed`.** Before, imbi-workflows marked it `succeeded` when the deploy
+    step ran but the deployment failed. Now the promotion fails, with the
+    status of the deployment as its reason. Deploy the new imbi-workflows,
+    after imbi-api (item 18), to get this fix.
+18. Agents, workflows, and people can report checks on a ticket
+    (`POST /organizations/{org}/tickets/{short_id}/checks`, or the new
+    **Report check** workflow step, D9). After you
+    deploy, run `imbi-api setup-permissions`. It adds `ticket:check` and
+    gives it only to the Administrator role, because a failed check can
+    roll back a deploy. Give it
+    to the role of each service account or agent that reports checks, for
+    example the one that watches the health of deploys. A failed check
+    holds the promotions of its ticket. At the first start, Imbi adds the
+    column `kind` to `tickets.promotions`, replaces the unique key
+    `promotions_commit_key` with `promotions_commit_kind_key`, and adds
+    three partial indexes (`events_checks_idx`,
+    `events_promotion_payload_idx`, `tickets_closed_done_idx`). An older
+    imbi-api pod cannot queue a promotion after the key changes, so replace
+    all imbi-api pods together. Deploy imbi-api before imbi-workflows: the
+    new imbi-workflows needs the `kind` of a claim. Imbi watches a ticket
+    that the deploy closed for 24 hours more, and opens it again when a
+    check fails. Select **Roll back the deploy** only after both run the
+    new release: an older imbi-workflows ships a rollback as a promotion
+    of the same commit. See
+    [Signals and checks](../admin/tickets.md#signals-and-checks).
 
 ## 2.87.0
 

@@ -147,7 +147,7 @@ Standard types:
 | `tool.called` | Harness | Tool id, mutating flag, arguments, result summary, duration, result, parent call id for nested subagent calls (N3) |
 | `phase.changed` | Harness | Phase name, furthest milestone (A3, CC5) |
 | `todos.updated` | Harness | The full todo list (F12) |
-| `check.reported` | Harness | Name, value, delta, baseline, verdict, source (J2) |
+| `check.reported` | Harness; agents, service accounts, and the `report_check` workflow step through the report-check route (`ticket:check`) | Name, value, delta, baseline, verdict, source (J2); also sha and environment from the route |
 | `usage.reported` | Imbi | Model, token counts, cost, remaining budget, and the `message_id` of the model reply when the harness sends it (the events of that reply have it too) |
 | `request.opened` / `request.resolved` / `request.expired` | Imbi | Request id and content, resolution |
 | `outcome.set` | Imbi | Outcome, reason |

@@ -740,6 +740,7 @@ class RegistryTestCase(unittest.TestCase):
                 'get_ticket',
                 'update_ticket',
                 'create_ticket',
+                'report_check',
                 'memory_read',
                 'memory_edit',
                 'deploy',
@@ -798,6 +799,33 @@ class RegistryTestCase(unittest.TestCase):
         self.assertEqual(
             properties['inputs']['x-imbi-manual-inputs'], 'workflow'
         )
+
+    def test_report_check_params(self) -> None:
+        step = registry.STEP_TYPES['report_check']
+        self.assertEqual(step.required_permissions({}), {'ticket:check'})
+        for params in (
+            {'ticket': 'T-1', 'name': 'error-rate', 'verdict': 'fail'},
+            {
+                'ticket': '{{ trigger.task_id }}',
+                'name': 'error-rate',
+                'verdict': '{{ watch.result.verdict }}',
+                'value': '{{ watch.result.rate }}',
+                'sha': '{{ trigger.commit }}',
+                'environment': 'production',
+            },
+        ):
+            with self.subTest(params=params):
+                step.params.model_validate(params)
+        for params in (
+            {'ticket': 'T-1', 'name': 'x', 'verdict': 'bad'},
+            {'ticket': 'T-1', 'name': 'x', 'verdict': 'fail', 'sha': 'zz'},
+            {'ticket': 'T-1', 'name': '', 'verdict': 'fail'},
+        ):
+            with (
+                self.subTest(params=params),
+                self.assertRaises(pydantic.ValidationError),
+            ):
+                step.params.model_validate(params)
 
     def test_ticket_step_permissions(self) -> None:
         self.assertEqual(

@@ -89,6 +89,7 @@ from imbi.api.tickets.store import (
 from imbi.common import clickhouse, graph, models
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.prompts import system as system_prompts
+from imbi.common.workflows.registry import report_check as check_step
 
 LOGGER = logging.getLogger(__name__)
 
@@ -975,6 +976,34 @@ class AgentTaskReply(pydantic.BaseModel):
             'that the slackbot does not post it there again.'
         ),
     )
+
+
+class TicketCheckReport(pydantic.BaseModel):
+    """A check on the work of a ticket, such as the error rate after a
+    deploy (D9). The latest report of each ``name`` counts."""
+
+    name: check_step.Name
+    verdict: typing.Literal['pass', 'fail', 'warn']
+    value: check_step.Value | None = None
+    baseline: check_step.Value | None = None
+    delta: check_step.Value | None = None
+    source: check_step.Source | None = None
+    sha: str | None = pydantic.Field(
+        default=None,
+        pattern=rf'^{check_step.SHA}$',
+        description=check_step.SHA_DESCRIPTION,
+    )
+    environment: str | None = pydantic.Field(
+        default=None,
+        max_length=200,
+        pattern=rf'^{check_step.ENVIRONMENT}$',
+        description=check_step.ENVIRONMENT_DESCRIPTION,
+    )
+
+    @pydantic.field_validator('sha')
+    @classmethod
+    def _lower(cls, value: str | None) -> str | None:
+        return value and value.lower()
 
 
 class RelatedTask(pydantic.BaseModel):
@@ -4340,6 +4369,49 @@ async def reply_agent_task(
         raise _conflict(
             'slack_channel_not_connected',
             f'This Slack channel is not the code channel of {short_id}',
+        ) from e
+
+
+@tickets_router.post(
+    '/{short_id}/checks',
+    status_code=201,
+    response_model=AgentTaskEventResponse,
+)
+async def report_ticket_check(
+    org_id: OrgId,
+    short_id: str,
+    data: TicketCheckReport,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:check')),
+    ],
+) -> dict[str, typing.Any]:
+    """Report a check on the work of a ticket (D9), such as the health of
+    a deploy. Imbi writes a ``check.reported`` event with the caller as
+    the actor. A failed check holds the promotions of the ticket, and a
+    check that fails after Imbi promoted the work sends the ticket back
+    (ADR 0039). The ticket can be closed: a deploy that closed it can
+    still fail its checks. Imbi watches a ticket that its deploy closed
+    for 24 hours. After that time, or on a ticket that Imbi did not
+    close, Imbi records the check, but the check does not send the ticket
+    back.
+
+    Raises:
+        403: The caller has no ``ticket:check``.
+        404: No such task.
+
+    """
+    try:
+        return await store.report_check(
+            org_id,
+            short_id.upper(),
+            data.model_dump(mode='json', exclude_none=True),
+            request_actor(auth),
+        )
+    except tickets.TaskNotFound as e:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Task {short_id!r} not found'
         ) from e
 
 

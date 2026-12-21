@@ -23,6 +23,7 @@ from imbi.api.endpoints import initiatives as initiative_endpoints
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.initiative_facts import PullRequest, Work
 from imbi.api.tickets import stages
+from imbi.api.tickets import store as ticket_store
 from imbi.common import deployments as deployment_nodes
 from imbi.common import models
 
@@ -136,6 +137,35 @@ class PromotionTestCase(unittest.TestCase):
         )
         self.assertEqual(found.review_agent, 'reviewer')
 
+    def test_only_a_stage_that_promotes_a_deploy_rolls_back(self) -> None:
+        stage = initiative_endpoints.InitiativeStage
+        for value in (
+            fact('deployed:production', on_failed_check='rollback'),
+            fact('released', promote=True, on_failed_check='rollback'),
+        ):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, 'rolls back'),
+            ):
+                stage.model_validate(value)
+        self.assertEqual(
+            stage.model_validate(fact('merged')).on_failed_check, 'hold'
+        )
+        found = stage.model_validate(
+            fact(
+                'deployed:production', promote=True, on_failed_check='rollback'
+            )
+        )
+        self.assertEqual(found.on_failed_check, 'rollback')
+
+    def test_the_stage_that_builds_the_work(self) -> None:
+        self.assertEqual(stages.build(self.table, 3), 0)
+        table = [stored(fact('merged')), *self.table[1:]]
+        # No stage of work before it: the first stage.
+        self.assertEqual(stages.build(table, 3), 0)
+        table = [*self.table[:2], stored(finished('fix', roles=['x']))]
+        self.assertEqual(stages.build(table, 3), 2)
+
 
 class CandidatesTestCase(unittest.TestCase):
     def candidates(self, found: Work) -> list[initiative_promote.Candidate]:
@@ -246,20 +276,20 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
             side_effect=lambda *_: [{'props': self.props, 'types': self.types}]
         )
         self.shipped = False
-        patcher = mock.patch.object(
-            initiative_promote,
-            '_shipped',
-            mock.AsyncMock(side_effect=lambda *_: self.shipped),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.failed: list[dict[str, typing.Any]] = []
+        for name, value in (('_shipped', lambda *_: self.shipped),):
+            patcher = mock.patch.object(
+                initiative_promote, name, mock.AsyncMock(side_effect=value)
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
         [self.candidate] = initiative_promote.candidates(
             work(staging=MERGED), TASK, 'staging', 'production'
         )
 
     async def check(self) -> str | None:
         return await initiative_promote.check(
-            self.db, self.policy, self.candidate
+            self.db, self.policy, self.candidate, self.failed
         )
 
     async def test_it_passes(self) -> None:
@@ -306,6 +336,44 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
         self.shipped = True
         self.assertIsNone(await self.check())
 
+    async def test_a_failed_check(self) -> None:
+        self.failed = [
+            {'name': 'latency', 'verdict': 'fail'},
+            {'name': 'error-rate', 'verdict': 'fail', 'sha': SHA[:7]},
+            {'name': 'smoke', 'verdict': 'fail', 'sha': 'b' * 7},
+        ]
+        # A check with a sha holds only the promotion of that commit.
+        self.assertEqual(
+            await self.check(), 'checks failed: error-rate, latency'
+        )
+        # A release has no environments, but its checks apply.
+        self.candidate = dataclasses.replace(
+            self.candidate, source='', target='', source_state=None
+        )
+        self.assertIn('error-rate', await self.check() or '')
+
+    async def test_a_full_sha_holds_a_short_commit(self) -> None:
+        short = SHA[:7]
+        self.candidate = dataclasses.replace(
+            self.candidate,
+            sha=short,
+            source_state=state(deployment('staging', MERGED, sha=short)),
+        )
+        self.failed = [
+            {'name': 'error-rate', 'verdict': 'fail', 'sha': SHA},
+            {'name': 'smoke', 'verdict': 'fail', 'sha': 'b' * 40},
+        ]
+        self.assertEqual(await self.check(), 'checks failed: error-rate')
+
+    async def test_a_check_of_the_next_commit_does_not_hold(self) -> None:
+        # The source serves B now; the queued promotion is still of A.
+        later = deployment('staging', MERGED + HOUR, sha='b' * 40)
+        self.candidate = dataclasses.replace(
+            self.candidate, source_state=state(later)
+        )
+        self.failed = [{'name': 'smoke', 'verdict': 'fail', 'sha': 'b' * 7}]
+        self.assertIsNone(await self.check())
+
     async def test_a_release_has_no_environments_to_check(self) -> None:
         later = deployment('production', MERGED + HOUR, by='jane')
         self.candidate = dataclasses.replace(
@@ -322,6 +390,7 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
 
 ROW = {
     'id': uuid.uuid4(),
+    'kind': 'promote',
     'claim': uuid.uuid4(),
     'organization_id': 'org',
     'project_id': 'web',
@@ -344,6 +413,7 @@ class ClaimTestCase(unittest.IsolatedAsyncioTestCase):
         for name, side_effect in (
             ('_claim', lambda *_: self.rows.pop(0)),
             ('recheck', lambda *_: self.reasons.pop(0)),
+            ('_recheck_rollback', lambda *_: self.reasons.pop(0)),
             (
                 '_hold',
                 lambda _, row, reason: self.held.append((row['id'], reason)),
@@ -381,6 +451,21 @@ class ClaimTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await initiative_promote.claim(self.db))
         self.assertEqual(self.held, [(ROW['id'], 'the project is archived')])
 
+    async def test_a_rollback_has_its_own_check(self) -> None:
+        row = {**ROW, 'kind': 'rollback'}
+        self.rows = [row]
+        self.reasons = [None]
+        self.assertIs(await initiative_promote.claim(self.db), row)
+        typing.cast(
+            'mock.AsyncMock', initiative_promote.recheck
+        ).assert_not_awaited()
+        self.rows = [row, None]
+        self.reasons = ['production serves 1.3.0 now']
+        self.assertIsNone(await initiative_promote.claim(self.db))
+        self.assertEqual(
+            self.held, [(ROW['id'], 'production serves 1.3.0 now')]
+        )
+
     async def test_not_again_after_the_deployment_is_sent(self) -> None:
         for sent in ('run_id', 'artifact_run_id'):
             with self.subTest(sent):
@@ -407,6 +492,11 @@ class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
                 mock.AsyncMock(return_value=models.PromotionPolicy()),
             ),
             (initiative_promote, 'check', self.check),
+            (
+                initiative_promote,
+                '_promotion_checks',
+                mock.AsyncMock(return_value=[]),
+            ),
         ):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
@@ -473,6 +563,46 @@ class RecheckTestCase(unittest.IsolatedAsyncioTestCase):
         self.check.assert_not_awaited()
 
 
+class RecheckRollbackTestCase(unittest.IsolatedAsyncioTestCase):
+    """Imbi rolls back only while the environment serves the failed
+    commit."""
+
+    async def asyncSetUp(self) -> None:
+        self.states: list[deployment_nodes.EnvironmentReleaseState] = []
+        patcher = mock.patch.object(
+            deployment_nodes,
+            'current_and_latest_from_state',
+            mock.AsyncMock(side_effect=lambda *_: self.states),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.row = {**ROW, 'kind': 'rollback', 'sha': SHA[:7]}
+
+    async def recheck(self) -> str | None:
+        return await initiative_promote._recheck_rollback(  # pyright: ignore[reportPrivateUsage]
+            mock.Mock(), self.row
+        )
+
+    async def test_it_serves_the_failed_commit(self) -> None:
+        self.states = [
+            state(deployment('staging', MERGED, sha='c' * 40)),
+            state(deployment('production', MERGED)),
+        ]
+        self.assertIsNone(await self.recheck())
+
+    async def test_a_person_deployed_another_release(self) -> None:
+        later = deployment('production', MERGED + HOUR, sha='b' * 40)
+        self.states = [state(later)]
+        self.assertEqual(
+            await self.recheck(),
+            'production serves bbbbbbb now, not aaaaaaa, so Imbi does not '
+            'roll back',
+        )
+
+    async def test_nothing_is_deployed(self) -> None:
+        self.assertIn('serves nothing now', await self.recheck() or '')
+
+
 class _Pool:
     """Records each statement."""
 
@@ -535,6 +665,7 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
             self.tasks,
             models.PromotionPolicy(),
             self.candidate,
+            [],
             'org',
             'rev-id',
             'reviewer',
@@ -544,6 +675,7 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
     def reviewed(self, outcome: str, **result: typing.Any) -> None:
         self.row = {
             'id': uuid.uuid4(),
+            'kind': 'promote',
             'status': 'reviewing',
             'review_task_id': 'T-2',
         }
@@ -591,6 +723,7 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_an_open_review_waits(self) -> None:
         self.row = {
             'id': uuid.uuid4(),
+            'kind': 'promote',
             'status': 'reviewing',
             'review_task_id': 'T-2',
         }
@@ -603,8 +736,10 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
             'done_acted', safe=True, classification='A fix.', blockers=[]
         )
         self.assertEqual((await self.consider())['status'], 'queued')
-        [(_, params)] = self.db.pool.sql
+        [(sql, params)] = self.db.pool.sql
         self.assertEqual(params[:2], ('queued', None))
+        self.assertIn('tickets.promotions AS p', sql)
+        self.assertIn('attempt = p.attempt + 1', sql)
 
     async def test_a_change_that_is_not_safe_is_declined(self) -> None:
         self.reviewed(
@@ -633,6 +768,7 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         self.row = {
             'id': uuid.uuid4(),
+            'kind': 'promote',
             'status': 'declined',
             'reason': 'Adds a setting.',
             'updated_at': initiative_promote._now()
@@ -645,10 +781,41 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
         self.make_task.assert_not_awaited()
         self.queue.assert_not_awaited()
 
+    async def test_a_rolled_back_commit_needs_a_person(self) -> None:
+        self.row = {
+            'id': uuid.uuid4(),
+            'kind': 'rollback',
+            'status': 'succeeded',
+            'review_task_id': None,
+        }
+        note = await self.consider()
+        self.assertEqual(note['status'], 'held')
+        self.assertIn('rolled it back', note['reason'])
+        self.make_task.assert_not_awaited()
+        self.queue.assert_not_awaited()
+
+    async def test_a_held_rollback_says_why(self) -> None:
+        self.row = {
+            'id': uuid.uuid4(),
+            'kind': 'rollback',
+            'status': 'held',
+            'reason': 'production serves bbbbbbb now',
+            'review_task_id': None,
+        }
+        note = await self.consider()
+        self.assertEqual(note['status'], 'held')
+        self.assertEqual(
+            note['reason'],
+            'Imbi did not roll it back from production: production serves '
+            'bbbbbbb now. A person must promote it',
+        )
+        self.queue.assert_not_awaited()
+
     async def test_a_held_one_is_not_reviewed_again(self) -> None:
         # It passed its review before the claim held it.
         self.row = {
             'id': uuid.uuid4(),
+            'kind': 'promote',
             'status': 'held',
             'reason': 'x',
             'review_task_id': 'T-2',
@@ -661,6 +828,7 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
         # Imbi held it before the stage had its review agent.
         self.row = {
             'id': uuid.uuid4(),
+            'kind': 'promote',
             'status': 'held',
             'reason': 'x',
             'review_task_id': None,
@@ -669,6 +837,150 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
         self.queue.assert_not_awaited()
         [(sql, _)] = self.db.pool.sql
         self.assertIn('DO UPDATE', sql)
+
+
+class _Rows:
+    """A pool whose cursor returns ``rows``."""
+
+    def __init__(self, found: list[dict[str, typing.Any]]) -> None:
+        self.found = found
+
+    @contextlib.asynccontextmanager
+    async def connection(self) -> abc.AsyncGenerator[mock.Mock]:
+        cursor = mock.Mock()
+        cursor.execute = mock.AsyncMock()
+        cursor.fetchall = mock.AsyncMock(return_value=self.found)
+
+        @contextlib.asynccontextmanager
+        async def make(**_: typing.Any) -> abc.AsyncGenerator[mock.Mock]:
+            yield cursor
+
+        conn = mock.Mock()
+        conn.cursor = make
+        yield conn
+
+
+class ReactTestCase(unittest.IsolatedAsyncioTestCase):
+    """A check failed in production after Imbi promoted ``T-1``."""
+
+    async def asyncSetUp(self) -> None:
+        self.table = [
+            stored(s)
+            for s in (
+                finished('build', agent='builder'),
+                fact('deployed:staging'),
+                fact('deployed:production', promote=True),
+                finished('verify', roles=['engineer']),
+            )
+        ]
+        self.task: dict[str, typing.Any] = {
+            'short_id': 'T-1',
+            'initiative_id': uuid.uuid4(),
+            'record_only': False,
+            'stages': self.table,
+            'custom_fields': {stages.FIELD: 'verify'},
+            'skipped_gates': [],
+            'owner': 'jane@x.com',
+        }
+        self.id = uuid.uuid4()
+        self.checks = [{'name': 'error-rate', 'verdict': 'fail'}]
+        self.rows = [self.row(self.id, 'web')]
+        self.db = mock.Mock()
+        self.db.pool = _Rows(self.rows)
+        self.calls: list[str] = []
+        self.tasks = mock.Mock()
+        self.tasks.fail_checks = mock.AsyncMock(
+            side_effect=lambda *_: self.calls.append('fail_checks')
+        )
+        self.tasks.reopen = mock.AsyncMock(
+            side_effect=lambda *_: self.calls.append('reopen')
+        )
+
+    def row(self, promotion: uuid.UUID, project: str) -> dict[str, typing.Any]:
+        return {
+            'short_id': 'T-1',
+            'id': promotion,
+            'project_id': project,
+            'to_environment': 'production',
+            'sha': SHA,
+            'checks': self.checks,
+        }
+
+    async def react(self) -> dict[str, typing.Any]:
+        await initiative_promote.react(self.db, self.tasks, 'org', [self.task])
+        return self.tasks.fail_checks.await_args.args[3]
+
+    async def test_hold(self) -> None:
+        failure = await self.react()
+        org, short_id, initiative = self.tasks.fail_checks.await_args.args[:3]
+        self.assertEqual(
+            (org, short_id, initiative),
+            ('org', 'T-1', self.task['initiative_id']),
+        )
+        self.assertEqual(
+            failure,
+            {
+                'stage': 'deployed-production',
+                'environment': 'production',
+                'action': 'hold',
+                'promotions': [
+                    {
+                        'promotion_id': str(self.id),
+                        'project_id': 'web',
+                        'sha': SHA,
+                    }
+                ],
+                'checks': self.checks,
+            },
+        )
+        self.tasks.reopen.assert_not_awaited()
+
+    async def test_rollback(self) -> None:
+        self.table[2]['on_failed_check'] = 'rollback'
+        self.assertEqual((await self.react())['action'], 'rollback')
+
+    async def test_projects_that_fail_together_go_back_once(self) -> None:
+        other = uuid.uuid4()
+        self.rows.append(self.row(other, 'api'))
+        failure = await self.react()
+        self.tasks.fail_checks.assert_awaited_once()
+        self.assertEqual(
+            [p['promotion_id'] for p in failure['promotions']],
+            [str(self.id), str(other)],
+        )
+        self.assertEqual(failure['checks'], self.checks)
+
+    async def test_a_ticket_that_the_deploy_closed_opens_again(self) -> None:
+        self.task['status'] = 'closed'
+        self.task['custom_fields'] = {stages.FIELD: 'deployed-production'}
+        await self.react()
+        self.assertEqual(self.calls, ['reopen', 'fail_checks'])
+        to = self.tasks.reopen.await_args.args[4]
+        self.assertEqual(
+            (to.assignee_kind, to.assignee), ('person', 'jane@x.com')
+        )
+        # A person opened it first.
+        self.calls.clear()
+        self.tasks.reopen.side_effect = tickets.TaskOpen('T-1')
+        await self.react()
+        self.assertEqual(self.calls, ['fail_checks'])
+        # Refused: nothing goes back, and the next round tries again.
+        self.calls.clear()
+        self.tasks.reopen.side_effect = tickets.ReopenRefused(
+            'T-1', 'chain_pinned'
+        )
+        await initiative_promote.react(self.db, self.tasks, 'org', [self.task])
+        self.assertEqual(self.calls, [])
+
+    async def test_not_before_the_stage_that_promotes(self) -> None:
+        self.task['custom_fields'] = {stages.FIELD: 'deployed-staging'}
+        await initiative_promote.react(self.db, self.tasks, 'org', [self.task])
+        self.tasks.fail_checks.assert_not_awaited()
+
+    async def test_an_initiative_that_only_records(self) -> None:
+        self.task['record_only'] = True
+        await initiative_promote.react(self.db, self.tasks, 'org', [self.task])
+        self.tasks.fail_checks.assert_not_awaited()
 
 
 class PlanTestCase(ProcessTestCase):
@@ -745,10 +1057,17 @@ class PlanTestCase(ProcessTestCase):
 
     async def claim(self) -> dict[str, typing.Any] | None:
         await self.as_engine()
-        with mock.patch.object(
-            initiative_promote,
-            'recheck',
-            mock.AsyncMock(side_effect=lambda *_: self.reason),
+        with (
+            mock.patch.object(
+                initiative_promote,
+                'recheck',
+                mock.AsyncMock(side_effect=lambda *_: self.reason),
+            ),
+            mock.patch.object(
+                initiative_promote,
+                '_recheck_rollback',
+                mock.AsyncMock(side_effect=lambda *_: self.reason),
+            ),
         ):
             response = await self.client.post('/promotions/claims')
         if response.status_code == 204:
@@ -928,3 +1247,260 @@ class PlanTestCase(ProcessTestCase):
         await self.act_as_internal_service('imbi-workflows', ['project:read'])
         response = await self.client.post('/promotions/claims')
         self.assertEqual(response.status_code, 403)
+
+    async def report(self, **check: typing.Any) -> None:
+        await self.store.append_events(
+            self.org,
+            self.lead,
+            [tickets.NewEvent(uuid.uuid4(), 'check.reported', check, ACTOR)],
+            None,
+        )
+
+    async def claim_status(self, promotion_id: str) -> tuple[str, str]:
+        async with self.graph.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT kind, status FROM tickets.promotions WHERE id = %s',
+                (promotion_id,),
+            )
+            row = await cursor.fetchone()
+            assert row
+            return row[0], row[1]
+
+    async def stage_of(self) -> str | None:
+        task = await self.store.get(self.org, self.lead)
+        assert task
+        return stages.current(task)
+
+    async def test_a_failed_check_holds_the_promotion(self) -> None:
+        candidate = initiative_promote.Candidate(
+            self.org,
+            self.lead,
+            'web',
+            'staging',
+            'production',
+            SHA,
+            None,
+            None,
+        )
+
+        async def failed() -> list[str]:
+            if candidate.short_id:
+                rows = await initiative_promote._failing(  # pyright: ignore[reportPrivateUsage]
+                    self.graph, self.org, [self.lead]
+                )
+                checks = initiative_promote._checks_of(rows, candidate)  # pyright: ignore[reportPrivateUsage]
+            else:
+                checks = await initiative_promote._promotion_checks(  # pyright: ignore[reportPrivateUsage]
+                    self.graph, candidate
+                )
+            return initiative_promote._holding(checks, candidate)  # pyright: ignore[reportPrivateUsage]
+
+        await self.report(name='error-rate', verdict='fail')
+        self.assertEqual(await failed(), ['error-rate'])
+        # The latest report of a check counts.
+        await self.report(name='error-rate', verdict='pass')
+        self.assertEqual(await failed(), [])
+        await self.report(name='latency', verdict='fail', sha='b' * 7)
+        self.assertEqual(await failed(), [])
+        await self.report(name='smoke', verdict='fail', sha=SHA[:7])
+        self.assertEqual(await failed(), ['smoke'])
+        # The claim has no ticket: the promotions of the ticket find it.
+        await self.sweep()
+        candidate = dataclasses.replace(candidate, short_id='')
+        self.assertEqual(await failed(), ['smoke'])
+
+    async def test_a_failed_check_after_the_promotion_rolls_back(
+        self,
+    ) -> None:
+        response = await self.patch(
+            'LEADS',
+            stages=[
+                fact('merged', stage='merge'),
+                fact('deployed:staging', stage='staging'),
+                fact(
+                    'deployed:production',
+                    stage='production',
+                    promote=True,
+                    on_failed_check='rollback',
+                ),
+                finished('verify', roles=['engineer']),
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.sweep()
+        claim = await self.claim()
+        assert claim
+        self.assertEqual(claim['kind'], 'promote')
+        self.assertEqual(await self.finish(claim, status='succeeded'), 204)
+        # A check of another environment does nothing.
+        await self.report(name='error-rate', verdict='fail', environment='qa')
+        await self.sweep()
+        self.assertEqual(await self.stage_of(), 'production')
+        # So does a check of another commit.
+        await self.report(
+            name='latency',
+            verdict='fail',
+            sha='b' * 7,
+            environment='production',
+        )
+        await self.sweep()
+        self.assertEqual(await self.stage_of(), 'production')
+        await self.report(
+            name='error-rate',
+            verdict='fail',
+            value=4.2,
+            source='https://grafana.example.com/d/web',
+            environment='production',
+        )
+        await self.sweep()
+        await self.sweep()
+        events = await self.events(self.lead)
+        [failed] = [e for e in events if e['type'] == 'stage.check_failed']
+        self.assertEqual(
+            (
+                failed['payload']['action'],
+                failed['payload']['to'],
+                failed['payload']['stopped'],
+            ),
+            ('rollback', 'merge', False),
+        )
+        self.assertEqual(await self.stage_of(), 'merge')
+        note = [e for e in events if e['type'] == 'handed_off'][-1]
+        self.assertIn('error-rate = 4.2', note['payload']['note'])
+        self.assertIn('Imbi rolls back production', note['payload']['note'])
+        rollback = await self.claim()
+        assert rollback
+        self.assertEqual(
+            (
+                rollback['kind'],
+                rollback['to_environment'],
+                rollback['attempt'],
+            ),
+            ('rollback', 'production', 1),
+        )
+        # The promotion stays as Imbi shipped it.
+        self.assertEqual(
+            await self.claim_status(claim['id']), ('promote', 'succeeded')
+        )
+        self.assertEqual(await self.finish(rollback, status='succeeded'), 204)
+        await self.sweep()
+        self.assertIsNone(await self.claim())
+
+    async def test_a_check_before_the_success_is_recorded(self) -> None:
+        # The check fails while the deploy runs, before imbi-workflows
+        # records the success of the promotion.
+        await self.sweep()
+        claim = await self.claim()
+        assert claim
+        await self.report(
+            name='error-rate', verdict='fail', environment='production'
+        )
+        self.assertEqual(await self.finish(claim, status='succeeded'), 204)
+        await self.sweep()
+        self.assertEqual(await self.stage_of(), 'merge')
+
+    async def promotion(self, sha: str) -> str:
+        """A promotion that Imbi shipped to production."""
+        async with self.graph.pool.connection() as conn:
+            cursor = await conn.execute(
+                'INSERT INTO tickets.promotions (organization_id,'
+                ' project_id, from_environment, to_environment, sha, status)'
+                " VALUES (%s, 'web', 'staging', 'production', %s,"
+                " 'succeeded') RETURNING id::text",
+                (self.org, sha),
+            )
+            row = await cursor.fetchone()
+            assert row
+            return str(row[0])
+
+    async def fail_checks(
+        self, promotions: list[str], names: list[str]
+    ) -> None:
+        """Act on failed checks in production, as react does."""
+        task = await self.store.get(self.org, self.lead)
+        assert task
+        # Each failure is after a new deploy to production.
+        async with self.graph.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET custom_fields ='
+                ' jsonb_set(custom_fields, ARRAY[%s], \'"production"\')'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (stages.FIELD, self.org, self.lead),
+            )
+        await self.store.fail_checks(
+            self.org,
+            self.lead,
+            task['initiative_id'],
+            {
+                'stage': 'production',
+                'environment': 'production',
+                'action': 'hold',
+                'promotions': [
+                    {'promotion_id': p, 'project_id': 'web', 'sha': SHA}
+                    for p in promotions
+                ],
+                'checks': [{'name': n, 'verdict': 'fail'} for n in names],
+            },
+            ACTOR,
+        )
+
+    async def check_failed(self) -> list[dict[str, typing.Any]]:
+        return [
+            e['payload']
+            for e in await self.events(self.lead)
+            if e['type'] == 'stage.check_failed'
+        ]
+
+    async def test_send_backs_stop_after_the_limit(self) -> None:
+        task = await self.store.get(self.org, self.lead)
+        assert task
+        ids = [
+            await self.promotion(str(n) * 7)
+            for n in range(ticket_store.MAX_AGENT_NOS + 2)
+        ]
+        await self.report(
+            name='error-rate', verdict='fail', environment='production'
+        )
+        for promotion in ids[: ticket_store.MAX_AGENT_NOS]:
+            await self.fail_checks([promotion], ['error-rate'])
+            self.assertEqual(await self.stage_of(), 'merge')
+        last, passed = ids[ticket_store.MAX_AGENT_NOS :]
+        await self.fail_checks([last], ['error-rate'])
+        await self.fail_checks([last], ['error-rate'])  # One time each.
+        self.assertEqual(
+            [p['stopped'] for p in await self.check_failed()],
+            [False, False, False, True],
+        )
+        # The check passes before the lock: nothing changes.
+        await self.report(
+            name='error-rate', verdict='pass', environment='production'
+        )
+        await self.fail_checks([passed], ['error-rate'])
+        self.assertEqual(len(await self.check_failed()), 4)
+        found = await self.store.get(self.org, self.lead)
+        assert found
+        self.assertEqual(
+            (found['status'], found['assignee_kind'], found['assignee']),
+            ('needs_review', 'person', task['owner']),
+        )
+
+    async def test_a_check_counts_only_for_its_promotion(self) -> None:
+        old = await self.promotion('1111111')
+        await self.report(
+            name='error-rate', verdict='fail', environment='production'
+        )
+        await self.report(
+            name='latency',
+            verdict='fail',
+            environment='production',
+            sha='2222222',
+        )
+        new = await self.promotion('3333333')  # After both checks.
+        await self.fail_checks([new], ['error-rate', 'latency'])
+        self.assertEqual(await self.check_failed(), [])
+        await self.fail_checks([old, new], ['error-rate', 'latency'])
+        [failed] = await self.check_failed()
+        self.assertEqual(
+            [p['promotion_id'] for p in failed['promotions']], [old]
+        )
+        self.assertEqual([c['name'] for c in failed['checks']], ['error-rate'])

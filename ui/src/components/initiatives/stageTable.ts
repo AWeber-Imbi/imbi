@@ -9,6 +9,7 @@ export const blankStage = (): InitiativeStage => ({
   fact: null,
   holder: holderOf(''),
   instructions: '',
+  on_failed_check: 'hold',
   on_no: null,
   promote: false,
   review_agent: null,

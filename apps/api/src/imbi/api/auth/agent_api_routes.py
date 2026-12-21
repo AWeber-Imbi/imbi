@@ -80,6 +80,10 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/tickets/todo',
         'GET /organizations/{org_slug}/tickets/waiting',
         'GET /organizations/{org_slug}/tickets/{short_id}',
+        # A check, such as the health of a deploy (D9). A failed check can
+        # roll back a deploy, so only admins and operator-granted principals
+        # hold ticket:check; an agent needs it on its service account.
+        'POST /organizations/{org_slug}/tickets/{short_id}/checks',
         'GET /organizations/{org_slug}/tickets/{short_id}/attachments',
         'GET /organizations/{org_slug}/tickets/{short_id}/attachments/{attachment_id}',
         'GET /organizations/{org_slug}/tickets/{short_id}/events',
@@ -465,6 +469,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/http',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/memory-edit',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/memory-read',
+        'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/report-check',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/retry',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/run-workflow',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/run-workflow/cancel',

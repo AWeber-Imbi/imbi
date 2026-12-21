@@ -125,6 +125,35 @@ ALTER TABLE tickets.promotions
                       'succeeded', 'failed', 'refused', 'held'));
 '''
 
+# A rollback is a row of its own, so the key of a commit has the kind
+# (`promotions_commit_kind_key`). The old key would refuse the rollback.
+[[steps]]
+name = "promotions-kind-key"
+after_tables = true
+when = "SELECT to_regclass('tickets.promotions_commit_key') IS NOT NULL"
+sql = "DROP INDEX IF EXISTS tickets.promotions_commit_key;"
+
+# The checks of tickets and the promotions that they hold or roll back
+# (ADR 0039), and the tickets that the facts closed and Imbi still
+# watches. The table of events is small: the archive sweep deletes rows.
+[[steps]]
+name = "ticket-checks-indexes"
+after_tables = true
+when = """
+SELECT to_regclass('tickets.events_checks_idx') IS NULL
+    OR to_regclass('tickets.events_promotion_payload_idx') IS NULL
+    OR to_regclass('tickets.tickets_closed_done_idx') IS NULL
+"""
+sql = """
+CREATE INDEX IF NOT EXISTS events_checks_idx ON tickets.events
+  (ticket_id, type)
+  WHERE type IN ('check.reported', 'stage.promotion', 'stage.check_failed');
+CREATE INDEX IF NOT EXISTS events_promotion_payload_idx ON tickets.events
+  USING GIN (payload) WHERE type = 'stage.promotion';
+CREATE INDEX IF NOT EXISTS tickets_closed_done_idx ON tickets.tickets
+  (closed_at) WHERE status = 'closed' AND outcome = 'done_acted';
+"""
+
 # Release B: drop the views that release A left under the old names.
 # No release after A uses them. Only when `agent_runtime` has no table,
 # so that CASCADE can drop views only.
@@ -1482,6 +1511,10 @@ reason = "TEXT"
 deployment_run_id = "TEXT"
 # The short id of the ticket of the review agent of the stage.
 review_task_id = "TEXT"
+# `rollback`: a check failed after Imbi shipped the promotion of the same
+# commit, and the stage rolls back. The key has the kind, so Imbi rolls
+# back a deploy one time.
+kind = "TEXT NOT NULL DEFAULT 'promote'"
 due_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 claim = "UUID"
 claimed_at = "TIMESTAMP WITH TIME ZONE"
@@ -1492,8 +1525,8 @@ updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 columns = ["id"]
 
 [[tables.indexes]]
-name = "promotions_commit_key"
-columns = ["organization_id", "project_id", "sha", "to_environment"]
+name = "promotions_commit_kind_key"
+columns = ["organization_id", "project_id", "sha", "to_environment", "kind"]
 unique = true
 
 # The claim: open rows by due time.

@@ -30,8 +30,17 @@ A stage can have a review agent. Imbi then makes a ticket for the agent
 before it queues a commit, and the row is ``reviewing`` until the ticket
 closes. When the agent finds the change safe, the row is queued. Else it
 is ``declined``, and a person must promote.
+
+Agents and workflows report checks on a ticket (``check.reported``,
+D9). Imbi does not judge the health of a deploy. A failed check holds
+each promotion of the ticket (:func:`check`). When a check fails in the
+environment after Imbi shipped the promotion, :func:`react` sends the
+ticket back to the stage that builds the work, and with the stage option
+``rollback`` it queues a rollback: the row of the promotion becomes a
+``rollback`` row, which imbi-workflows ships with the rollback step.
 """
 
+import contextlib
 import dataclasses
 import datetime
 import logging
@@ -45,7 +54,7 @@ from psycopg.types import json as pg_json
 
 from imbi.api import agent_refs, initiative_facts, tickets
 from imbi.api.endpoints import tickets as tickets_api
-from imbi.api.tickets import stages
+from imbi.api.tickets import owners, stages
 from imbi.api.tickets import store as ticket_store
 from imbi.common import deployments as deployment_nodes
 from imbi.common import graph, models, versioning
@@ -60,6 +69,10 @@ CLAIM_TIMEOUT = datetime.timedelta(minutes=10)
 
 #: How long a refused promotion waits before Imbi checks it again.
 RETRY_REFUSED = datetime.timedelta(minutes=15)
+
+#: How long Imbi still reads the checks of a ticket that the deploy
+#: closed. A check that fails in this time opens the ticket again.
+WATCH_CLOSED = datetime.timedelta(hours=24)
 
 type Row = dict[str, typing.Any]
 type State = deployment_nodes.EnvironmentReleaseState
@@ -78,7 +91,7 @@ RETURN properties(p) AS props, collect(pt.slug) AS types
 _COLUMNS: typing.LiteralString = (
     'id, organization_id, project_id, from_environment, to_environment,'
     ' sha, status, attempt, state, output, reason, review_task_id, due_at,'
-    ' created_at, updated_at'
+    ' created_at, updated_at, kind'
 )
 
 _NEWEST_RELEASE: typing.LiteralString = """
@@ -86,6 +99,93 @@ MATCH (p:Project {{id: {project_id}}})-[:HAS_RELEASE]->(r:Release)
 WHERE r.tag IS NOT NULL AND r.tag <> {tag}
 RETURN max(r.created_at) AS created_at
 """
+
+#: The columns that start a new try of the promotion ``p``. Qualified:
+#: in ``ON CONFLICT DO UPDATE``, ``attempt`` alone is ambiguous.
+_NEW_TRY: typing.LiteralString = (
+    " attempt = p.attempt + 1, state = '{}'::jsonb, output = NULL,"
+    ' claim = NULL, claimed_at = NULL, due_at = clock_timestamp(),'
+    ' updated_at = clock_timestamp()'
+)
+
+#: The failed checks of the tickets, each with the promotions of its
+#: ticket: a check holds each promotion of its commit (:func:`_holding`).
+_FAILED_CHECKS: typing.LiteralString = (
+    """
+WITH ticket AS (
+  SELECT id, short_id FROM tickets.tickets
+   WHERE organization_id = %s AND short_id = ANY(%s)),
+"""  # noqa: S608 - constants
+    + ticket_store.LATEST_CHECKS
+    + """
+SELECT t.short_id, l.payload,
+       (SELECT coalesce(jsonb_agg(DISTINCT jsonb_build_object(
+                  'project_id', s.payload->>'project_id',
+                  'environment', s.payload->>'environment',
+                  'sha', s.payload->>'sha')), '[]'::jsonb)
+          FROM tickets.events AS s
+         WHERE s.ticket_id = t.id AND s.type = 'stage.promotion')
+         AS promotions
+  FROM latest AS l JOIN ticket AS t ON t.id = l.ticket_id
+ WHERE l.payload->>'verdict' = 'fail'
+"""
+)
+
+#: The failed checks of the open tickets of a claimed promotion: the
+#: tickets with a ``stage.promotion`` event of its commit.
+_PROMOTION_CHECKS: typing.LiteralString = (
+    """
+WITH ticket AS (
+  SELECT DISTINCT t.id FROM tickets.tickets AS t
+    JOIN tickets.events AS s ON s.ticket_id = t.id
+   WHERE t.organization_id = %s AND t.status <> 'closed'
+     AND s.type = 'stage.promotion' AND s.payload @> %s),
+"""  # noqa: S608 - constants
+    + ticket_store.LATEST_CHECKS
+    + """
+SELECT l.payload FROM latest AS l WHERE l.payload->>'verdict' = 'fail'
+"""
+)
+
+#: The promotions that Imbi shipped for the tickets, with the checks that
+#: failed in the environment after the promotion. Not a promotion that
+#: Imbi acted on already.
+_FAILED_AFTER: typing.LiteralString = (
+    """
+WITH ticket AS (
+  SELECT id, short_id, organization_id FROM tickets.tickets
+   WHERE organization_id = %s AND short_id = ANY(%s)),
+"""  # noqa: S608 - constants
+    + ticket_store.LATEST_CHECKS
+    + """
+SELECT t.short_id, p.id, p.project_id, p.to_environment, p.sha,
+       jsonb_agg(l.payload ORDER BY l.seq) AS checks
+  FROM ticket AS t
+  JOIN LATERAL (
+       SELECT DISTINCT payload->>'project_id' AS project_id,
+              payload->>'environment' AS environment,
+              payload->>'sha' AS sha
+         FROM tickets.events
+        WHERE ticket_id = t.id AND type = 'stage.promotion') AS s ON TRUE
+  JOIN tickets.promotions AS p
+    ON p.organization_id = t.organization_id
+   AND p.project_id = s.project_id AND p.sha = s.sha
+   AND p.to_environment = s.environment
+   AND p.kind = 'promote' AND p.status = 'succeeded'
+  JOIN latest AS l
+    ON l.ticket_id = t.id AND l.payload->>'verdict' = 'fail'
+   AND l.payload->>'environment' = p.to_environment
+   AND """
+    + ticket_store.CHECK_OF_PROMOTION
+    + """
+ WHERE NOT EXISTS (
+       SELECT 1 FROM tickets.events AS f
+        WHERE f.ticket_id = t.id AND f.type = 'stage.check_failed'
+          AND f.payload->'promotions' @> jsonb_build_array(
+              jsonb_build_object('promotion_id', p.id::text)))
+ GROUP BY t.short_id, p.id
+"""
+)
 
 #: What the review agent of a stage returns.
 REVIEW_SCHEMA = agent_step.output_schema(
@@ -258,9 +358,11 @@ async def check(
     db: graph.Graph,
     policy: models.PromotionPolicy,
     candidate: Candidate,
+    checks: abc.Iterable[Row],
 ) -> str | None:
-    """Why Imbi must not promote the candidate now, or ``None``. These are
-    the checks of the Deploybee gate that the promote route does not make.
+    """Why Imbi must not promote the candidate now, or ``None``. ``checks``:
+    the failed checks of its tickets. These are the checks of the
+    Deploybee gate that the promote route does not make.
     The route refuses the rest when Imbi ships: ``can_promote``,
     ``allow_autonomous``, release blockers, a promotion in flight, and red
     CI."""
@@ -279,6 +381,8 @@ async def check(
         return 'Imbi does not promote projects of its type'
     if policy.opt_out_fact and _false(props.get(policy.opt_out_fact)):
         return f'the project opted out: {policy.opt_out_fact} is false'
+    if failed := _holding(checks, c):
+        return f'checks failed: {", ".join(failed)}'
     if c.is_release or c.source_state is None:
         return None  # A release has no environments.
     current = c.source_state.current
@@ -300,6 +404,47 @@ async def check(
                 'rollback, so a person must promote'
             )
     return None
+
+
+def _holding(checks: abc.Iterable[Row], candidate: Candidate) -> list[str]:
+    """The names of the failed checks that hold the candidate. A check with
+    a ``sha`` holds only the promotion of that commit."""
+    return sorted(
+        {
+            str(k['name'])
+            for k in checks
+            if not k.get('sha')
+            or versioning.same_commit(candidate.sha, k['sha'])
+        }
+    )
+
+
+async def _failing(
+    db: graph.Graph, org_id: str, short_ids: list[str]
+) -> list[Row]:
+    """The failed checks of the tickets, for :func:`_checks_of`."""
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(_FAILED_CHECKS, (org_id, short_ids))
+        return await cursor.fetchall()
+
+
+def _checks_of(failing: abc.Iterable[Row], candidate: Candidate) -> list[Row]:
+    """The failed checks of the ticket of the candidate, and of each ticket
+    with a promotion of the same commit."""
+    c = candidate
+    promotion = {
+        'project_id': c.project_id,
+        'environment': c.target,
+        'sha': c.sha,
+    }
+    return [
+        row['payload']
+        for row in failing
+        if row['short_id'] == c.short_id or promotion in row['promotions']
+    ]
 
 
 async def _shipped(
@@ -347,6 +492,9 @@ async def plan(
     if not waiting:
         return
     policy = await _policy(db, org_id)
+    failing = await _failing(
+        db, org_id, [task['short_id'] for task, *_ in waiting]
+    )
     slugs = await agent_refs.slugs_by_id(
         db, org_id, {agent for *_, agent in waiting if agent}
     )
@@ -363,6 +511,7 @@ async def plan(
                     tasks,
                     policy,
                     candidate,
+                    _checks_of(failing, candidate),
                     org_slug,
                     agent_id,
                     slugs.get(agent_id or ''),
@@ -371,6 +520,95 @@ async def plan(
                 continue
             except Exception:  # the next round tries again
                 LOGGER.exception('No promotion for %s', candidate.short_id)
+
+
+async def react(
+    db: graph.Graph,
+    tasks: tickets.TicketStore,
+    org_id: str,
+    found: abc.Iterable[Row],
+) -> None:
+    """Act on the checks that failed in an environment after Imbi
+    promoted the work of a ticket to it. ``found``: as for :func:`plan`,
+    with the tickets that the facts closed a short time ago.
+
+    The ticket goes back to the stage that builds the work
+    (:func:`stages.build`), with the failed checks as the note. A ticket
+    that the deploy closed opens again first. When the promote stage says
+    ``rollback``, Imbi also rolls back each deploy. Imbi acts one time for
+    each promotion, and the promotions of one stage that fail together
+    count as one send-back."""
+    by_id = {
+        task['short_id']: task
+        for task in found
+        if not task['record_only']
+        and 0
+        <= stages.promote_at(task['stages'])
+        <= stages.place(task['stages'], task)
+    }
+    if not by_id:
+        return
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(_FAILED_AFTER, (org_id, list(by_id)))
+        failures = await cursor.fetchall()
+    grouped: dict[tuple[str, str], list[Row]] = {}
+    for row in failures:
+        key = (row['short_id'], row['to_environment'])
+        grouped.setdefault(key, []).append(row)
+    for (short_id, environment), group in grouped.items():
+        task = by_id[short_id]
+        table = task['stages']
+        at = stages.promote_at(table, environment)
+        if not 0 <= at <= stages.place(table, task):
+            continue
+        checks = {c['name']: c for row in group for c in row['checks']}
+        try:
+            if task.get('status') == 'closed':
+                await _reopen(tasks, org_id, task, environment)
+            await tasks.fail_checks(
+                org_id,
+                short_id,
+                task['initiative_id'],
+                {
+                    'stage': table[at]['stage'],
+                    'environment': environment,
+                    'action': table[at].get('on_failed_check') or 'hold',
+                    'promotions': [
+                        {
+                            'promotion_id': str(row['id']),
+                            'project_id': row['project_id'],
+                            'sha': row['sha'],
+                        }
+                        for row in group
+                    ],
+                    'checks': list(checks.values()),
+                },
+                ACTOR,
+            )
+        except tickets.TaskNotFound, tickets.TaskClosed:
+            continue
+        except tickets.ReopenRefused as e:
+            # The next round tries again, for as long as WATCH_CLOSED.
+            LOGGER.warning('No reopen of %s: %s', short_id, e)
+        except Exception:  # the next round tries again
+            LOGGER.exception('No action on checks of %s', short_id)
+
+
+async def _reopen(
+    tasks: tickets.TicketStore, org_id: str, task: Row, environment: str
+) -> None:
+    """Open a ticket that the deploy closed, so that it can go back."""
+    with contextlib.suppress(tickets.TaskOpen):  # a person was first
+        await tasks.reopen(
+            org_id,
+            task['short_id'],
+            f'A check failed after the deploy to {environment}',
+            ACTOR,
+            tickets.HandOff('person', owners.owner_person(task)),
+        )
 
 
 async def _policy(db: graph.Graph, org_id: str) -> models.PromotionPolicy:
@@ -384,15 +622,33 @@ async def _consider(
     tasks: tickets.TicketStore,
     policy: models.PromotionPolicy,
     candidate: Candidate,
+    checks: list[Row],
     org_slug: str,
     agent_id: str | None,
     agent_slug: str | None,
 ) -> None:
-    """``agent_id``: the review agent of the stage, and ``agent_slug``
-    its slug, ``None`` when it is not in the organization."""
+    """``checks``: the failed checks of the tickets of the candidate,
+    ``agent_id``: the review agent of the stage, and ``agent_slug`` its
+    slug, ``None`` when it is not in the organization."""
     c = candidate
     row = await _row(db, c)
-    if row is not None and row['status'] == 'reviewing':
+    if (
+        row is not None
+        and row['kind'] == 'rollback'
+        and row['status'] == 'held'
+    ):
+        note = c.note(
+            'held',
+            f'Imbi did not roll it back from {c.target}: {row["reason"]}. '
+            'A person must promote it',
+        )
+    elif row is not None and row['kind'] == 'rollback':
+        note = c.note(
+            'held',
+            f'Imbi rolled it back from {c.target} after a check failed, so '
+            'a person must promote it',
+        )
+    elif row is not None and row['status'] == 'reviewing':
         note = await _reviewed(db, tasks, c, row)
     elif (
         row is None
@@ -402,7 +658,7 @@ async def _consider(
             and row['updated_at'] <= _now() - RETRY_REFUSED
         )
     ):
-        reason = await check(db, policy, c)
+        reason = await check(db, policy, c, checks)
         if reason is not None:
             note = c.note('held', reason)
         elif agent_id is not None and (
@@ -482,7 +738,8 @@ async def _review(
             'INSERT INTO tickets.promotions (organization_id, project_id,'
             ' from_environment, to_environment, sha, status, review_task_id)'
             " VALUES (%s, %s, %s, %s, %s, 'reviewing', %s)"
-            ' ON CONFLICT (organization_id, project_id, sha, to_environment)'
+            ' ON CONFLICT (organization_id, project_id, sha, to_environment,'
+            ' kind)'
             " DO UPDATE SET status = 'reviewing',"
             ' from_environment = EXCLUDED.from_environment,'
             ' review_task_id = EXCLUDED.review_task_id, reason = NULL,'
@@ -574,11 +831,9 @@ async def _reviewed(
         await conn.execute(
             # As queue(): a refused or held row that was reviewed later
             # starts a new try.
-            'UPDATE tickets.promotions SET status = %s, reason = %s,'
-            " attempt = attempt + 1, state = '{}'::jsonb, output = NULL,"
-            ' claim = NULL, claimed_at = NULL,'
-            ' due_at = clock_timestamp(), updated_at = clock_timestamp()'
-            " WHERE id = %s AND status = 'reviewing'",
+            'UPDATE tickets.promotions AS p SET status = %s, reason = %s,'  # noqa: S608
+            + _NEW_TRY
+            + " WHERE p.id = %s AND p.status = 'reviewing'",
             (status, reason, row['id']),
         )
     return c.note(status, reason)
@@ -611,7 +866,8 @@ async def _row(db: graph.Graph, candidate: Candidate) -> Row | None:
         await cursor.execute(
             'SELECT ' + _COLUMNS + ' FROM tickets.promotions'  # noqa: S608
             ' WHERE organization_id = %s AND project_id = %s AND sha = %s'
-            ' AND to_environment = %s',
+            # A rollback of the commit comes first: a person promotes it.
+            " AND to_environment = %s ORDER BY kind = 'rollback' DESC LIMIT 1",
             (c.organization_id, c.project_id, c.sha, c.target),
         )
         return await cursor.fetchone()
@@ -622,16 +878,14 @@ async def queue(db: graph.Graph, candidate: Candidate) -> None:
     c = candidate
     async with db.pool.connection() as conn:
         await conn.execute(
-            'INSERT INTO tickets.promotions AS p (organization_id,'
+            'INSERT INTO tickets.promotions AS p (organization_id,'  # noqa: S608
             ' project_id, from_environment, to_environment, sha)'
             ' VALUES (%s, %s, %s, %s, %s)'
-            ' ON CONFLICT (organization_id, project_id, sha, to_environment)'
-            " DO UPDATE SET status = 'queued', attempt = p.attempt + 1,"
-            " state = '{}'::jsonb, output = NULL, reason = NULL,"
+            ' ON CONFLICT (organization_id, project_id, sha, to_environment,'
+            " kind) DO UPDATE SET status = 'queued', reason = NULL,"
             ' from_environment = excluded.from_environment,'
-            ' due_at = clock_timestamp(), claim = NULL, claimed_at = NULL,'
-            ' updated_at = clock_timestamp()'
-            " WHERE p.status IN ('refused', 'held')",
+            + _NEW_TRY
+            + " WHERE p.status IN ('refused', 'held')",
             (c.organization_id, c.project_id, c.source, c.target, c.sha),
         )
 
@@ -641,14 +895,19 @@ async def claim(db: graph.Graph) -> Row | None:
     claim with no result after :data:`CLAIM_TIMEOUT` opens again.
 
     Until the release step sent the deployment, the checks of
-    :func:`check` run again. A promotion that fails them is ``held``, and
-    the next one is claimed. After the send (``run_id`` or
+    :func:`check` run again, or for a rollback those of
+    :func:`_recheck_rollback`. A promotion that fails them is ``held``,
+    and the next one is claimed. After the send (``run_id`` or
     ``artifact_run_id`` in ``state``), they do not run: the target can
     show our own deployment before ``deployment_run_id`` is recorded."""
     while (row := await _claim(db)) is not None:
         if {'run_id', 'artifact_run_id'} & row['state'].keys():
             return row
-        reason = await recheck(db, row)
+        # A rollback must not wait for the checks of a promotion.
+        if row['kind'] == 'rollback':
+            reason = await _recheck_rollback(db, row)
+        else:
+            reason = await recheck(db, row)
         if reason is None:
             return row
         await _hold(db, row, reason)
@@ -674,20 +933,62 @@ async def recheck(db: graph.Graph, row: Row) -> str | None:
         states = {str(s.environment.get('slug')): s for s in found}
         if row['from_environment'] not in states:
             return f'nothing is deployed to {row["from_environment"]}'
+    candidate = Candidate(
+        row['organization_id'],
+        '',
+        row['project_id'],
+        row['from_environment'],
+        row['to_environment'],
+        row['sha'],
+        states.get(row['from_environment']),
+        states.get(row['to_environment']),
+    )
     return await check(
         db,
         await _policy(db, row['organization_id']),
-        Candidate(
-            row['organization_id'],
-            '',
-            row['project_id'],
-            row['from_environment'],
-            row['to_environment'],
-            row['sha'],
-            states.get(row['from_environment']),
-            states.get(row['to_environment']),
-        ),
+        candidate,
+        await _promotion_checks(db, candidate),
     )
+
+
+async def _recheck_rollback(db: graph.Graph, row: Row) -> str | None:
+    """Why Imbi must not roll back now, or ``None``. Imbi rolls back only
+    the failed commit: when the environment serves another release now,
+    such as one that a person deployed after it, a rollback can deploy
+    the failed commit again over it."""
+    found = await deployment_nodes.current_and_latest_from_state(
+        db, [row['project_id']]
+    )
+    env = row['to_environment']
+    current = next(
+        (s.current for s in found if s.environment.get('slug') == env), None
+    )
+    if current is not None and versioning.same_commit(
+        initiative_facts.sha_of(current), row['sha']
+    ):
+        return None
+    sha = versioning.short_committish(row['sha'])
+    return (
+        f'{env} serves {_label(current)} now, not {sha}, so Imbi does not '
+        'roll back'
+    )
+
+
+async def _promotion_checks(
+    db: graph.Graph, candidate: Candidate
+) -> list[Row]:
+    """The failed checks of the open tickets of the claimed promotion."""
+    c = candidate
+    promotion = {
+        'project_id': c.project_id,
+        'environment': c.target,
+        'sha': c.sha,
+    }
+    async with db.pool.connection() as conn:
+        cursor = await conn.execute(
+            _PROMOTION_CHECKS, (c.organization_id, pg_json.Jsonb(promotion))
+        )
+        return [row[0] for row in await cursor.fetchall()]
 
 
 async def _released_since(

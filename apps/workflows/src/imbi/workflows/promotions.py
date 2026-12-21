@@ -5,7 +5,8 @@ loop claims one at a time and ships it with the code of the release step,
 as the ``imbi-workflows`` service account, so imbi-api applies the
 controls of ADR 0017, the release periods, the gates, and the approvals
 of environments. It reports each call of the step: call again later with
-this state, shipped, failed, or refused.
+this state, shipped, failed, or refused. A claim of the kind ``rollback``
+runs the rollback step instead, to the last healthy release.
 """
 
 import asyncio
@@ -24,13 +25,22 @@ LOGGER = logging.getLogger(__name__)
 #: ``:``.
 SLUG = 'imbi:promotion'
 
-_NODE = wf.Node(
-    id='release',
-    key='release',
-    type='release',
-    title='Release',
-    position=wf.Position(x=0, y=0),
-)
+_NODES = {
+    'promote': wf.Node(
+        id='release',
+        key='release',
+        type='release',
+        title='Release',
+        position=wf.Position(x=0, y=0),
+    ),
+    'rollback': wf.Node(
+        id='rollback',
+        key='rollback',
+        type='rollback',
+        title='Rollback',
+        position=wf.Position(x=0, y=0),
+    ),
+}
 
 type Row = dict[str, typing.Any]
 
@@ -47,16 +57,14 @@ def result(
         }
     output: Row = outcome.output or {}
     error = output.get('error')
-    if error is None:
-        status = 'succeeded'
-    elif output.get('status') == 'refused':
-        status = 'refused'
-    else:
-        status = 'failed'
+    if not (outcome.failed or error is not None):
+        return {'status': 'succeeded', 'output': output, 'reason': None}
+    # A failed deployment has no error, only its status.
+    reason = error or output.get('status') or 'failed'
     return {
-        'status': status,
+        'status': 'refused' if output.get('status') == 'refused' else 'failed',
         'output': output,
-        'reason': None if error is None else str(error)[:2000],
+        'reason': str(reason)[:2000],
     }
 
 
@@ -97,17 +105,23 @@ class Promoter:
             return False
         if not claim:
             return False
+        kind = claim['kind']
+        params: Row = {
+            'project_id': claim['project_id'],
+            'environment': claim['to_environment'],
+        }
+        if kind == 'rollback':
+            params['target'] = 'last_healthy'
+            params['avoid_commit'] = claim['sha']
+        else:
+            params['from_environment'] = claim['from_environment']
+            params['commit'] = claim['sha']
         call = executors.Call(
             organization_id=str(claim['organization_id']),
             workflow_slug=SLUG,
             run_id=uuid.UUID(str(claim['id'])),
-            node=_NODE,
-            params={
-                'project_id': claim['project_id'],
-                'from_environment': claim['from_environment'],
-                'environment': claim['to_environment'],
-                'commit': claim['sha'],
-            },
+            node=_NODES[kind],
+            params=params,
             state=dict(claim['state'] or {}),
             # The same for each call of one try, so imbi-api ships it once.
             idempotency_key=f'promotion:{claim["id"]}:{claim["attempt"]}',

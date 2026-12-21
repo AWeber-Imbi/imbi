@@ -203,6 +203,32 @@ describe('hand-off events', () => {
     )
   })
 
+  it('says what Imbi did after checks failed', () => {
+    const failed = {
+      action: 'hold',
+      checks: [{ name: 'error-rate' }, { name: 'latency' }],
+      environment: 'production',
+      stopped: false,
+      to: 'build',
+    }
+    expect(systemText(event(1, 'stage.check_failed', failed), nameOf)).toBe(
+      'Checks failed after the deploy to production: error-rate, latency. The ticket goes back to Build.',
+    )
+    expect(
+      systemText(
+        event(2, 'stage.check_failed', {
+          ...failed,
+          action: 'rollback',
+          stopped: true,
+          to: null,
+        }),
+        nameOf,
+      ),
+    ).toBe(
+      'Checks failed after the deploy to production: error-rate, latency. Imbi rolls back production. Checks failed too many times, so a person decides.',
+    )
+  })
+
   it('says what became of a release', () => {
     const release = {
       environment: '',

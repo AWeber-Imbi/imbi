@@ -255,6 +255,8 @@ class SeedDefaultRolesTestCase(unittest.IsolatedAsyncioTestCase):
             with self.subTest(role=slug):
                 self.assertLessEqual(work | {'ticket:read'}, roles[slug])
                 self.assertNotIn('ticket:delete', roles[slug])
+                # A failed check can roll back a deploy (D9).
+                self.assertNotIn('ticket:check', roles[slug])
 
     def test_developer_can_grant_agent_secrets(self) -> None:
         """The agent Access tab needs these grants to show and add grants."""

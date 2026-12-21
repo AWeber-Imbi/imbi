@@ -458,6 +458,32 @@ _PR_URLS: typing.LiteralString = (
     ' AS pr_urls'
 )
 
+#: The latest report of each check of the tickets of the ``ticket`` CTE,
+#: by name.
+LATEST_CHECKS: typing.LiteralString = """
+latest AS (
+  SELECT DISTINCT ON (e.ticket_id, e.payload->>'name')
+         e.ticket_id, e.seq, e.at, e.payload
+    FROM tickets.events AS e
+   WHERE e.ticket_id IN (SELECT id FROM ticket)
+     AND e.type = 'check.reported'
+   ORDER BY e.ticket_id, e.payload->>'name', e.seq DESC)
+"""
+
+#: Whether the check ``l`` of :data:`LATEST_CHECKS` counts for the
+#: promotion ``p``. The check is newer than the row: not ``updated_at``,
+#: which the worker sets after its last poll. The claim checks the row
+#: again until the deploy is sent, so a check that failed before the last
+#: claim held the row. A check with a sha is for that commit only
+#: (``versioning.same_commit``).
+CHECK_OF_PROMOTION: typing.LiteralString = """
+l.at > p.created_at
+AND (coalesce(l.payload->>'sha', '') = ''
+     OR (p.sha <> ''
+         AND (starts_with(lower(p.sha), lower(l.payload->>'sha'))
+              OR starts_with(lower(l.payload->>'sha'), lower(p.sha)))))
+"""
+
 #: Whether the tickets of an initiative follow its stages.
 _IN_FORCE: typing.LiteralString = (
     " (stages <> '[]'::jsonb AND NOT record_only)"
@@ -4930,6 +4956,35 @@ class TicketStore:
             raise EventIdConflict(short_id) from err
         return write.task, written, duplicates
 
+    async def report_check(
+        self,
+        organization_id: str,
+        short_id: str,
+        payload: Row,
+        actor: Actor,
+    ) -> Row:
+        """Write a ``check.reported`` event, and return it. The ticket can
+        be closed: a deploy that closed it can still fail its checks
+        (:meth:`waits_for_facts`). When the log of the ticket is archived,
+        the event goes after the archived events, as in
+        :meth:`reply_changed`.
+
+        Raises:
+            TaskNotFound: No such task.
+
+        """
+        async with self._write(
+            organization_id, short_id, closed=None
+        ) as write:
+            if write.task['log_archived_at'] is not None:
+                await write.update(
+                    {
+                        'log_archived_at': None,
+                        'archived_seq': write.task['last_seq'],
+                    }
+                )
+            return await write.event('check.reported', payload, actor)
+
     async def open_request(
         self,
         organization_id: str,
@@ -5912,10 +5967,18 @@ class TicketStore:
                 return
             await _enter(write, process, at, actor)
 
-    async def waits_for_facts(self) -> list[Row]:
+    async def waits_for_facts(
+        self,
+        closed_by: str = '',
+        closed_since: datetime.timedelta = datetime.timedelta(0),
+    ) -> list[Row]:
         """Return the open tickets of each process that has a stage that
         waits for a fact, with their pull requests and their table.
-        ``told``: the failed deployments that their holders know of."""
+        ``told``: the failed deployments that their holders know of.
+
+        Also the tickets that ``closed_by`` closed as done less than
+        ``closed_since`` ago and that can reopen: a check can still fail
+        after the deploy that closed them."""
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cursor,
@@ -5923,7 +5986,7 @@ class TicketStore:
             await cursor.execute(
                 'SELECT t.organization_id, t.short_id, t.initiative_id,'  # noqa: S608
                 ' t.origin_kind, t.origin, t.custom_fields, t.facts,'
-                ' t.skipped_gates,'
+                ' t.skipped_gates, t.status, t.owner,'
                 ' i.stages, i.record_only,' + _PR_URLS + ','
                 " ARRAY(SELECT e.payload->>'deployment_id'"
                 ' FROM tickets.events AS e WHERE e.ticket_id = t.id'
@@ -5931,13 +5994,21 @@ class TicketStore:
                 ' FROM tickets.initiatives AS i'
                 ' JOIN tickets.tickets AS t ON t.initiative_id = i.id'
                 ' AND t.organization_id = i.organization_id'
-                " WHERE i.status = 'active' AND t.status <> 'closed'"
+                " WHERE i.status = 'active'"
                 ' AND i.stages @? \'$[*] ? (@.exit == "fact")\''
+                " AND (t.status <> 'closed' OR (t.status = 'closed'"
+                " AND t.outcome = 'done_acted' AND t.closed_at > now() - %s"
+                # The last close, not one before a reopen.
+                ' AND (SELECT e.actor_id FROM tickets.events AS e'
+                " WHERE e.ticket_id = t.id AND e.type = 'outcome.set'"
+                ' ORDER BY e.seq DESC LIMIT 1) = %s))',
+                (closed_since, closed_by),
             )
             return [
                 row
                 for row in await cursor.fetchall()
                 if follows_process(row['origin_kind'], row['origin'])
+                and (row['status'] != 'closed' or reopens(row['origin_kind']))
             ]
 
     async def gated(self, organization_id: str | None = None) -> list[Row]:
@@ -6125,6 +6196,133 @@ class TicketStore:
             if last is None or last['payload'] != promotion:
                 await write.event('stage.promotion', promotion, actor)
 
+    @_retry_deadlock
+    async def fail_checks(
+        self,
+        organization_id: str,
+        short_id: str,
+        initiative_id: uuid.UUID,
+        failure: Row,
+        actor: Actor,
+    ) -> None:
+        """Act on checks that failed after Imbi promoted the work of the
+        ticket. ``failure``: the payload of the ``stage.check_failed``
+        event, with ``stage`` (the promote stage), ``action``,
+        ``promotions`` (each with ``promotion_id``), and ``checks``. Imbi
+        acts one time for each promotion, and the promotions of one
+        failure count as one send-back.
+
+        The ticket goes back to the stage that builds the work
+        (:func:`stages.build`), with the checks as the note of the hand-off.
+        After :data:`MAX_AGENT_NOS` of these from one stage, the owner gets
+        the ticket to decide, as at a gate. With the action ``rollback``,
+        Imbi queues a rollback of each promotion in the same
+        transaction."""
+        async with self._write(organization_id, short_id) as write:
+            process = await _fetch_one(
+                write.conn,
+                'SELECT stages, roles, record_only FROM tickets.initiatives'
+                " WHERE id = %s AND status = 'active' FOR SHARE",
+                (initiative_id,),
+            )
+            if (
+                process is None
+                or process['record_only']
+                or write.task['initiative_id'] != initiative_id
+            ):
+                return
+            table = process['stages']
+            at = stages.promote_at(table, failure['environment'])
+            # Not when the ticket went back before the lock: _enter would
+            # move it forward again over the facts that it knows.
+            if not 0 <= at <= stages.place(table, write.task):
+                return
+            ids = [p['promotion_id'] for p in failure['promotions']]
+            cursor = await write.conn.execute(
+                'SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM'
+                " jsonb_array_elements(payload->'promotions') AS p"
+                " WHERE p->>'promotion_id' = ANY(%s))),"
+                " count(*) FILTER (WHERE payload->>'stage' = %s"
+                ' AND payload @> \'{"stopped": false}\')'
+                ' FROM tickets.events WHERE ticket_id = %s'
+                " AND type = 'stage.check_failed'",
+                (ids, failure['stage'], write.task['id']),
+            )
+            done, sent = await cursor.fetchone() or (0, 0)
+            if done:
+                return
+            # The caller read the checks before the lock: a later report
+            # can pass now. Keep each promotion with a check that still
+            # fails for it, and only those checks.
+            cursor = await write.conn.execute(
+                'WITH ticket AS (SELECT %s::uuid AS id),'  # noqa: S608
+                + LATEST_CHECKS
+                + ' SELECT p.id::text, l.payload FROM latest AS l'
+                ' JOIN tickets.promotions AS p ON p.id = ANY(%s::uuid[])'
+                ' AND p.organization_id = %s'
+                " WHERE l.payload->>'verdict' = 'fail'"
+                " AND l.payload->>'environment' = %s"
+                " AND l.payload->>'name' = ANY(%s) AND "
+                + CHECK_OF_PROMOTION
+                + ' ORDER BY l.seq',
+                (
+                    write.task['id'],
+                    ids,
+                    organization_id,
+                    failure['environment'],
+                    [c['name'] for c in failure['checks']],
+                ),
+            )
+            found = await cursor.fetchall()
+            if not found:
+                return
+            kept = {promotion for promotion, _ in found}
+            checks = {c['name']: c for _, c in found}
+            failure = {
+                **failure,
+                'promotions': [
+                    p
+                    for p in failure['promotions']
+                    if p['promotion_id'] in kept
+                ],
+                'checks': list(checks.values()),
+            }
+            ids = sorted(kept)
+            if failure['action'] == 'rollback':
+                # The key has the kind: one rollback for each deployment.
+                await write.conn.execute(
+                    'INSERT INTO tickets.promotions (organization_id,'
+                    ' project_id, from_environment, to_environment, sha,'
+                    ' kind) SELECT organization_id, project_id,'
+                    " from_environment, to_environment, sha, 'rollback'"
+                    ' FROM tickets.promotions WHERE id = ANY(%s::uuid[])'
+                    " AND kind = 'promote' AND status = 'succeeded'"
+                    ' ON CONFLICT DO NOTHING',
+                    (ids,),
+                )
+            stopped = sent >= MAX_AGENT_NOS
+            to = stages.build(table, at)
+            await write.event(
+                'stage.check_failed',
+                {
+                    **failure,
+                    'to': None if stopped else table[to]['stage'],
+                    'stopped': stopped,
+                },
+                actor,
+            )
+            note = _failed_checks_note(failure, stopped)
+            if not stopped:
+                await _enter(write, process, to, actor, note)
+                return
+            await _close_sessions(write, 'handed_off', actor)
+            await _hand_off(
+                write,
+                HandOff('person', owners.owner_person(write.task), note=note),
+                actor,
+                decide=True,
+            )
+
     async def _last_promotion(
         self, organization_id: str, short_id: str, same: pg_json.Jsonb
     ) -> Row | None:
@@ -6139,6 +6337,32 @@ class TicketStore:
                 (organization_id, short_id, same),
             )
             return row['payload'] if row else None
+
+
+def _failed_checks_note(failure: Row, stopped: bool) -> str:
+    """The note of a hand-off after checks failed: each check with its
+    value, baseline, and source."""
+    found: list[str] = []
+    for check in failure['checks'][:10]:
+        text = str(check.get('name'))
+        if check.get('value') is not None:
+            text += f' = {check["value"]}'
+        if check.get('baseline') is not None:
+            text += f' (baseline {check["baseline"]})'
+        if check.get('source'):
+            text += f', {check["source"]}'
+        found.append(text)
+    env = failure['environment']
+    note = f'Checks failed after the deploy to {env}: {"; ".join(found)}.'
+    if failure['action'] == 'rollback':
+        note += f' Imbi rolls back {env}.'
+    if stopped:
+        note += (
+            f' Checks failed after {MAX_AGENT_NOS + 1} deploys from this'
+            ' stage, so Imbi does not send the ticket back again. Decide'
+            ' what to do.'
+        )
+    return note[:2000]
 
 
 async def _last_observed(conn: Conn, ticket_id: uuid.UUID) -> Row | None:

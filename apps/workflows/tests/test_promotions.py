@@ -20,6 +20,7 @@ CLAIM = {
     'to_environment': 'production',
     'sha': 'a' * 40,
     'attempt': 2,
+    'kind': 'promote',
     'state': {'tag': '1.2.0'},
 }
 
@@ -52,6 +53,16 @@ class ResultTestCase(unittest.TestCase):
         self.assertEqual(
             promotions.result(output('failed', 'deployment_failed'))['status'],
             'failed',
+        )
+        # A failed deployment has no error in its output.
+        failed = promotions.result(
+            executors.Outcome(
+                output={'deployment_id': 'r1', 'status': 'failure'},
+                failed=True,
+            )
+        )
+        self.assertEqual(
+            (failed['status'], failed['reason']), ('failed', 'failure')
         )
 
 
@@ -97,6 +108,27 @@ class PromoterTestCase(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.assertEqual(body['status'], 'succeeded')
+
+    async def test_a_rollback_calls_the_rollback_step(self) -> None:
+        claim = {**CLAIM, 'kind': 'rollback', 'state': {}}
+        self.api.request = mock.AsyncMock(
+            side_effect=lambda _, path, **__: (
+                claim if path == '/promotions/claims' else {}
+            )
+        )
+        self.assertTrue(await self.promoter.once())
+        call: executors.Call = self.steps.run.await_args.args[0]
+        self.assertEqual(call.node.type, 'rollback')
+        self.assertEqual(
+            call.params,
+            {
+                'project_id': 'web',
+                'environment': 'production',
+                'target': 'last_healthy',
+                'avoid_commit': 'a' * 40,
+            },
+        )
+        self.assertEqual(call.idempotency_key, f'promotion:{CLAIM["id"]}:2')
 
     async def test_nothing_due(self) -> None:
         self.api.request = mock.AsyncMock(return_value={})
@@ -181,7 +213,7 @@ class ReleaseOnlyTestCase(unittest.IsolatedAsyncioTestCase):
             organization_id='org',
             workflow_slug=promotions.SLUG,
             run_id=uuid.uuid4(),
-            node=promotions._NODE,  # pyright: ignore[reportPrivateUsage]
+            node=promotions._NODES['promote'],  # pyright: ignore[reportPrivateUsage]
             params={
                 'project_id': 'lib',
                 'from_environment': '',
@@ -274,3 +306,45 @@ class ReleaseOnlyTestCase(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(pydantic.ValidationError):
             release.Params.model_validate({**params, 'environment': 'b'})
+
+
+class EarlierReleaseTestCase(unittest.IsolatedAsyncioTestCase):
+    """A rollback never picks a release of the commit that failed."""
+
+    async def test_a_healed_release_of_the_failed_commit(self) -> None:
+        db = mock.Mock()
+        db.execute = mock.AsyncMock(
+            return_value=[
+                {
+                    'tag': '1.0.0',
+                    'committish': 'aaaaaaa',
+                    'promoted_committish': None,
+                    'status': 'success',
+                    'at': '2026-01-01',
+                },
+                # The tag now names bbbbbbb; it was cut at the failed one.
+                {
+                    'tag': '1.1.0',
+                    'committish': 'bbbbbbb',
+                    'promoted_committish': 'ccccccc',
+                    'status': 'success',
+                    'at': '2026-02-01',
+                },
+                {
+                    'tag': '1.2.0',
+                    'committish': 'ddddddd',
+                    'promoted_committish': None,
+                    'status': 'failure',
+                    'at': '2026-03-01',
+                },
+            ]
+        )
+        steps = executors.Executors(
+            mock.Mock(), db, settings.Workflows(), mock.Mock()
+        )
+        self.assertEqual(
+            await steps._earlier_release(  # pyright: ignore[reportPrivateUsage]
+                'org', 'web', 'production', 'last_healthy', 'c' * 40
+            ),
+            '1.0.0',
+        )

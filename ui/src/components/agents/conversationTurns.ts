@@ -69,6 +69,7 @@ const NOTE_TYPES = new Set([
   'rank.changed',
   'reopened',
   'roles.changed',
+  'stage.check_failed',
   'stage.decided',
   'stage.deploy_failed',
   'stage.observed',

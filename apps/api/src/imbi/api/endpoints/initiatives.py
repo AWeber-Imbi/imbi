@@ -247,6 +247,14 @@ class InitiativeStage(pydantic.BaseModel):
         'reviews each change before Imbi promotes it. When the agent does '
         'not find it safe, a person must promote.',
     )
+    on_failed_check: typing.Literal['hold', 'rollback'] = pydantic.Field(
+        default='hold',
+        description='With ``promote`` and the fact ``deployed``: what a '
+        'check that fails in the environment after the promotion does. '
+        '``hold``: Imbi holds the next promotion. ``rollback``: Imbi also '
+        'rolls back the deploy. Either way the ticket goes back to the '
+        'stage that builds the work.',
+    )
 
     @pydantic.model_validator(mode='after')
     def _exit(self) -> typing.Self:
@@ -268,6 +276,10 @@ class InitiativeStage(pydantic.BaseModel):
             raise ValueError('only the facts deployed and released promote')
         if self.review_agent and not self.promote:
             raise ValueError('only a stage that promotes has a review agent')
+        if self.on_failed_check == 'rollback' and not (
+            self.promote and self.fact == 'deployed'
+        ):
+            raise ValueError('only a stage that promotes a deploy rolls back')
         return self
 
 

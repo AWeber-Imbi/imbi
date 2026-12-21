@@ -39,6 +39,7 @@ const SHOWN = new Set([
   'request.opened',
   'request.resolved',
   'roles.changed',
+  'stage.check_failed',
   'stage.decided',
   'stage.deploy_failed',
   'stage.observed',

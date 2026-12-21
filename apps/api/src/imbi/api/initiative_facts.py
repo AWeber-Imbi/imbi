@@ -387,40 +387,47 @@ async def commit_times(
 
 async def reconcile(db: graph.Graph, tasks: tickets.TicketStore) -> None:
     """Move each ticket that a fact moves, or record the move. Then
-    queue the promotions that their stages ask for
-    (:mod:`imbi.api.initiative_promote`)."""
+    queue the promotions that their stages ask for, and act on the checks
+    that failed after a promotion (:mod:`imbi.api.initiative_promote`)."""
     # It imports this module.
     from imbi.api import initiative_promote
 
-    waiting = sorted(
-        await tasks.waits_for_facts(), key=lambda t: t['organization_id']
+    found = await tasks.waits_for_facts(
+        str(ACTOR.id), initiative_promote.WATCH_CLOSED
     )
-    if not waiting:
+    if not found:
         return
     slugs = {
         org_id: slug for slug, org_id in await clickhouse_orgs.org_slug_ids(db)
     }
     for org_id, group in itertools.groupby(
-        waiting, key=lambda t: t['organization_id']
+        sorted(found, key=lambda t: t['organization_id']),
+        key=lambda t: t['organization_id'],
     ):
-        found = list(group)
+        rows = list(group)
+        waiting = [task for task in rows if task['status'] != 'closed']
         try:
             work = await _read(
                 db,
                 slugs.get(org_id, ''),
-                {url for task in found for url in task['pr_urls']},
-                {key for task in found for key in _keys(task['stages'])},
+                {url for task in waiting for url in task['pr_urls']},
+                {key for task in waiting for key in _keys(task['stages'])},
             )
         except Exception:  # the next round tries again
             LOGGER.exception('No facts for organization %s', org_id)
-            continue
-        for task in found:
-            await _observe(tasks, work, task)
-        # The stages of the rows are from before the moves: a ticket that
-        # reached a stage that promotes is planned in the next round.
-        await initiative_promote.plan(
-            db, tasks, org_id, slugs.get(org_id, ''), work, found
-        )
+        else:
+            for task in waiting:
+                await _observe(tasks, work, task)
+            # The stages of the rows are from before the moves: a ticket
+            # that reached a stage that promotes is planned in the next
+            # round.
+            await initiative_promote.plan(
+                db, tasks, org_id, slugs.get(org_id, ''), work, waiting
+            )
+        try:
+            await initiative_promote.react(db, tasks, org_id, rows)
+        except Exception:  # the next round tries again
+            LOGGER.exception('No action on the checks of %s', org_id)
 
 
 def _keys(table: list[Row]) -> set[str]:

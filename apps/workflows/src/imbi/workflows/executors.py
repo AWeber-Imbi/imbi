@@ -77,6 +77,7 @@ from imbi.common.workflows.registry import (
     memory_read,
     model_decision,
     release,
+    report_check,
     rollback,
     run_swarm,
     run_workflow,
@@ -386,7 +387,8 @@ MATCH (d:Deployment)-[:BELONGS_TO]->(:Project {{id: {project}}}),
       (d)-[:TARGETS]->(:Environment {{slug: {env}}})
         -[:BELONGS_TO]->(:Organization {{id: {org}}}),
       (r:Release)-[:HAS_DEPLOYMENT]->(d)
-RETURN r.tag AS tag, r.committish AS committish, d.status AS status,
+RETURN r.tag AS tag, r.committish AS committish,
+       r.promoted_committish AS promoted_committish, d.status AS status,
        coalesce(d.updated_at, d.created_at) AS at
 """
 
@@ -443,6 +445,7 @@ class Executors:
                 | 'get_ticket'
                 | 'update_ticket'
                 | 'create_ticket'
+                | 'report_check'
             ):
                 return await self._ticket(call)
             case 'run_workflow':
@@ -666,8 +669,22 @@ class Executors:
                 return await self._update_ticket(call)
             case 'create_ticket':
                 return await self._create_ticket(call)
+            case 'report_check':
+                return await self._report_check(call)
             case _:
                 return await self._assign_ticket(call)
+
+    async def _report_check(self, call: Call) -> Outcome:
+        params = _params(report_check.Params, call)
+        result = await self._ticket_step(
+            call,
+            'report-check',
+            # A replay returns the first event, so a retry writes one.
+            headers={'Idempotency-Key': call.idempotency_key},
+        )
+        if result is None:
+            raise StepError(f'ticket_not_found: {params.ticket}', retry=False)
+        return Outcome(output=result, reached_api=True)
 
     async def _assign_ticket(self, call: Call) -> Outcome:
         _params(assign_ticket.Params, call)
@@ -1382,6 +1399,7 @@ class Executors:
                 params.project_id,
                 params.environment,
                 params.target,
+                params.avoid_commit or '',
             )
         return await self._deployment(
             call,
@@ -1397,13 +1415,15 @@ class Executors:
         project_id: str,
         environment: str,
         target: str,
+        avoid_commit: str = '',
     ) -> str:
         """Return the release to roll back to.
 
         ``environment`` is a slug in the organization.
         ``last_healthy``: the newest release that succeeded, other than
         the release of the newest attempt. ``previous``: the release
-        that succeeded before the one that serves now.
+        that succeeded before the one that serves now. Never a release of
+        ``avoid_commit``.
         """
         found = await _values(
             self.db,
@@ -1413,21 +1433,23 @@ class Executors:
                 'env': environment,
                 'org': organization_id,
             },
-            ['tag', 'committish', 'status', 'at'],
+            ['tag', 'committish', 'promoted_committish', 'status', 'at'],
         )
         found.sort(key=lambda d: str(d['at']), reverse=True)
         releases = [str(d['tag'] or d['committish']) for d in found]
-        succeeded = [
-            str(d['tag'] or d['committish'])
-            for d in found
-            if d['status'] == 'success'
-        ]
+        succeeded = [d for d in found if d['status'] == 'success']
+        labels = [str(d['tag'] or d['committish']) for d in succeeded]
         if target == 'last_healthy':
             avoid = releases[0] if releases else None
         else:
-            avoid = succeeded[0] if succeeded else None
-        for candidate in succeeded:
-            if candidate != avoid:
+            avoid = labels[0] if labels else None
+        for d, candidate in zip(succeeded, labels, strict=True):
+            # shortcut: a tag that moved after its last heal still names
+            # the old commit here; read the tag from GitHub if that bites.
+            if candidate != avoid and not any(
+                versioning.same_commit(str(d[k] or ''), avoid_commit)
+                for k in ('committish', 'promoted_committish')
+            ):
                 return candidate
         raise StepError('no_release_to_roll_back_to', retry=False)
 
@@ -1743,7 +1765,7 @@ class Executors:
                 'env': params.environment,
                 'org': call.organization_id,
             },
-            ['tag', 'committish', 'status', 'at'],
+            ['tag', 'committish', 'promoted_committish', 'status', 'at'],
         )
         return sorted(found, key=lambda d: str(d['at']), reverse=True)
 

@@ -196,6 +196,22 @@ class ShortCommittishTestCase(unittest.TestCase):
         )
 
 
+class SameCommitTestCase(unittest.TestCase):
+    def test_a_prefix_in_each_direction(self) -> None:
+        full = 'abc1234' + 'd' * 33
+        self.assertTrue(versioning.same_commit(full, 'ABC1234'))
+        self.assertTrue(versioning.same_commit('abc1234', full))
+        self.assertTrue(versioning.same_commit(full, full))
+
+    def test_another_commit(self) -> None:
+        self.assertFalse(versioning.same_commit('abc1234', 'abd1234'))
+
+    def test_empty_never_matches(self) -> None:
+        self.assertFalse(versioning.same_commit('', 'abc1234'))
+        self.assertFalse(versioning.same_commit('abc1234', ''))
+        self.assertFalse(versioning.same_commit('', ''))
+
+
 class CalverTestCase(unittest.TestCase):
     """``is_calver_tag`` and ``next_calver_tag``."""
 

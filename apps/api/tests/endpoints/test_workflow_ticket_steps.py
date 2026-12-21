@@ -2814,3 +2814,61 @@ class TicketFailureNoticeTestCase(TicketStepTestCase):
         response = await self.notice()
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(await self.turns(task['short_id']), [])
+
+
+class ReportCheckTestCase(TicketStepTestCase):
+    step_type = 'report_check'
+    route = 'report-check'
+
+    async def test_writes_the_check(self) -> None:
+        task = await self.ticket()
+        await self.step(
+            {
+                'ticket': task['short_id'],
+                'name': 'error-rate',
+                'verdict': 'fail',
+                'value': '4.2',
+                'sha': 'ABCDEF1',
+                'environment': 'production',
+            }
+        )
+        response = await self.post('once')
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['task_id'], task['short_id'])
+        # A repeat with the key writes nothing.
+        again = await self.post('once')
+        self.assertEqual(again.json(), body)
+        events = [
+            e
+            for e in await self.tasks.events(task['id'], 0, 1000)
+            if e['type'] == 'check.reported'
+        ]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(str(events[0]['event_id']), body['event_id'])
+        self.assertEqual(events[0]['actor_id'], 'imbi-workflows')
+        self.assertEqual(
+            events[0]['payload'],
+            {
+                'name': 'error-rate',
+                'verdict': 'fail',
+                'value': '4.2',
+                'sha': 'abcdef1',
+                'environment': 'production',
+            },
+        )
+
+    async def test_refusals(self) -> None:
+        await self.step({'ticket': 'T-999999', 'name': 'x', 'verdict': 'pass'})
+        response = await self.post()
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'ticket_not_found'
+        )
+        task = await self.ticket()
+        # A rendered reference that is not a verdict.
+        await self.step(
+            {'ticket': task['short_id'], 'name': 'x', 'verdict': 'maybe'}
+        )
+        response = await self.post()
+        self.assertEqual(response.status_code, 422, response.text)

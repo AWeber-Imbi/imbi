@@ -757,6 +757,7 @@ The activity of the ticket shows each result one time:
 A promotion waits when:
 
 - The project is archived, its type is not in the policy, or it opted out.
+- A check of the ticket failed. See [Signals and checks](#signals-and-checks).
 - The newest deployment to the source environment did not succeed.
 - Another principal deployed to the target environment after the source got
   the commit. This can be a rollback, so a person must promote. A deployment
@@ -830,6 +831,92 @@ neither can, the promotion waits.
 Imbi reviews each commit one time. A new commit gets a new review. A
 promotion that waits or that was refused after its review does not get a
 new review.
+
+##### Signals and checks
+
+Imbi does not decide if a deploy is healthy. Agents, workflows, and people
+report checks on the work of a ticket, such as the error rate after a
+deploy, and Imbi acts on them. A check is a `check.reported` event. The
+**Signals and checks** tab of the ticket shows the latest report of each
+check.
+
+To report a check, send
+`POST /organizations/{org}/tickets/{short_id}/checks`. You need
+`ticket:check`. Only the Administrator role has it by default, because a
+failed check can roll back a deploy. An operator gives it to the service
+accounts that report checks. An agent can use this route with its token
+if the service account of the agent has `ticket:check`. The accountable
+principal of the token, if any, must also have it. The ticket can
+be closed, so that a check after the deploy that closed it counts:
+
+| Field | What to enter |
+|---|---|
+| `name` | The name of the check, at most 100 characters. Only the latest report of each name counts |
+| `verdict` | `pass`, `fail`, or `warn` |
+| `value`, `baseline`, `delta` | Optional. A number or a short text |
+| `source` | Optional. A URL of the evidence, or a short text |
+| `sha` | Optional. The commit that the check is about, 7 to 40 hex characters. With no commit, the check is about the ticket as a whole |
+| `environment` | Optional. The slug of the environment that the check is about |
+
+```json
+{"name": "error-rate", "verdict": "fail", "value": 4.2, "baseline": 0.3,
+ "source": "https://grafana.example.com/d/web", "sha": "3f2a9c1",
+ "environment": "production"}
+```
+
+**A failed check holds the next promotion.** When the latest report of a
+check of the ticket is `fail`, each promotion and release of the ticket
+waits. A check with a `sha` holds only the promotion of that commit. A check
+with no `sha` holds each promotion of the ticket. To let the promotion go,
+report the same check again with `pass` or `warn`: a later report of the same
+name replaces the earlier one. A check with a `sha` also stops holding when
+the candidate of the promotion is a different commit.
+
+**A check that fails after the deploy.** When a check with the
+`environment` of a stage that promotes fails after Imbi shipped the
+promotion of the ticket to that environment, the stage says what Imbi does
+(**When a check fails**, `on_failed_check`):
+
+| Value | What Imbi does |
+|---|---|
+| `hold` (default) | It holds the next promotion only |
+| `rollback` | It also rolls back the deploy to the last healthy release, with the code of the `rollback` step, as `imbi-workflows`. Imbi rolls back a deployment one time |
+
+With both values, the ticket goes back to the build stage, the last stage
+before the stage that promotes whose exit is `finished`, or else the first
+stage. The holder of that stage gets the ticket with a note that names each
+failed check, with its value, baseline, and source. Imbi does this one time
+for each promotion. When one failed check is about the promotions of more
+than one project of the ticket, the ticket goes back one time, and with
+`rollback` Imbi rolls back each of those deploys.
+
+After three such send-backs from one stage, Imbi does not send the ticket
+back again. The owner gets the ticket as **Needs review**, with a note that
+says why, and decides. This is the same limit as for the noes of an agent at
+a gate.
+
+A ticket that the deploy closed, because the stage that promotes is the
+last stage, stays watched for 24 hours after it closed
+(`initiative_promote.WATCH_CLOSED`). When a check fails in that time, Imbi
+opens the ticket again, to its owner, and then sends it back as above. The
+rules of a reopen apply: a ticket of a swarm run does not open again, and
+while a reopen is refused for a short time, for example while a runner
+holds its chain, Imbi tries again at the next round.
+
+###### Wire a health watch
+
+1. Open the workflow that watches the health of a deploy, for example
+   **Deploy health watch**.
+2. After the step that gives the verdict, add a **Report check** step
+   (`report_check`). Set `ticket` to the ticket of the deployment, for
+   example `{{ trigger.task_id }}`, `name` to the name of the check,
+   `verdict` to the verdict of the watch, and `sha` and `environment` to
+   the commit and the environment of the deployment. Give `value`,
+   `baseline`, and `source` so that the note tells the builder what failed.
+3. Give the service account of the workflow `ticket:check`.
+4. In the process of the initiative, on the stage that promotes to that
+   environment, set **When a check fails** to **Hold the next promotion** or
+   **Roll back the deploy**.
 
 #### A gate stops the deployment
 
