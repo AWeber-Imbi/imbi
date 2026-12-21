@@ -215,6 +215,14 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     new release: an older imbi-workflows ships a rollback as a promotion
     of the same commit. See
     [Signals and checks](../admin/tickets.md#signals-and-checks).
+19. The PM agent can assign and hand off tickets of an initiative with
+    `change_ticket`, and state a conflict between two initiatives. Its wake
+    gives the actual and due shares and the ticket that blocks the most
+    others. Deploy imbi-api before imbi-pm: an older imbi-api refuses the
+    new action, and records why. `imbi-api setup-prompts` does not change
+    the `imbi-pm/plan` prompt that exists. Add a version from
+    `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
+    the prompt CMS, or the model does not know the new actions.
 
 ## 2.87.0
 

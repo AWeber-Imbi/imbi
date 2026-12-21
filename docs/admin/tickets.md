@@ -1094,7 +1094,11 @@ itself.
   and gets the oldest due wake, with the reasons, the guidance, the
   notes, the documents, and at most 100 open tickets. A document that a
   `document.changed` reason names also has its text, cut to 8,000
-  characters. With no due wake, once in 24 hours, it gets the daily pass: all
+  characters. A wake also gives the level and target date, the actual
+  and due share of the initiative in each pool over 7 days, the open
+  ticket that the most open tickets wait on and who holds it, and the
+  other active initiatives with the people who hold their open tickets.
+  With no due wake, once in 24 hours, it gets the daily pass: all
   the active initiatives. It then calls
   `POST /organizations/{org}/pm-agent/claims/{id}/done`. Changes after the
   claim stay for the next wake. A claim that is not done in 10 minutes
@@ -1127,12 +1131,26 @@ itself.
       agent claims it. While the initiative waits, Imbi refuses a change
       to an agent assignee, as for `create_ticket`. An analysis ticket
       does not go to a person.
+
+      A new assignee in `change_ticket` assigns a ticket with no assignee
+      (PRD G2) or hands it off (PRD G1), with the rules of the hand-off
+      route. The reason is the note of the hand-off: the person reads it
+      in To do. An agent ticket does not go to another agent. When a
+      person takes an unassigned ticket after the PM agent read it, the
+      action fails and the person keeps the ticket. The spending cap and
+      a wait on another initiative stop agent work. At an open gate, the
+      action fails unless the new assignee is the approver.
     - `close_ticket`: close a person ticket as `superseded`, with the
       reason as its note. An agent ticket gets a cancel.
     - `rank_ticket`: put a ticket right after another ticket (`after`),
       or first. Imbi does not move a ticket that a person placed: the
       action fails, with the reason. A person's place holds until a
       person changes it.
+    - `state_conflict`: this initiative and another active initiative
+      (`other`) need the same person or project (`need`). The action names
+      the initiative that goes `first` and the `effect` on each target
+      date. Imbi records a `conflict.stated` event on both initiatives.
+      The order of work does not change: levels and shares make it.
     - `recommend_level`: Imbi never applies it. It stays in the log as
       `recommended`, for a person to read (PRD H1).
 
