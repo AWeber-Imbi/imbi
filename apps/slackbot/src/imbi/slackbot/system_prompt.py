@@ -58,6 +58,7 @@ def _variables(
         'admin_flag': '  [Admin]' if user.is_admin else '',
         'tools_section': tools_section,
         'links_section': links_section,
+        'initiatives_section': system.INITIATIVES_SECTION,
     }
 
 

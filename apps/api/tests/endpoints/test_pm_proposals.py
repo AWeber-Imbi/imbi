@@ -3,8 +3,10 @@ Postgres that ``root:services`` boots."""
 
 import typing
 import uuid
+from unittest import mock
 
 from apps.api.tests.endpoints import test_pm_agent
+from imbi.api import models
 from imbi.api.auth import permissions
 
 Row = dict[str, typing.Any]
@@ -179,6 +181,44 @@ class ApplyTests(PMProposalTestCase):
         self.assertIn('pm_agent', [t['origin']['kind'] for t in listed])
         hidden = await self.get(analysis['ticket'])
         self.assertEqual(hidden['origin']['kind'], 'pm_analysis')
+
+    async def test_a_question_for_a_person_is_in_their_to_do(self) -> None:
+        # The PM agent asks a person with a ticket that is assigned to
+        # them. Only the work that needs the answer waits (PRD I3).
+        proposal = await self.propose(
+            _ticket(
+                title='Which region first?',
+                description='Tell us which region gets the index first.',
+                assignee=self.member,
+            ),
+            _ticket(prerequisites='#1'),
+            _ticket(title='Add the docs'),
+        )
+        states = [(a['state'], a['reason']) for a in proposal['actions']]
+        self.assertEqual([s for s, _ in states], ['applied'] * 3, states)
+        question, work, other = (a['ticket'] for a in proposal['actions'])
+        self.assertFalse((await self.ticket_row(question))['hidden'])
+
+        async def todo() -> dict[str, typing.Any]:
+            response = await self.client.get(self.url('todo'))
+            self.assertEqual(response.status_code, 200, response.text)
+            return {t['short_id']: t for t in response.json()['tickets']}
+
+        # The owner (who made the initiative) does not answer it.
+        self.assertNotIn(question, await todo())
+        person = models.User(
+            id=self.member, email=self.member, display_name='Member'
+        )
+        with mock.patch.object(self, 'user', person):
+            found = await todo()
+        self.assertEqual(found[question]['stage'], 'answer')
+        self.assertEqual(found[question]['dependents'], 1)
+        self.assertNotIn(work, found)
+        for short_id, requires in ((work, [question]), (other, [])):
+            relations = await self.get(f'{short_id}/relations')
+            self.assertEqual(
+                [t['short_id'] for t in relations['requires']], requires
+            )
 
     async def test_the_same_spec_version_makes_one_ticket(self) -> None:
         basis = {'document': 'doc-1', 'version': 2, 'part': 'Part 3'}

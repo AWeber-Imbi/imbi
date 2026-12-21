@@ -231,6 +231,36 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     prompt into it. See
     [Targets of an initiative](../admin/tickets.md#targets-of-an-initiative).
 
+21. The packaged prompts of the assistant and the Slack bot now tell the
+    model to answer questions about initiatives, the order of work, and
+    the log with the read tools of initiatives. Both prompts get that
+    section from the new variable `initiatives_section`. `setup-prompts`
+    does not change a prompt that is already in the CMS. To get the new
+    text, do these steps for each prompt below. If
+    `IMBI_ASSISTANT_PROMPT_REF` or `IMBI_SLACKBOT_PROMPT_REF` names
+    another prompt, do them for that prompt.
+    1. Open the prompt on **Settings > System > Default prompts**.
+    2. Make a new version that declares the variable
+       `initiatives_section`, contains `{{ initiatives_section }}`, and
+       has the **Initiatives** line of **Imbi Domains**.
+    3. Move the label that the service renders to the new version. A
+       new version does not move the label. The label is the one in
+       the reference, or the default label of the prompt when the
+       reference has none or names a label that the prompt does not
+       have. Do not pin a version number, such as
+       `imbi-assistant/system@1`: an organization override of the
+       prompt has its own version numbers. Use a label, and move it
+       on each prompt and override that you update.
+    4. If `IMBI_ASSISTANT_SYSTEM_PROMPT` or `IMBI_SLACKBOT_SYSTEM_PROMPT`
+       is set, it replaces the CMS prompt. Add the same text to it, or
+       remove it.
+
+    The prompts:
+    - `imbi-assistant/system`, from
+      `libraries/common/src/imbi/common/prompts/defaults/imbi-assistant-system.md`
+    - `imbi-slackbot/system`, from
+      `libraries/common/src/imbi/common/prompts/defaults/imbi-slackbot-system.md`
+
 22. Agent requests on tickets of an initiative can follow its approval
     setting (PRD H10). At the first start, Imbi adds the columns
     `answerer_kind` and `answerer` to `tickets.requests`, with the index

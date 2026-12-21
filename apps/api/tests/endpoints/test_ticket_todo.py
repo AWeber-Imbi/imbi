@@ -89,6 +89,8 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
         self.assertEqual(rows['T-2'], [PR_URL, other])
 
     async def test_each_stage(self) -> None:
+        # The level factors show only with initiative:read.
+        self.permissions |= {'initiative:read'}
         await self.create_task()  # T-1: answer
         await self.store.open_request(
             self.org,

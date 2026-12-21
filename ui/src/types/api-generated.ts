@@ -7953,7 +7953,8 @@ export interface paths {
          *     when none did). ``targets`` are the targets of the
          *     organization, in hours, with the factors of the initiative levels
          *     (``by_level``); ``target_hours`` of a ticket has its factor. A
-         *     caller that is not a person has none.
+         *     caller that is not a person has none. A caller without
+         *     ``initiative:read`` gets no ``by_level``, and targets with no factor.
          *
          *     Raises:
          *         403: The caller is not a member of the org.
@@ -8412,7 +8413,9 @@ export interface paths {
          *     To read new events, give the ``seq`` of the last event that you
          *     have as ``after_seq``. The events of an archived task come from
          *     ClickHouse, in the same shape. The service account of the task's
-         *     agent can read the events of its own task.
+         *     agent can read the events of its own task. A caller without
+         *     ``initiative:read`` gets the events of the initiative and its
+         *     stages with an empty payload.
          */
         get: operations["list_ticket_events_api_organizations__org_slug__tickets__short_id__events_get"];
         put?: never;
@@ -9162,9 +9165,11 @@ export interface paths {
          * Get Ticket Place
          * @description Explain the place of a ticket in the order of work: its place in
          *     the pool and in its initiative, the due and the actual share of the
-         *     initiative, what the ticket waits on, and who placed it.
+         *     initiative, what the ticket waits on, and who placed it. The caller
+         *     also needs ``initiative:read``: the answer is about the initiative.
          *
          *     Raises:
+         *         403: The caller has no ``initiative:read``.
          *         404: No such ticket.
          *         409: ``not_in_backlog``: the ticket started or is closed.
          */
@@ -32531,9 +32536,33 @@ export interface components {
         };
         /** TodoResponse */
         TodoResponse: {
-            targets: components["schemas"]["StageTargets"];
+            targets: components["schemas"]["TodoTargets"];
             /** Tickets */
             tickets: components["schemas"]["TodoTicket"][];
+        };
+        /** TodoTargets */
+        TodoTargets: {
+            /**
+             * Answer
+             * @default 4
+             */
+            answer: number;
+            /**
+             * Review
+             * @default 24
+             */
+            review: number;
+            /**
+             * Ship
+             * @default 24
+             */
+            ship: number;
+            /**
+             * Go No Go
+             * @default 168
+             */
+            go_no_go: number;
+            by_level?: components["schemas"]["TargetFactors"] | null;
         };
         /** TodoTicket */
         TodoTicket: {
