@@ -68,6 +68,9 @@ class DeployApproval(pydantic.BaseModel):
     approved_by: str
     reason: str | None
     override: bool
+    #: Whether the deploy gate counts the approval now. The approval
+    #: that :func:`approve` returns always counts.
+    counts: bool = True
 
 
 class Team(typing.NamedTuple):
@@ -260,21 +263,60 @@ async def _counting(
 
 
 async def approvals(
-    db: graph.Graph, project_id: str, environment: str | None = None
+    db: graph.Graph,
+    org_slug: str,
+    project_id: str,
+    environment: str | None = None,
 ) -> list[DeployApproval]:
-    """The newest approvals of the project, at most 100."""
+    """The newest approvals of the project, at most 100, each with
+    whether the deploy gate counts it now."""
     async with (
         db.pool.connection() as conn,
-        conn.cursor(row_factory=rows.class_row(DeployApproval)) as cursor,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            'SELECT environment, sha, team, approved_by, reason, override'
-            ' FROM tickets.deploy_approvals WHERE project_id = %s'
+            'SELECT environment, sha, team, approved_by, reason, override,'
+            ' created_at FROM tickets.deploy_approvals WHERE project_id = %s'
             ' AND (%s::text IS NULL OR environment = %s)'
             ' ORDER BY created_at DESC LIMIT 100',
             (project_id, environment, environment),
         )
-        return await cursor.fetchall()
+        found = await cursor.fetchall()
+    counting: set[int] = set()
+    for env in {row['environment'] for row in found}:
+        team = await team_of(db, org_slug, env)
+        if team is not None:
+            mine = [r for r in found if r['environment'] == env]
+            counting |= {
+                id(r) for r in await _counting_for(db, org_slug, team, mine)
+            }
+    return [
+        DeployApproval(
+            **{k: v for k, v in row.items() if k != 'created_at'},
+            counts=id(row) in counting,
+        )
+        for row in found
+    ]
+
+
+async def _counting_for(
+    db: graph.Graph,
+    org_slug: str,
+    team: Team,
+    found: list[dict[str, typing.Any]],
+) -> list[dict[str, typing.Any]]:
+    """The approvals of ``found`` that count for the environment of
+    ``team``: only approvals of that team since it was set."""
+    return await _counting(
+        db,
+        org_slug,
+        team.slug,
+        [
+            row
+            for row in found
+            if row['team'] == team.slug and row['created_at'] >= team.since
+        ],
+    )
 
 
 async def _approved(
@@ -292,7 +334,7 @@ async def _approved(
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            'SELECT sha, approved_by, override, created_at'
+            'SELECT sha, team, approved_by, override, created_at'
             ' FROM tickets.deploy_approvals'
             ' WHERE project_id = %s AND environment = %s AND team = %s'
             ' AND sha = ANY(%s) AND created_at >= %s',
@@ -300,7 +342,7 @@ async def _approved(
         )
         found = await cursor.fetchall()
     return {
-        row['sha'] for row in await _counting(db, org_slug, team.slug, found)
+        row['sha'] for row in await _counting_for(db, org_slug, team, found)
     }
 
 

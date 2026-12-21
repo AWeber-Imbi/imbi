@@ -31,8 +31,13 @@ async def list_deploy_approvals(
     ],
     environment: str | None = None,
 ) -> list[deploy_approvals.DeployApproval]:
-    """Return the newest approvals of deploys of the project."""
-    return await deploy_approvals.approvals(db, project_id, environment)
+    """Return the newest approvals of deploys of the project. ``counts``
+    tells whether the deploy gate counts the approval now: an approval
+    stops counting when its approver leaves the Approval Team or is
+    deleted, or when the Approval Team of the environment changes."""
+    return await deploy_approvals.approvals(
+        db, org_slug, project_id, environment
+    )
 
 
 @deploy_approvals_router.post('/deploy-approvals', status_code=201)

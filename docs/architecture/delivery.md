@@ -121,7 +121,8 @@ The approval applies to all work, also a deploy with no ticket.
 
 - `POST /organizations/{org}/projects/{id}/deploy-approvals` with
   `environment`, `committish` and an optional `reason` approves a
-  commit. `GET` lists the approvals of the project.
+  commit. `GET` lists the approvals of the project. Each approval has
+  `counts`: whether the deploy gate counts it now, by the rules below.
 - A member of the team approves. Another person with
   `initiative:override` can approve with a reason; the row records
   `override`. An agent or a service account cannot approve.
