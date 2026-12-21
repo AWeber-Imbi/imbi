@@ -15,7 +15,6 @@ import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { sortHeader, useSort } from '@/components/ui/sortable'
-import { StatusBadge } from '@/components/ui/status-badge'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
@@ -31,6 +30,7 @@ import type {
   ServiceAccountCreate,
 } from '@/types'
 
+import { Badge } from '../ui/badge'
 import { UserIdentity } from '../ui/user-identity'
 import { AdminSection } from './AdminSection'
 import { ColumnPicker, useHiddenColumns } from './ColumnPicker'
@@ -228,13 +228,13 @@ export function ServiceAccountManagement() {
             {
               ...header('status', 'Status', facet('status', 'Status')),
               render: (account) => (
-                <StatusBadge
+                <Badge
                   className="gap-1.5"
-                  status={account.is_active ? 'success' : 'neutral'}
+                  variant={account.is_active ? 'success' : 'neutral'}
                 >
                   <Power className="size-3" />
                   {account.is_active ? 'Active' : 'Inactive'}
-                </StatusBadge>
+                </Badge>
               ),
             },
             {
