@@ -182,13 +182,22 @@ async def seed_internal_services(
 
     """
     env = os.environ if environ is None else environ
-    # Check every optional role and credential pair before any write. A
-    # failure after an earlier service got a generated credential would
-    # keep that credential but lose its secret, and a retry reports it
-    # unchanged.
+    # Check every account, role, and supplied credential before any
+    # write. A failure after an earlier service got a generated
+    # credential would keep that credential but lose its secret, and a
+    # retry reports it unchanged.
     skipped: set[str] = set()
     for service in INTERNAL_SERVICES:
-        await _refuse_org_account(db, service)
+        try:
+            await _refuse_org_account(db, service)
+        except SeedError as err:
+            # An optional service without a credential must not stop
+            # the others. Its account gets no role.
+            if not service.optional or env.get(service.secret_var):
+                raise
+            LOGGER.warning('Skipping service account: %s', err)
+            skipped.add(service.slug)
+            continue
         if service.optional and not await _role_exists(db, service):
             if env.get(service.secret_var):
                 # The deployment gives this key to its service. Skipped,
@@ -205,8 +214,8 @@ async def seed_internal_services(
                 service.role_slug,
             )
             skipped.add(service.slug)
-        elif service.credential == 'client_credential':
-            _refuse_half_credential(service, env)
+        else:
+            await _refuse_bad_credential(db, service, env)
     results: list[SeededService] = []
     for service in INTERNAL_SERVICES:
         if service.slug in skipped:
@@ -343,6 +352,29 @@ def _refuse_half_credential(
         )
 
 
+async def _refuse_bad_credential(
+    db: graph.Graph,
+    service: InternalService,
+    env: typing.Mapping[str, str],
+) -> None:
+    """Refuse a supplied credential that the write would refuse."""
+    supplied = env.get(service.secret_var)
+    if service.credential == 'api_key':
+        if supplied:
+            key_id, _secret = _supplied_api_key(service, supplied)
+            await _reject_foreign_owner(
+                db, 'APIKey', 'key_id', key_id, service.slug
+            )
+        return
+    _refuse_half_credential(service, env)
+    id_var = service.client_id_var
+    client_id = env.get(id_var) if id_var else None
+    if client_id:
+        await _reject_foreign_owner(
+            db, 'ClientCredential', 'client_id', client_id, service.slug
+        )
+
+
 async def _ensure_client_credential(
     db: graph.Graph,
     service: InternalService,
@@ -440,14 +472,7 @@ async def _ensure_api_key(
     """Ensure the account owns a usable ``APIKey``."""
     supplied = env.get(service.secret_var)
     if supplied:
-        parsed = _parse_api_key(supplied)
-        if parsed is None:
-            raise SeedError(
-                f'{service.secret_var} is not a valid Imbi API key: '
-                f'expected the ik_<id>_<secret> form issued by '
-                f'POST /service-accounts/{service.slug}/api-keys'
-            )
-        key_id, secret = parsed
+        key_id, secret = _supplied_api_key(service, supplied)
         await _write_api_key(db, service, key_id, secret)
         return 'supplied', {}
     if await _has_credential(db, service.slug, 'APIKey'):
@@ -456,6 +481,18 @@ async def _ensure_api_key(
     secret = secrets.token_urlsafe(32)
     await _write_api_key(db, service, key_id, secret)
     return 'generated', {service.secret_var: f'{key_id}_{secret}'}
+
+
+def _supplied_api_key(service: InternalService, value: str) -> tuple[str, str]:
+    """Parse the key that the environment gives for *service*."""
+    parsed = _parse_api_key(value)
+    if parsed is None:
+        raise SeedError(
+            f'{service.secret_var} is not a valid Imbi API key: '
+            f'expected the ik_<id>_<secret> form issued by '
+            f'POST /service-accounts/{service.slug}/api-keys'
+        )
+    return parsed
 
 
 def _parse_api_key(value: str) -> tuple[str, str] | None:

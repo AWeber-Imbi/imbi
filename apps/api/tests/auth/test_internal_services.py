@@ -230,6 +230,63 @@ class InternalServiceSeedTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(result.account_created for result in results))
         self.assertEqual(db.created, [])
 
+    async def test_taken_client_id_fails_before_any_write(self) -> None:
+        """No credential is generated when a later client id is taken."""
+        db = FakeGraph(
+            {
+                'MATCH (r:Role': [{'slug': 'role'}],
+                'RETURN s.slug AS owner': [{'owner': 'someone-else'}],
+            }
+        )
+
+        with self.assertRaises(internal_services.SeedError):
+            await internal_services.seed_internal_services(
+                db,
+                'aweber',
+                {
+                    'IMBI_PM_SA_CLIENT_ID': 'cc_taken',
+                    'IMBI_PM_SA_CLIENT_SECRET': 'shhh',
+                },
+            )
+
+        self.assertEqual(db.created, [])
+        self.assertEqual(db.issued('CREATE (n:'), [])
+
+    async def test_org_account_of_optional_service_is_skipped(self) -> None:
+        """An organization account at imbi-pm stops only imbi-pm."""
+
+        class OrgPmGraph(FakeGraph):
+            async def match(
+                self,
+                node_type: type,
+                params: dict[str, typing.Any] | None = None,
+                order_by: str | None = None,
+            ) -> list[object]:
+                if params == {'slug': 'imbi-pm'}:
+                    return [mock.Mock(org_id='org-1')]
+                return []
+
+        responses: dict[str, list[dict[str, object]]] = {
+            'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}],
+            'MATCH (r:Role': [{'slug': 'role'}],
+        }
+
+        with self.assertLogs(internal_services.LOGGER, 'WARNING'):
+            results = await internal_services.seed_internal_services(
+                OrgPmGraph(responses), 'aweber', {}
+            )
+
+        slugs = [result.service.slug for result in results]
+        self.assertIn('imbi-scheduler', slugs)
+        self.assertNotIn('imbi-pm', slugs)
+
+        with self.assertRaises(internal_services.SeedError):
+            await internal_services.seed_internal_services(
+                OrgPmGraph(responses),
+                'aweber',
+                {'IMBI_PM_SA_CLIENT_SECRET': 'shhh'},
+            )
+
     async def test_an_account_of_an_organization_is_refused(self) -> None:
         """An org admin's account with a service slug gets no role."""
         db = FakeGraph({'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}]})
