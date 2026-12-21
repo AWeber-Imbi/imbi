@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 
 import { Badge, type BadgeProps } from '@/components/ui/badge'
-import { STATUS_TEXT } from '@/lib/status-colors'
+import { STATUS_TEXT, STATUS_VARIANT } from '@/lib/status-colors'
 import { cn } from '@/lib/utils'
 
 /** The kind of a status. It sets the badge color and the icon. */
@@ -25,17 +25,14 @@ export type StatusKind =
   | 'success'
   | 'warning'
 
-const KINDS: Record<
-  StatusKind,
-  { icon: LucideIcon; variant: BadgeProps['variant'] }
-> = {
-  danger: { icon: CircleX, variant: 'danger' },
-  info: { icon: Info, variant: 'info' },
-  neutral: { icon: CircleMinus, variant: 'neutral' },
-  pending: { icon: Clock, variant: 'neutral' },
-  running: { icon: LoaderCircle, variant: 'info' },
-  success: { icon: CircleCheck, variant: 'success' },
-  warning: { icon: TriangleAlert, variant: 'warning' },
+const ICONS: Record<StatusKind, LucideIcon> = {
+  danger: CircleX,
+  info: Info,
+  neutral: CircleMinus,
+  pending: Clock,
+  running: LoaderCircle,
+  success: CircleCheck,
+  warning: TriangleAlert,
 }
 
 /** A Badge in the color of its status, with the status icon. */
@@ -48,7 +45,7 @@ export function StatusBadge({
   return (
     <Badge
       className={cn('gap-1', className)}
-      variant={KINDS[status].variant}
+      variant={STATUS_VARIANT[status]}
       {...props}
     >
       <StatusIcon status={status} />
@@ -88,7 +85,7 @@ export function StatusIcon({
   className?: string
   status: StatusKind
 }) {
-  const Icon = KINDS[status].icon
+  const Icon = ICONS[status]
   return (
     <Icon
       aria-hidden

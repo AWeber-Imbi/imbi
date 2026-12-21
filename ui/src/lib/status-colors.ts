@@ -1,3 +1,4 @@
+import { badgeText } from '@/components/ui/badge'
 import type { StatusKind } from '@/components/ui/status-badge'
 import type { DeploymentStatus } from '@/types'
 
@@ -31,13 +32,21 @@ export const DEPLOYMENT_STATUS: Record<
   success: { kind: 'success', label: 'Deployed' },
 }
 
-/** The text color of each status kind. */
-export const STATUS_TEXT: Record<StatusKind, string> = {
-  danger: 'text-danger',
-  info: 'text-info',
-  neutral: 'text-tertiary',
-  pending: 'text-tertiary',
-  running: 'text-info',
-  success: 'text-success',
-  warning: 'text-warning',
+/** The badge variant of each status kind. */
+export const STATUS_VARIANT: Record<StatusKind, keyof typeof badgeText> = {
+  danger: 'danger',
+  info: 'info',
+  neutral: 'neutral',
+  pending: 'neutral',
+  running: 'info',
+  success: 'success',
+  warning: 'warning',
 }
+
+/** The text color of each status kind: the text color of its badge. */
+export const STATUS_TEXT = Object.fromEntries(
+  Object.entries(STATUS_VARIANT).map(([kind, variant]) => [
+    kind,
+    badgeText[variant],
+  ]),
+) as Record<StatusKind, string>
