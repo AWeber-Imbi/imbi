@@ -3,6 +3,7 @@ initiative (plan slice 5.1), against the live Postgres that
 ``root:services`` boots."""
 
 import typing
+from unittest import mock
 
 from psycopg.types import json as pg_json
 
@@ -235,6 +236,23 @@ class ApproverTests(AgentRequestTestCase):
 
     async def test_an_agent_approver_answers(self) -> None:
         reviewer = await self.make_agent('reviewer')
+        # Each layer of the agent choice, so a failure names its layer.
+        self.assertIsNotNone(
+            await stage_agents.find(self.graph, self.org, reviewer)
+        )
+        made = await self.ticket(initiative='LEADS')
+        found = await self.store.get(self.org, made['short_id'])
+        assert found is not None
+        self.assertEqual(
+            await self.store.request_approver(found, {'agent': reviewer}, {}),
+            tickets.HandOff(
+                'agent',
+                agent_id=reviewer,
+                agent_version=3,
+                prompt_version=7,
+                service_account_id=mock.ANY,
+            ),
+        )
         await self.approval(agent=reviewer)
         _, request = await self.ask('approval')
         self.assertEqual(request['answerer'], ('agent', reviewer))
