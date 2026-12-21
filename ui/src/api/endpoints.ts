@@ -231,6 +231,7 @@ import type {
   TeamCreate,
   TeamKey,
   TeamMember,
+  TeamReviewQueue,
   Ticket,
   TicketAttachment,
   TicketCounts,
@@ -2320,6 +2321,30 @@ export const setTeamKey = (
   teamSlug: string,
   key: null | string,
 ) => apiClient.put<TeamKey>(teamKeyPath(orgSlug, teamSlug), { key })
+
+// The review limit of a team (PRD G7). `null`: no limit.
+const teamReviewLimitPath = (orgSlug: string, teamSlug: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/teams/${encodeURIComponent(teamSlug)}/review-limit`
+
+export const getTeamReviewLimit = (
+  orgSlug: string,
+  teamSlug: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<TeamReviewQueue>(
+    teamReviewLimitPath(orgSlug, teamSlug),
+    undefined,
+    signal,
+  )
+
+export const setTeamReviewLimit = (
+  orgSlug: string,
+  teamSlug: string,
+  review_limit: null | number,
+) =>
+  apiClient.put<TeamReviewQueue>(teamReviewLimitPath(orgSlug, teamSlug), {
+    review_limit,
+  })
 
 // Prompt CMS. A prompt is addressed by `namespace/slug`; versions are
 // immutable, and labels are movable pointers to one version.

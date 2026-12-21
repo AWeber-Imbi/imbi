@@ -31,6 +31,7 @@ from psycopg.types import json as pg_json
 
 from imbi.api import initiatives, pm_claims, teams, tickets
 from imbi.api.endpoints import tickets as tickets_api
+from imbi.api.preferences import availability
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, relational
 
@@ -287,11 +288,13 @@ def _refusal(
     initiative: Row,
     named: dict[str, Row],
     others: dict[str, Row],
+    off: dict[str, str],
 ) -> str | None:
     """Why Imbi refuses the parsed action, or None. ``named`` maps the
     short ids of the tickets of the initiative that the actions name to
-    their rows, and ``others`` the keys of the other active initiatives
-    that they name to their rows. A new ticket that is not refused takes
+    their rows, ``others`` the keys of the other active initiatives
+    that they name to their rows, and ``off`` the people who are off
+    (:func:`_off`). A new ticket that is not refused takes
     one place of ``initiative['room']``, so the next one sees the
     limit."""
     if isinstance(new, LevelRecommendation):
@@ -324,6 +327,8 @@ def _refusal(
     )
     if analysis and '@' in assignee:
         return 'An analysis ticket goes to an agent'
+    if until := off.get(assignee.lower()):
+        return f'{assignee} is off until {until}'
     if analysis and _split(getattr(new, 'projects', '')):
         # It skips the process, so it has no gates. With no projects,
         # the runner clones no repository and the agent gets no grant
@@ -389,6 +394,20 @@ async def _initiative(
             (initiatives.DEFAULT_TICKET_LIMIT, org_id, initiative_id),
         )
         return await cursor.fetchone()
+
+
+async def _off(conn: Conn, actions: list[Action]) -> dict[str, str]:
+    """The people that ``actions`` give a ticket to who are off now
+    (PRD G3), with the last day off, by lower-case email."""
+    found = await availability.of(
+        conn,
+        [
+            assignee
+            for action in actions
+            if '@' in (assignee := getattr(action, 'assignee', None) or '')
+        ],
+    )
+    return {e: a['off_until'] for e, a in found.items() if a['off_until']}
 
 
 async def _conflicting(
@@ -492,6 +511,7 @@ async def record(
         others = await _conflicting(
             conn, org_id, initiative, [n for n, _ in parsed if n]
         )
+        off = await _off(conn, [n for n, _ in parsed if n])
         checked = [
             {
                 'action': action,
@@ -503,7 +523,7 @@ async def record(
             for reason in [
                 why
                 if new is None or initiative is None
-                else _refusal(new, initiative, named, others)
+                else _refusal(new, initiative, named, others, off)
             ]
         ]
         pending = any(item['state'] == 'pending' for item in checked)
@@ -647,8 +667,9 @@ async def apply(
     }
     async with db.pool.connection() as conn:
         initiative = await _initiative(conn, org_id, proposal['initiative_id'])
-    if initiative is None:  # pragma: no cover - the rows go with it
-        return proposal
+        if initiative is None:  # pragma: no cover - the rows go with it
+            return proposal
+        off = await _off(conn, list(pending.values()))
     made: dict[int, str] = {}
     for index, action in pending.items():
         item = actions[index]
@@ -679,7 +700,7 @@ async def apply(
             named = await _in_initiative(
                 conn, org_id, proposal['initiative_id'], _tickets_named(action)
             )
-        if reason := _refusal(action, initiative, named, {}):
+        if reason := _refusal(action, initiative, named, {}, off):
             item.update(state='refused', reason=reason)
         else:
             try:

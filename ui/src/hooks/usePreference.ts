@@ -10,7 +10,7 @@ import { storage } from '@/lib/storage'
 import { useAuthStore } from '@/stores/authStore'
 
 /** The preference namespaces of the web UI (see imbi-api `preferences`). */
-export type PreferenceNamespace = 'shortcuts' | 'ui'
+export type PreferenceNamespace = 'availability' | 'shortcuts' | 'ui'
 
 interface Stored {
   value: unknown

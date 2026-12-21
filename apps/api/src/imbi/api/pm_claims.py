@@ -15,6 +15,7 @@ import psycopg
 from psycopg import rows
 
 from imbi.api import agent_refs, initiatives, pm_digest
+from imbi.api.preferences import availability
 from imbi.api.tickets import numbers, wakes
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph
@@ -46,7 +47,7 @@ _CLAIM_WAKE: typing.LiteralString = (
     ' AND (x.claimed_at IS NULL OR x.claimed_at <= now() - %(timeout)s)'
     ' ORDER BY x.due_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED)'
     ' RETURNING w.claim, w.claimed, i.id, i.key, i.name, i.guidance,'
-    ' i.notes, i.level, i.target_date'
+    ' i.notes, i.level, i.target_date, i.roles, i.assignees'
 )
 
 _CLAIM_PASS: typing.LiteralString = (
@@ -225,7 +226,16 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
         pools = await numbers.pool_shares(
             conn, org_id, initiative_id, pm_digest.DAYS
         )
-    holders = [*open_tickets, *([blocks_most] if blocks_most else [])]
+        holders = [*open_tickets, *([blocks_most] if blocks_most else [])]
+        people = await availability.of(
+            conn,
+            [
+                *wake['roles'].values(),
+                *wake['assignees'].get('people', []),
+                *(r['assignee'] for r in holders if not r['agent_id']),
+                *(p for other in others for p in other['people']),
+            ],
+        )
     name_agents(
         holders,
         await agent_refs.slugs_by_id(
@@ -246,6 +256,7 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
                 for p in pools
             ],
             'blocks_most': blocks_most,
+            'people': people,
         },
         'reasons': wake['claimed'],
         'initiatives': others,

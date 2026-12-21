@@ -16,7 +16,7 @@ from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import props_template, set_clause
 from imbi.api.relationships import relationship_link
-from imbi.api.tickets import prefixes
+from imbi.api.tickets import prefixes, reviews
 from imbi.common import blueprints, graph, models, relational
 from imbi.common import patch as json_patch
 
@@ -554,6 +554,8 @@ async def delete_team(
     with contextlib.suppress(prefixes.KeyLocked):
         async with db.pool.connection() as conn, conn.transaction():
             await prefixes.claim(conn, org_id, None, team_id=team_id)
+    async with db.pool.connection() as conn:
+        await reviews.delete(conn, org_id, team_id)
 
 
 class TeamKeySet(pydantic.BaseModel):
@@ -633,6 +635,73 @@ async def set_team_key(
             await relational.lock_organization_shared(conn, org_id)
             await prefixes.claim(conn, org_id, data.key, team_id=team_id)
             return await prefixes.of_team(conn, org_id, team_id)
+
+
+class TeamReviewLimit(pydantic.BaseModel):
+    """The review limit of a team (PRD G7)."""
+
+    review_limit: int | None = pydantic.Field(
+        ge=0,
+        le=1000,
+        description='When this many tickets of the team wait for a review, '
+        'new agent work of the team waits. ``null``: no limit.',
+    )
+
+
+class TeamReviewQueue(TeamReviewLimit):
+    waiting: int = pydantic.Field(
+        description='The tickets of the team that wait for a review now.'
+    )
+
+
+@teams_router.get('/{slug}/review-limit')
+async def get_team_review_limit(
+    org_id: organizations.MemberOrgId,
+    slug: str,
+    db: graph.Pool,
+    _: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('team:read')),
+    ],
+) -> TeamReviewQueue:
+    """Return the review limit of a team, and its review queue now.
+
+    Raises:
+        404: No such team.
+
+    """
+    team_id = await _team_id(db, org_id, slug)
+    async with db.pool.connection() as conn:
+        return TeamReviewQueue.model_validate(
+            await reviews.read(conn, org_id, team_id)
+        )
+
+
+@teams_router.put('/{slug}/review-limit')
+async def set_team_review_limit(
+    org_id: organizations.MemberOrgId,
+    slug: str,
+    data: TeamReviewLimit,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('team:update')),
+    ],
+) -> TeamReviewQueue:
+    """Set the review limit of a team. New agent work of the team waits
+    while its review queue is full; work that started goes on.
+
+    Raises:
+        404: No such team.
+
+    """
+    team_id = await _team_id(db, org_id, slug)
+    async with db.pool.connection() as conn:
+        return TeamReviewQueue.model_validate(
+            await reviews.write(
+                conn, org_id, team_id, data.review_limit, auth.principal_name
+            )
+        )
 
 
 @teams_router.get('/{slug}/members', name='list_team_members')

@@ -207,6 +207,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/teams/{slug}',
         'GET /organizations/{org_slug}/teams/{slug}/default-ai-model',
         'GET /organizations/{org_slug}/teams/{slug}/key',
+        'GET /organizations/{org_slug}/teams/{slug}/review-limit',
         'GET /organizations/{org_slug}/teams/{slug}/members',
         'GET /organizations/{org_slug}/users/{email}/documents/',
         'GET /organizations/{org_slug}/webhooks/',
@@ -450,6 +451,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/teams/',
         'POST /organizations/{org_slug}/teams/{slug}/members',
         'PUT /organizations/{org_slug}/teams/{slug}/key',
+        'PUT /organizations/{org_slug}/teams/{slug}/review-limit',
         # Workflows: definitions, triggers, runs and their steps (an agent could schedule itself, send email, or post to Slack); validate stays
         'DELETE /organizations/{org_slug}/workflows/{slug}',
         'DELETE /organizations/{org_slug}/workflows/{slug}/star',

@@ -41,7 +41,11 @@ def _ticket(**fields: typing.Any) -> Row:
     } | fields
 
 
-def _refusal(action: Row, initiative: Row | None = None) -> str | None:
+def _refusal(
+    action: Row,
+    initiative: Row | None = None,
+    off: dict[str, str] | None = None,
+) -> str | None:
     initiative = initiative or _initiative()
     parsed, why = pm_proposals._parse(action, initiative)
     if parsed is None:
@@ -51,6 +55,7 @@ def _refusal(action: Row, initiative: Row | None = None) -> str | None:
         initiative,
         {'LEADS-1': _ticket()},
         {'SEARCH': {'id': 'i-2', 'key': 'SEARCH'}},
+        off or {},
     )
 
 

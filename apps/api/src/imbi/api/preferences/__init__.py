@@ -19,6 +19,7 @@ from psycopg import rows
 from psycopg.types import json as pg_json
 
 from imbi.common import relational
+from imbi.common.workflows.registry import schedule
 
 SCHEMA = 'preferences'
 SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
@@ -29,6 +30,7 @@ type Connection = psycopg.AsyncConnection[typing.Any]
 class Namespace(enum.StrEnum):
     """The preference namespaces. Each has a model of its value."""
 
+    availability = 'availability'
     slack_home = 'slack_home'
     shortcuts = 'shortcuts'
     ui = 'ui'
@@ -138,8 +140,51 @@ class ShortcutPreferences(pydantic.BaseModel):
     )
 
 
+#: The most periods of time off of one person.
+MAX_TIME_OFF = 50
+
+
+class TimeOff(pydantic.BaseModel):
+    """Days off, from ``start`` to ``end``, with both."""
+
+    start: datetime.date
+    end: datetime.date
+
+    @pydantic.model_validator(mode='after')
+    def _order(self) -> typing.Self:
+        if self.end < self.start:
+            raise ValueError('end must not be before start')
+        return self
+
+
+class AvailabilityPreferences(pydantic.BaseModel):
+    """The working hours and time off of one person (PRD G3). The PM
+    agent reads them. Agents work at all hours."""
+
+    timezone: typing.Annotated[
+        str, pydantic.AfterValidator(schedule.check_timezone)
+    ] = 'UTC'
+    #: The work days, 1 (Monday) to 7 (Sunday).
+    days: list[typing.Annotated[int, pydantic.Field(ge=1, le=7)]] = (
+        pydantic.Field(default_factory=lambda: [1, 2, 3, 4, 5], max_length=7)
+    )
+    start: datetime.time = datetime.time(9)
+    end: datetime.time = datetime.time(17)
+    time_off: list[TimeOff] = pydantic.Field(
+        default_factory=list, max_length=MAX_TIME_OFF
+    )
+
+    @pydantic.model_validator(mode='after')
+    def _hours(self) -> typing.Self:
+        if self.end <= self.start:
+            raise ValueError('end must be after start')
+        self.days = sorted(set(self.days))
+        return self
+
+
 #: The model of the value of each namespace.
 MODELS: dict[Namespace, type[pydantic.BaseModel]] = {
+    Namespace.availability: AvailabilityPreferences,
     Namespace.shortcuts: ShortcutPreferences,
     Namespace.slack_home: SlackHomePreferences,
     Namespace.ui: UiPreferences,
@@ -169,7 +214,7 @@ def normalize(
         pydantic.ValidationError: ``value`` is not valid.
 
     """
-    return MODELS[namespace].model_validate(value).model_dump()
+    return MODELS[namespace].model_validate(value).model_dump(mode='json')
 
 
 def lock_key(email: str) -> str:

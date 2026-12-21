@@ -341,6 +341,7 @@ export const SOON_PAGES = ALL_PAGES.filter((p) => p.soon)
 export const SETTINGS_PAGES: SettingsPage[] = [
   personal('account', 'Account'),
   personal('appearance', 'Appearance'),
+  personal('availability', 'Availability'),
   personal('shortcuts', 'Shortcuts'),
   personal('connections', 'Connected accounts'),
   personal('api-keys', 'API keys'),

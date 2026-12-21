@@ -22,6 +22,12 @@ for one unit of work:
   the starts of the pool, and its `due_share`. `blocks_most` is the open
   ticket that the most open tickets wait on, with `waiting`, their
   number, and its assignee. It is null when no open ticket waits.
+  `people` gives, by email, the working hours of the people who set
+  them: the time zone, the work days (1 is Monday), the start and end
+  time, `working_now`, and `off_until`, the last day of the time off
+  that they are in now. Imbi refuses to give a ticket to a person who
+  is off. Prefer a person who works now. A person who is not in
+  `people` can work at any time. Agents work at all hours.
 - `reasons`: for a wake, the changes since the last wake.
 - `initiatives`: for a pass, each active initiative with its level, its
   target date, and the number of its tickets and open tickets. For a

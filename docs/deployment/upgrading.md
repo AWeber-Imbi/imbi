@@ -223,6 +223,15 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     the `imbi-pm/plan` prompt that exists. Add a version from
     `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
     the prompt CMS, or the model does not know the new actions.
+20. At the first start, Imbi adds the table `tickets.team_review_limits`
+    and the index `tickets_team_status_idx` on `tickets.tickets`. On a
+    large tickets table, the index build blocks writes to tickets for a
+    short time. A team with no review limit works as before. A person
+    can now set working hours and time off, and the PM agent cannot give
+    a ticket to a person who is off. The wake of the PM agent gives
+    `people`. Add a version of the `imbi-pm/plan` prompt from
+    `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md`
+    in the prompt CMS. Deploy imbi-api before imbi-pm.
 
 ## 2.87.0
 

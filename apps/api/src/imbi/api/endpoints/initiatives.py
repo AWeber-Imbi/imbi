@@ -1363,6 +1363,22 @@ class PMBlocker(_PMTicketBase):
     )
 
 
+class PMPerson(pydantic.BaseModel):
+    """When a person works, from their preference (PRD G3)."""
+
+    timezone: str
+    days: list[int] = pydantic.Field(
+        description='The work days, 1 (Monday) to 7 (Sunday).'
+    )
+    start: str = pydantic.Field(description='HH:MM in their time zone.')
+    end: str = pydantic.Field(description='HH:MM in their time zone.')
+    off_until: datetime.date | None = pydantic.Field(
+        description='The last day of the time off that they are in now. '
+        'Imbi refuses to give them a ticket until then.'
+    )
+    working_now: bool
+
+
 class PMInitiative(pydantic.BaseModel):
     """The initiative of a wake."""
 
@@ -1388,6 +1404,12 @@ class PMInitiative(pydantic.BaseModel):
         default=None,
         description='The open ticket that the most open tickets wait on '
         '(PRD G6). None: no open ticket waits.',
+    )
+    people: dict[str, PMPerson] = pydantic.Field(
+        default_factory=dict[str, PMPerson],
+        description='By email: the people of the initiative, of its open '
+        'tickets, and of the other initiatives who set their working '
+        'hours. A person who is not here can be at work at any time.',
     )
 
 

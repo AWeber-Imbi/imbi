@@ -22,6 +22,7 @@ import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
+import { TIMEZONES } from '@/lib/timezones'
 import type {
   ExecutionPolicy,
   HttpMethod,
@@ -64,13 +65,6 @@ const NEW_JOB: ScheduledTaskCreate = {
   timezone: 'UTC',
   trigger: DEFAULT_TRIGGERS.cron,
 }
-
-const TIMEZONES = [
-  'UTC',
-  ...((
-    Intl as unknown as { supportedValuesOf?: (key: string) => string[] }
-  ).supportedValuesOf?.('timeZone') ?? []),
-]
 
 const SECONDS = { days: 86400, hours: 3600, minutes: 60, seconds: 1 }
 const CALENDAR_DAYS = { days: 1, weeks: 7 }

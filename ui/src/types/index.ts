@@ -1931,6 +1931,8 @@ export interface TeamMembership {
   team_slug: string
 }
 
+export type TeamReviewQueue = Schemas['TeamReviewQueue']
+
 // Tickets (ADR 0020, ADR 0028): the work of one agent, its event log, and the
 // requests that wait on a person.
 export type Ticket = Schemas['AgentTaskResponse']

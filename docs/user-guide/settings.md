@@ -27,6 +27,20 @@ The **Account** tab shows your **Display name** and **Email address**.
   `PATCH /users/me` with a JSON Patch on `/display_name`.
 - You cannot change your email address here.
 
+## Availability
+
+**Settings > Availability** (`/settings/personal/availability`) holds
+your working hours and your time off (PRD G3). Agents work at all hours.
+
+- **Time zone**, **Work days**, **Start**, and **End**: the PM agent
+  prefers a person who works now when it gives out a ticket.
+- **Time off**: days from a start to an end, both included. While you
+  are in time off, Imbi refuses each ticket that the PM agent gives you.
+  People can still hand off tickets to you.
+- If you never save this page, Imbi treats you as available at all
+  times.
+- The API is `GET` and `PUT /users/me/preferences/availability`.
+
 ## Connections
 
 A connection links your Imbi account to your account at an identity

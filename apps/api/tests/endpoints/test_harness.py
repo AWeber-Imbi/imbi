@@ -28,6 +28,7 @@ from imbi.api.harness import metrics as harness_metrics
 from imbi.api.harness import store as harness_store
 from imbi.api.harness import sweeper
 from imbi.api.secret_broker import store as secret_store
+from imbi.api.tickets import reviews
 from imbi.api.tickets import store as task_store
 from imbi.common import pauses, settings
 from imbi.common.llm import drivers
@@ -1296,6 +1297,56 @@ class QueueLimitTests(RunnerTestCase):
     async def test_a_pool_without_the_label_counts_nothing(self) -> None:
         pool = await self.make_pool(['gpu'], [self.org], 'gpu')
         self.assertEqual(await self.depth(pool), 0)
+
+
+class ReviewLimitTests(RunnerTestCase):
+    """With a full review queue, new agent work of the team waits
+    (PRD G7)."""
+
+    agent_settings = QueueLimitTests.agent_settings
+    depth = QueueLimitTests.depth
+
+    async def set_limit(self, limit: int | None) -> dict[str, typing.Any]:
+        async with self.pool.connection() as conn:
+            return await reviews.write(
+                conn, self.org, self.team_id, limit, self.email
+            )
+
+    async def test_new_work_waits_in_its_place(self) -> None:
+        self.addAsyncCleanup(self.set_limit, None)
+        self.act_as_user()
+        await self.create_task()
+        self.act_as(self.account)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET team_id = %s'
+                ' WHERE organization_id = %s',
+                (self.team_id, self.org),
+            )
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'needs_review'"
+                " WHERE organization_id = %s AND short_id = 'T-2'",
+                (self.org,),
+            )
+        state = await self.set_limit(1)
+        self.assertEqual(state, {'review_limit': 1, 'waiting': 1})
+        self.assertEqual(await self.depth(), 0)
+        self.assertIsNone(await self.claim(await self.register()))
+        # It waits; it is not refused.
+        self.assertEqual((await self.task_row())['status'], 'queued')
+        # A ticket of another team does not wait.
+        self.act_as_user()
+        await self.create_task()
+        self.act_as(self.account)
+        self.assertEqual(await self.depth(), 1)
+        claim = await self.claim(await self.register())
+        assert claim is not None
+        self.assertEqual(claim['task']['short_id'], 'T-3')
+        # Room in the queue: the work goes on, in its place.
+        await self.set_limit(2)
+        claim = await self.claim(await self.register())
+        assert claim is not None
+        self.assertEqual(claim['task']['short_id'], 'T-1')
 
 
 class ExclusivePoolTests(RunnerTestCase):
