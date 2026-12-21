@@ -1,3 +1,5 @@
+import type { HTMLAttributes } from 'react'
+
 import {
   CircleCheck,
   CircleMinus,
@@ -35,26 +37,40 @@ const KINDS: Record<
   warning: { icon: TriangleAlert, variant: 'warning' },
 }
 
-/**
- * A Badge in the color of its status, with the status icon. `variant`
- * keeps a badge color that differs from the color of the status.
- */
+/** A Badge in the color of its status, with the status icon. */
 export function StatusBadge({
   children,
   className,
   status,
-  variant,
   ...props
-}: BadgeProps & { status: StatusKind }) {
+}: Omit<BadgeProps, 'variant'> & { status: StatusKind }) {
   return (
     <Badge
       className={cn('gap-1', className)}
-      variant={variant ?? KINDS[status].variant}
+      variant={KINDS[status].variant}
       {...props}
     >
       <StatusIcon status={status} />
       {children}
     </Badge>
+  )
+}
+
+/**
+ * A color-only status marker (`className` sets its shape and color), and the
+ * status icon that replaces it in a color vision mode. The `status-dot` rule
+ * in index.css hides the marker in those modes.
+ */
+export function StatusDot({
+  className,
+  status,
+  ...props
+}: HTMLAttributes<HTMLSpanElement> & { status: StatusKind }) {
+  return (
+    <>
+      <span className={cn('status-dot', className)} {...props} />
+      <StatusIcon status={status} />
+    </>
   )
 }
 

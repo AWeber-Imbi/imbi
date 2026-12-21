@@ -9,7 +9,7 @@ import { EntityIcon } from '@/components/ui/entity-icon'
 import { ItemGroup } from '@/components/ui/item'
 import { ListRow } from '@/components/ui/list'
 import { RelativeTime } from '@/components/ui/RelativeTime'
-import { StatusBadge, StatusIcon } from '@/components/ui/status-badge'
+import { StatusBadge, StatusDot } from '@/components/ui/status-badge'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { formatCount } from '@/lib/formatCount'
 import { plural } from '@/lib/plural'
@@ -130,14 +130,11 @@ export function TaskUnitRow({
                   label={`${item.short_id}: ${statusLabel(item)}`}
                 >
                   <span className="inline-flex">
-                    <span
-                      className={cn(
-                        'status-dot h-3 w-1.5 rounded-xs',
-                        barClass(item),
-                      )}
+                    <StatusDot
+                      className={cn('h-3 w-1.5 rounded-xs', barClass(item))}
                       data-bar={item.short_id}
+                      status={statusKind(item)}
                     />
-                    <StatusIcon status={statusKind(item)} />
                   </span>
                 </IconTooltip>
               ))}

@@ -1,6 +1,6 @@
 import {
   StatusBadge,
-  StatusIcon,
+  StatusDot,
   type StatusKind,
 } from '@/components/ui/status-badge'
 import { cn } from '@/lib/utils'
@@ -54,8 +54,10 @@ export function RecentRuns({ runs }: { runs: ScheduledRun[] }) {
             key={run.run_id}
             title={STATE_LABELS[state]}
           >
-            <span className="status-dot size-2 rounded-full bg-current" />
-            <StatusIcon status={KIND[state]} />
+            <StatusDot
+              className="size-2 rounded-full bg-current"
+              status={KIND[state]}
+            />
           </span>
         )
       })}

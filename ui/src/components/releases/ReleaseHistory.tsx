@@ -167,7 +167,6 @@ function BlockedNote({
             <StatusBadge className="mt-px shrink-0" status="danger">
               {typeLabel(blocker.type)}
             </StatusBadge>
-
             <span className="min-w-0 flex-1">
               {blocker.description}
               {blocker.created_by ? (

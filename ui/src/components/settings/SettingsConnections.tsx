@@ -12,12 +12,12 @@ import {
   refreshMyIdentity,
   startMyIdentity,
 } from '@/api/endpoints'
-import type { BadgeProps } from '@/components/ui/badge'
+import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Sk } from '@/components/ui/skeleton'
-import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
+import { StatusIcon, type StatusKind } from '@/components/ui/status-badge'
 import {
   Table,
   TableBody,
@@ -415,9 +415,10 @@ export function SettingsConnections() {
                       <ProviderCell integration={integration} plugin={plugin} />
                     </TableCell>
                     <TableCell>
-                      <StatusBadge status={badge.kind} variant={badge.variant}>
+                      <Badge className="gap-1" variant={badge.variant}>
+                        <StatusIcon status={badge.kind} />
                         {STATUS_LABEL[status]}
-                      </StatusBadge>
+                      </Badge>
                     </TableCell>
                     <TableCell className="text-secondary text-sm">
                       {formatDateTime(connection?.last_used_at ?? null)}
