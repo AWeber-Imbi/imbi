@@ -197,6 +197,39 @@ class TicketInitiativeTests(TicketInitiativeTestCase):
             )
             self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_no_initiative_without_the_read(self) -> None:
+        # A role with ticket:read and no initiative:read sees the ticket,
+        # but nothing about its initiative (PRD I2).
+        made = await self.ticket(
+            initiative='LEADS',
+            assignee_kind='person',
+            assignee=self.email,
+            agent_slug=None,
+        )
+        short_id = made['short_id']
+
+        async def initiatives() -> list[typing.Any]:
+            one = (await self.client.get(self.url(short_id))).json()
+            (listed,) = (await self.client.get(self.url())).json()
+            work = (await self.client.get(self.url('next'))).json()['ticket']
+            self.assertEqual(
+                [one['short_id'], listed['short_id'], work['short_id']],
+                [short_id] * 3,
+            )
+            return [t['initiative'] for t in (one, listed, work)]
+
+        found = await initiatives()
+        self.assertEqual([i['key'] for i in found], ['LEADS'] * 3)
+        place = await self.client.get(self.url(f'{short_id}/place'))
+        self.assertNotEqual(place.status_code, 403, place.text)
+        self.permissions = set(self.permissions) - {'initiative:read'}
+        self.assertEqual(await initiatives(), [None] * 3)
+        params = {'initiative': 'LEADS'}
+        for path in ('', 'counts', f'{short_id}/place'):
+            with self.subTest(path):
+                response = await self.client.get(self.url(path), params=params)
+                self.assertEqual(response.status_code, 403, response.text)
+
     async def test_manage_is_necessary(self) -> None:
         made = await self.ticket()
         self.permissions -= {'ticket:manage'}

@@ -67,6 +67,35 @@ class DefaultPrompt:
         return default_template(self.user_template)
 
 
+#: The part of the assistant and Slack bot prompts about initiatives
+#: (PRD I1). Both prompts get it as ``initiatives_section``.
+INITIATIVES_SECTION = """\
+## Initiatives and the Order of Work
+
+To answer questions about initiatives, such as why one is behind, what to
+do next, or what is blocked and on whom, use the read tools of the
+**Initiatives** group and the ticket tools:
+
+- **The initiatives:** list the initiatives, or get one by its key. An
+  initiative has its level, status, dates, roles, `health`, and counts of
+  tickets.
+- **The numbers:** get the numbers of an initiative (the share of the
+  starts in each pool, the tickets done, the cost, and the time in each
+  stage), and list the pool shares (how the starts of a pool split across
+  the initiatives).
+- **The order of work:** get the next work of the user, get the To do list
+  of the user, and get the place of a ticket (why a ticket is where it is,
+  and the tickets that it waits on). List the tickets with the
+  `initiative` filter to see the tickets of one initiative.
+- **The log:** list the events of an initiative (its changes), and list
+  its proposals (the decisions of the PM agent, with the reason of each
+  action).
+
+These tools run with the permissions of the user. If a tool returns `403`,
+tell the user that they cannot see initiatives, and give no data about
+the initiative from other tools."""
+
+
 ASSISTANT = DefaultPrompt(
     namespace='imbi-assistant',
     slug='system',
@@ -80,6 +109,7 @@ ASSISTANT = DefaultPrompt(
         'perms_section',
         'tools_section',
         'links_section',
+        'initiatives_section',
     ),
 )
 
@@ -95,6 +125,7 @@ SLACKBOT = DefaultPrompt(
         'admin_flag',
         'tools_section',
         'links_section',
+        'initiatives_section',
     ),
 )
 

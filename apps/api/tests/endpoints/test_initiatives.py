@@ -306,6 +306,24 @@ class AccessTests(InitiativeTestCase):
         response = await self.client.get(self.path(org=self.foreign_org))
         self.assertEqual(response.status_code, 403)
 
+    async def test_each_read_needs_the_read_permission(self) -> None:
+        # The assistant and the Slack bot call these routes as the person
+        # who asks (PRD I2), so this is also the check of their tools.
+        await self.made()
+        self.permissions = set(self.permissions) - {'initiative:read'}
+        for path in (
+            '',
+            'CSLEAD',
+            'CSLEAD/events',
+            'CSLEAD/numbers',
+            'CSLEAD/proposals',
+            'CSLEAD/merge-checks',
+            'pool-shares',
+        ):
+            with self.subTest(path):
+                response = await self.client.get(self.path(path))
+                self.assertEqual(response.status_code, 403, response.text)
+
     async def test_names_of_another_organization_are_refused(self) -> None:
         await self.make_agent('foreign', org=self.other_org)
         for body in (
@@ -351,7 +369,7 @@ class AccessTests(InitiativeTestCase):
         await self.made()
         self.permissions -= {'initiative:write'}
         self.assertEqual((await self.create(key='TWO')).status_code, 403)
-        self.permissions -= {'initiative:read'}
+        self.permissions = set(self.permissions) - {'initiative:read'}
         for path in ('', 'CSLEAD', 'CSLEAD/events'):
             response = await self.client.get(self.path(path))
             self.assertEqual(response.status_code, 403)

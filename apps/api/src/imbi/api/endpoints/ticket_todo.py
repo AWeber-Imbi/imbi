@@ -46,6 +46,7 @@ import pydantic
 from imbi.api import teams, tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects, pull_requests
+from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.tickets import custom_fields, stages
 from imbi.common import clickhouse, graph, models
 
@@ -580,6 +581,8 @@ async def list_ticket_todo(
             )
         )
     found.sort(key=_order)
+    if not tickets_api.holds(auth, 'initiative:read'):
+        found = [tickets_api.hide_initiative(t) for t in found]
     return TodoResponse(targets=targets, tickets=found)
 
 
@@ -616,4 +619,6 @@ async def get_work_next(
     )
     if row is None:
         return WorkNextResponse()
+    if not tickets_api.holds(auth, 'initiative:read'):
+        row = tickets_api.hide_initiative(row)
     return WorkNextResponse(ticket=WorkNextTicket.model_validate(row))

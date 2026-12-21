@@ -215,6 +215,19 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     new release: an older imbi-workflows ships a rollback as a promotion
     of the same commit. See
     [Signals and checks](../admin/tickets.md#signals-and-checks).
+19. The packaged prompts of the assistant and the Slack bot now tell the
+    model to answer questions about initiatives, the order of work, and
+    the log with the read tools of initiatives. Both prompts get that
+    section from the new variable `initiatives_section`. `setup-prompts`
+    does not change a prompt that is already in the CMS. To get the new
+    text, open each prompt on **Agents > Platform** and make a new version
+    that declares the variable `initiatives_section`, contains
+    `{{ initiatives_section }}`, and has the **Initiatives** line of
+    **Imbi Domains**:
+    - `imbi-assistant/system`, from
+      `libraries/common/src/imbi/common/prompts/defaults/imbi-assistant-system.md`
+    - `imbi-slackbot/system`, from
+      `libraries/common/src/imbi/common/prompts/defaults/imbi-slackbot-system.md`
 
 ## 2.87.0
 

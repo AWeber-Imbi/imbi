@@ -570,6 +570,26 @@ class TicketTeam(pydantic.BaseModel):
     name: str
 
 
+#: The fields of a ticket response that come from its initiative.
+INITIATIVE_FIELDS = ('initiative', 'process_stage', 'skipped_gates')
+
+
+def hide_initiative[T: dict[str, typing.Any] | pydantic.BaseModel](
+    ticket: T,
+) -> T:
+    """Return the ticket row or response with ``None`` in the fields
+    that come from its initiative, for a caller without
+    ``initiative:read`` (PRD I2)."""
+    if isinstance(ticket, pydantic.BaseModel):
+        names = type(ticket).model_fields
+        return ticket.model_copy(
+            update={n: None for n in INITIATIVE_FIELDS if n in names}
+        )
+    return typing.cast(
+        T, {**ticket, **{n: None for n in INITIATIVE_FIELDS if n in ticket}}
+    )
+
+
 class TicketInitiative(pydantic.BaseModel):
     key: str
     name: str
@@ -1962,14 +1982,36 @@ async def _add_teams(db: graph.Graph, result: typing.Any) -> typing.Any:
     return result
 
 
+def _without_initiatives(result: typing.Any) -> typing.Any:
+    """Apply :func:`hide_initiative` to the ticket rows of a route
+    result, in the shapes that :func:`_add_teams` reads."""
+    if isinstance(result, list):
+        return [
+            hide_initiative(typing.cast(dict[str, typing.Any], row))
+            if isinstance(row, dict)
+            else row
+            for row in typing.cast(list[typing.Any], result)
+        ]
+    if isinstance(result, dict):
+        row = typing.cast(dict[str, typing.Any], result)
+        task = row.get('task')
+        if isinstance(task, dict):
+            task = typing.cast(dict[str, typing.Any], task)
+            return {**row, 'task': hide_initiative(task)}
+        return hide_initiative(row)
+    return result
+
+
 class _TicketRoute(fastapi.routing.APIRoute):
     """A route that adds ``team`` to the tickets that it returns (see
-    :func:`_add_teams`).
+    :func:`_add_teams`), and that hides their initiative from a caller
+    without ``initiative:read`` (see :func:`hide_initiative`).
 
     A ticket row has only ``team_id``. Each route of
     :data:`tickets_router` is of this class, so a new route cannot
-    forget the team. The wrapped endpoint gets one more dependency,
-    the graph, that the wrapper removes before it calls the endpoint.
+    forget the team or the check. The wrapped endpoint gets two more
+    dependencies, the graph and the caller, that the wrapper removes
+    before it calls the endpoint.
     """
 
     def __init__(
@@ -1991,17 +2033,31 @@ def _adds_teams(endpoint: abc.Callable[..., typing.Any]) -> typing.Any:
     @functools.wraps(endpoint)
     async def wrapped(**kwargs: typing.Any) -> typing.Any:
         db: graph.Graph = kwargs.pop('ticket_teams_db')
-        return await _add_teams(db, await endpoint(**kwargs))
+        auth: permissions.AuthContext = kwargs.pop('ticket_caller')
+        result = await _add_teams(db, await endpoint(**kwargs))
+        if holds(auth, 'initiative:read'):
+            return result
+        return _without_initiatives(result)
 
     signature = inspect.signature(endpoint)
-    extra = inspect.Parameter(
-        'ticket_teams_db',
-        inspect.Parameter.KEYWORD_ONLY,
-        annotation=graph.Pool,
-    )
+    extra = [
+        inspect.Parameter(
+            'ticket_teams_db',
+            inspect.Parameter.KEYWORD_ONLY,
+            annotation=graph.Pool,
+        ),
+        inspect.Parameter(
+            'ticket_caller',
+            inspect.Parameter.KEYWORD_ONLY,
+            annotation=typing.Annotated[
+                permissions.AuthContext,
+                fastapi.Depends(permissions.get_current_user),
+            ],
+        ),
+    ]
     result: typing.Any = wrapped
     result.__signature__ = signature.replace(
-        parameters=[*signature.parameters.values(), extra]
+        parameters=[*signature.parameters.values(), *extra]
     )
     result.adds_teams = True
     return result
@@ -2488,7 +2544,17 @@ async def _ticket_filters(
     ] = False,
     q: str | None = None,
 ) -> _Filters:
-    """Read the filters that the routes on the ticket list share."""
+    """Read the filters that the routes on the ticket list share.
+
+    Raises:
+        403: ``initiative`` without ``initiative:read``.
+
+    """
+    if initiative and not holds(auth, 'initiative:read'):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='The initiative filter needs initiative:read',
+        )
     text = (q or '').strip().lower()
     (agents, projects), team_ids, custom = await asyncio.gather(
         _text_matches(db, org_slug, text),
@@ -4529,13 +4595,21 @@ async def start_ticket_slack_channel(
 
 @tickets_router.get('/{short_id}/place', response_model=TicketPlace)
 async def get_ticket_place(
-    task: ReadableTask, store: tickets.Store, _auth: TaskReader
+    task: ReadableTask,
+    store: tickets.Store,
+    _auth: TaskReader,
+    _initiatives: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('initiative:read')),
+    ],
 ) -> dict[str, typing.Any]:
     """Explain the place of a ticket in the order of work: its place in
     the pool and in its initiative, the due and the actual share of the
-    initiative, what the ticket waits on, and who placed it.
+    initiative, what the ticket waits on, and who placed it. The caller
+    also needs ``initiative:read``: the answer is about the initiative.
 
     Raises:
+        403: The caller has no ``initiative:read``.
         404: No such ticket.
         409: ``not_in_backlog``: the ticket started or is closed.
 

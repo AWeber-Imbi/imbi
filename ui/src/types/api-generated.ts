@@ -9162,9 +9162,11 @@ export interface paths {
          * Get Ticket Place
          * @description Explain the place of a ticket in the order of work: its place in
          *     the pool and in its initiative, the due and the actual share of the
-         *     initiative, what the ticket waits on, and who placed it.
+         *     initiative, what the ticket waits on, and who placed it. The caller
+         *     also needs ``initiative:read``: the answer is about the initiative.
          *
          *     Raises:
+         *         403: The caller has no ``initiative:read``.
          *         404: No such ticket.
          *         409: ``not_in_backlog``: the ticket started or is closed.
          */

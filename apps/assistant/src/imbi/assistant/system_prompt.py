@@ -62,6 +62,7 @@ def _variables(
         'perms_section': perms_section,
         'tools_section': tools_section,
         'links_section': links_section,
+        'initiatives_section': system.INITIATIVES_SECTION,
     }
 
 

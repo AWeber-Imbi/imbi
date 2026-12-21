@@ -18,6 +18,7 @@ TRICKY = {
     'perms_section': 'User permissions: a:b, {% raw %}.',
     'tools_section': 'Available tools: x, y.\nUse them.',
     'links_section': 'The Imbi UI is at <https://imbi/x|x>:\n\n/a\n/b\n',
+    'initiatives_section': '## Initiatives\n\nUse `{{ x }}`.',
     'facts': '{"guidance": "{{ x }} {% raw %}"}',
 }
 

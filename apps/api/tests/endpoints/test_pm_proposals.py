@@ -180,6 +180,35 @@ class ApplyTests(PMProposalTestCase):
         hidden = await self.get(analysis['ticket'])
         self.assertEqual(hidden['origin']['kind'], 'pm_analysis')
 
+    async def test_a_question_for_a_person_is_in_their_to_do(self) -> None:
+        # The PM agent asks a person with a ticket that is assigned to
+        # them. Only the work that needs the answer waits (PRD I3).
+        proposal = await self.propose(
+            _ticket(
+                title='Which region first?',
+                description='Tell us which region gets the index first.',
+                assignee=self.member,
+            ),
+            _ticket(prerequisites='#1'),
+            _ticket(title='Add the docs'),
+        )
+        states = [(a['state'], a['reason']) for a in proposal['actions']]
+        self.assertEqual([s for s, _ in states], ['applied'] * 3, states)
+        question, work, other = (a['ticket'] for a in proposal['actions'])
+        self.assertFalse((await self.ticket_row(question))['hidden'])
+        todo = {
+            row['short_id']: row
+            for row in await self.store.todo(self.org, self.member)
+        }
+        self.assertIn(question, todo)
+        self.assertEqual(todo[question]['dependents'], 1)
+        self.assertNotIn(work, todo)
+        for short_id, requires in ((work, [question]), (other, [])):
+            relations = await self.get(f'{short_id}/relations')
+            self.assertEqual(
+                [t['short_id'] for t in relations['requires']], requires
+            )
+
     async def test_the_same_spec_version_makes_one_ticket(self) -> None:
         basis = {'document': 'doc-1', 'version': 2, 'part': 'Part 3'}
         first = await self.propose(_ticket(**basis))
