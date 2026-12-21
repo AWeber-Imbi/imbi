@@ -1398,6 +1398,14 @@ class PlanTestCase(ProcessTestCase):
         )
 
         async def fail(promotion: str) -> None:
+            # Each failure is after a new deploy to production.
+            async with self.graph.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE tickets.tickets SET custom_fields ='
+                    ' jsonb_set(custom_fields, ARRAY[%s], \'"production"\')'
+                    ' WHERE organization_id = %s AND short_id = %s',
+                    (stages.FIELD, self.org, self.lead),
+                )
             await self.store.fail_checks(
                 self.org,
                 self.lead,

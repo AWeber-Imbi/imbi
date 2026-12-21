@@ -2824,7 +2824,7 @@ class ReportCheckTestCase(TicketStepTestCase):
         task = await self.ticket()
         await self.step(
             {
-                'ticket': task['short_id'].lower(),
+                'ticket': task['short_id'],
                 'name': 'error-rate',
                 'verdict': 'fail',
                 'value': '4.2',

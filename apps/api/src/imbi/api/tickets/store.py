@@ -6219,7 +6219,9 @@ class TicketStore:
                 return
             table = process['stages']
             at = stages.promote_at(table, failure['environment'])
-            if at < 0:
+            # Not when the ticket went back before the lock: _enter would
+            # move it forward again over the facts that it knows.
+            if not 0 <= at <= stages.place(table, write.task):
                 return
             ids = [p['promotion_id'] for p in failure['promotions']]
             cursor = await write.conn.execute(
