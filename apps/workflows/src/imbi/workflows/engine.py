@@ -22,7 +22,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types import json as pg_json
 
-from imbi.common import graph, models
+from imbi.common import graph, models, slack_markdown
 from imbi.common import settings as common_settings
 from imbi.common.auth import permissions as auth_permissions
 from imbi.common.prompts import pool as render_pool
@@ -1278,7 +1278,7 @@ def _lookup(path: str, scope: dict[str, typing.Any]) -> typing.Any:
     return value
 
 
-async def _render(
+async def _render(  # noqa: PLR0913
     params: dict[str, typing.Any],
     steps: dict[str, store.Row],
     roots: dict[str, typing.Any],
@@ -1290,9 +1290,9 @@ async def _render(
 
     A value that is one reference resolves to the typed value. Any other
     template renders as text in the sandbox of the prompt CMS. The
-    top-level keys in ``raw`` (a script's code) are kept as written. The
-    templates of the top-level keys in ``markdown`` always render as
-    text, with each ``{{ }}`` value escaped for Slack Markdown.
+    top-level keys in ``raw`` (a script's code) are kept as written. In
+    the top-level keys in ``markdown``, each value that a template
+    prints is escaped for Slack Markdown.
 
     Raises:
         rendering.RenderError: A template fails.
@@ -1314,8 +1314,11 @@ async def _render(
         ):
             return value
         whole = wf.WHOLE_REFERENCE.match(value)
-        if whole and parts[0] not in markdown:
-            return _lookup(whole.group(1), scope)
+        if whole:
+            found = _lookup(whole.group(1), scope)
+            if parts[0] in markdown and isinstance(found, str):
+                return slack_markdown.escape(found)
+            return found
         key = str(len(sources))
         sources[key] = value
         paths[key] = parts

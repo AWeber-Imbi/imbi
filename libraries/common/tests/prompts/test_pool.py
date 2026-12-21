@@ -84,7 +84,8 @@ class RenderTestCase(PoolTestCase):
             {'t': '[x](https://example.com)'},
             {},
             {
-                'md': '*{{ t }}*{% if t == "[x](https://example.com)" %}!{% endif %}',
+                'md': '*{{ t }}*'
+                '{% if t == "[x](https://example.com)" %}!{% endif %}',
                 'plain': '{{ t }}',
             },
             {'md'},

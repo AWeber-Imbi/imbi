@@ -6668,6 +6668,7 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                     '{% if trigger.action == "review_requested" %} ok'
                     '{% endif %}',
                     'whole': '{{ trigger.title }}',
+                    'items': '{{ trigger.items }}',
                     'step': '{{ a.summary }}',
                     'keys': '{% for k in trigger.tags %}{{ k }}{% endfor %}',
                     'user': '{{ trigger.user }}',
@@ -6686,10 +6687,11 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                         'action': 'review_requested',
                         'tags': {'[k](https://example.com)': 'v'},
                         'user': 'a_b@example.com',
+                        'items': 'a_b',
                     }
                 },
                 {},
-                markdown=frozenset({'text', 'whole', 'step', 'keys'}),
+                markdown=frozenset({'text', 'whole', 'items', 'step', 'keys'}),
             )
         self.assertEqual(
             rendered,
@@ -6698,6 +6700,7 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                 '&lt;!channel&gt; &amp; b** ok',
                 'whole': '\\[x\\]\\(https://example.com\\) '
                 '&lt;!channel&gt; &amp; b',
+                'items': 'a\\_b',
                 'step': '&lt;https://x\\|ok&gt;',
                 'keys': '\\[k\\]\\(https://example.com\\)',
                 'user': 'a_b@example.com',
