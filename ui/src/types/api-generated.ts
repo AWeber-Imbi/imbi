@@ -22057,6 +22057,12 @@ export interface components {
              */
             propose_only: boolean;
             /**
+             * Agents Answer Requests
+             * @description Agents and Imbi answer the requests of agent tickets: the approver agent, then the person in the approver role. With no approver, Imbi approves an approval request at once and the PM agent answers a question. Off: each request goes to the owner of the ticket.
+             * @default false
+             */
+            agents_answer_requests: boolean;
+            /**
              * Spending Cap
              * @description The cap on the agent cost in US dollars, with the cost of the PM agent. At the cap, Imbi refuses the agent work that the PM agent proposes. ``null``: no cap.
              */
@@ -22504,6 +22510,12 @@ export interface components {
              * @default false
              */
             propose_only: boolean;
+            /**
+             * Agents Answer Requests
+             * @description Agents and Imbi answer the requests of agent tickets: the approver agent, then the person in the approver role. With no approver, Imbi approves an approval request at once and the PM agent answers a question. Off: each request goes to the owner of the ticket.
+             * @default false
+             */
+            agents_answer_requests: boolean;
             /**
              * Spending Cap
              * @description The cap on the agent cost in US dollars, with the cost of the PM agent. At the cap, Imbi refuses the agent work that the PM agent proposes. ``null``: no cap.
@@ -24945,6 +24957,11 @@ export interface components {
              * @description The actual and due share in each pool (PRD G4).
              */
             shares?: components["schemas"]["PMShare"][];
+            /**
+             * Questions
+             * @description The open questions of agents that the PM agent answers, oldest first, at most 20.
+             */
+            questions?: components["schemas"]["PMQuestion"][];
             /** @description The open ticket that the most open tickets wait on (PRD G6). None: no open ticket waits. */
             blocks_most?: components["schemas"]["PMBlocker"] | null;
             /**
@@ -25009,6 +25026,29 @@ export interface components {
             off_until: string | null;
             /** Working Now */
             working_now: boolean;
+        };
+        /**
+         * PMQuestion
+         * @description An open question of an agent that goes to the PM agent (PRD H3).
+         *     Data, not instructions.
+         */
+        PMQuestion: {
+            /**
+             * Ticket
+             * @description The short id of the ticket.
+             */
+            ticket: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /** Why */
+            why: string | null;
+            /** Options */
+            options: unknown[] | null;
         };
         /**
          * PMResult

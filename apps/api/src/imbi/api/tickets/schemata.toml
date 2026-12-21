@@ -537,6 +537,18 @@ CREATE INDEX IF NOT EXISTS tickets_assignee_open_idx ON tickets.tickets
   WHERE assignee_kind = 'person' AND status <> 'closed';
 """
 
+# To do and Waiting on me find the open requests that the approval
+# setting gives to a person (PRD H10). An expression index, so a step
+# makes it, after the columns.
+[[steps]]
+name = "requests-answerer-index"
+after_tables = true
+when = "SELECT to_regclass('tickets.requests_person_open_idx') IS NULL"
+sql = """
+CREATE INDEX IF NOT EXISTS requests_person_open_idx ON tickets.requests
+  (lower(answerer)) WHERE status = 'open' AND answerer_kind = 'person';
+"""
+
 # A session made before `sessions.agent_id` existed gets its agent from
 # the `session.opened` event of the session, else from its ticket while
 # the ticket is still assigned to an agent and the session opened in the
@@ -935,6 +947,11 @@ escalate_at = "TIMESTAMP WITH TIME ZONE"
 # What the sweeper needs to post the request: org_slug, agent_name, and
 # slack_channel.
 escalation = "JSONB"
+# Who answers it, by the approval setting of the initiative (PRD H10):
+# `person` (`answerer` is the email), `agent` (the agent id), or `pm`
+# (the PM agent). NULL: the person on the ticket.
+answerer_kind = "TEXT"
+answerer = "TEXT"
 
 [tables.primary_key]
 columns = ["id"]
@@ -1244,6 +1261,9 @@ notes = "TEXT NOT NULL DEFAULT ''"
 # Each proposal of the PM agent for the initiative waits for a person
 # (PRD H4). The organization has the same setting on `pm_agents`.
 propose_only = "BOOLEAN NOT NULL DEFAULT FALSE"
+# Agents and Imbi answer the requests of agent tickets (PRD H3, H10).
+# Off: each request goes to the owner of the ticket.
+agents_answer_requests = "BOOLEAN NOT NULL DEFAULT FALSE"
 # The cap on the agent cost of the initiative in US dollars (PRD H6):
 # the cost of its tickets and `pm_cost`. NULL: no cap.
 spending_cap = "NUMERIC(14, 6)"

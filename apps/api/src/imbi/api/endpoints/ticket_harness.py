@@ -41,7 +41,7 @@ import jsonschema
 import orjson
 import pydantic
 
-from imbi.api import harness, scoring, tickets
+from imbi.api import agent_requests, harness, scoring, tickets
 from imbi.api.auth import autonomous
 from imbi.api.endpoints import tickets as tasks_api
 from imbi.api.harness import auth as harness_auth
@@ -1035,7 +1035,11 @@ async def open_agent_task_request(
 
     """
     tasks_api.check_payload_size('The request', data.model_dump(mode='json'))
-    sla, escalation = await _request_routing(db, org_slug, task)
+    answerer = await agent_requests.route(db, store, task, data.kind)
+    kind, who = answerer or (None, None)
+    sla, escalation = await agent_requests.request_routing(db, org_slug, task)
+    if not agent_requests.for_person(answerer):
+        sla = None  # no person waits, so no team channel
     try:
         row, request, created = await store.open_request(
             org_id,
@@ -1052,57 +1056,35 @@ async def open_agent_task_request(
                 request_key=data.request_key,
                 escalate_after=sla,
                 escalation=escalation if sla else None,
+                # Imbi approves for nobody below: it is not stored.
+                answerer_kind=None if kind == 'nobody' else kind,
+                answerer=who,
             ),
             _agent_actor(task),
         )
     except _STORE_ERRORS as err:
         raise _translate(err, task['short_id']) from err
-    if created:
+    if created and agent_requests.for_person(answerer):
         await announce.publish(
             valkey_client, announce.entry(row, request, escalation)
         )
     else:
+        # A repeat also makes the ticket of an agent approver that a
+        # failure after the commit did not make.
+        row, request = await agent_requests.after_open(
+            db,
+            store,
+            org_slug,
+            row,
+            request,
+            nobody=created and kind == 'nobody',
+        )
+    if not created:
         response.status_code = 200
     return RequestOpenResponse(
         request=tasks_api.RequestResponse.model_validate(request),
         task=task_state(row),
     )
-
-
-async def _request_routing(
-    db: graph.Graph, org_slug: str, task: dict[str, typing.Any]
-) -> tuple[datetime.timedelta | None, dict[str, typing.Any]]:
-    """Return the agent's response SLA and where a request of ``task``
-    goes after it.
-
-    The channel is the team channel of the first project of the ticket,
-    else the agent's Slack channel, else the agent team's channel. This
-    is best effort: when the graph fails, there is no SLA and no
-    channel. Then the request goes to the person only, or, when no
-    person is on the ticket, to nobody in Slack. It is still stored and
-    shows in the UI.
-    """
-    try:
-        row, channel = await owners.route(db, task, task['agent_id'])
-    except Exception:
-        LOGGER.exception(
-            'Could not route the requests of %s', task['short_id']
-        )
-        row, channel = {}, None
-    try:
-        sla = _parse_settings(row.get('settings')).response_sla
-    except Exception:
-        # Keep the channel: it does not depend on the settings.
-        LOGGER.exception(
-            'Could not read the agent settings for %s', task['short_id']
-        )
-        sla = None
-    escalation = {
-        'org_slug': org_slug,
-        'agent_name': row.get('name'),
-        'slack_channel': channel,
-    }
-    return (models.parse_duration(sla) if sla else None), escalation
 
 
 def _check_structured_output(

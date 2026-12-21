@@ -114,6 +114,7 @@ function WaitsOn({
 }
 
 const limitsOf = (i: Initiative) => ({
+  agents_answer_requests: i.agents_answer_requests,
   propose_only: i.propose_only,
   slack_channel: i.slack_channel ?? '',
   spending_cap: i.spending_cap ?? '',
@@ -141,11 +142,13 @@ function PMLimits({
     (draft.ticket_limit.trim() !== '' &&
       !isTicketLimit(draft.ticket_limit.trim()))
   const id = useId()
+  const answerId = useId()
   const save = useInitiativeMutation(orgSlug, (operations: PatchOperation[]) =>
     patchInitiative(orgSlug, initiative.key, operations),
   )
   // A blank field is null: no cap, the limit of the org, no digest.
   const value = (d: typeof draft) => ({
+    agents_answer_requests: d.agents_answer_requests,
     propose_only: d.propose_only,
     slack_channel: d.slack_channel.trim() || null,
     spending_cap: d.spending_cap.trim() || null,
@@ -187,6 +190,25 @@ function PMLimits({
         />
         <label className="text-primary text-sm" htmlFor={id}>
           {PROPOSE_ONLY}
+        </label>
+      </div>
+      <div className="flex items-start gap-2">
+        <Switch
+          checked={draft.agents_answer_requests}
+          className="mt-0.5"
+          disabled={disabled}
+          id={answerId}
+          onCheckedChange={(on) =>
+            setDraft({ ...draft, agents_answer_requests: on })
+          }
+        />
+        <label className="text-primary text-sm" htmlFor={answerId}>
+          Agents answer requests
+          <span className="text-warning block text-[12.5px]">
+            The approver agent, else the person in the approver role, then
+            answers the requests of agents. With no agent and no role, Imbi
+            approves an approval request at once.
+          </span>
         </label>
       </div>
       <div className="grid grid-cols-3 gap-3">

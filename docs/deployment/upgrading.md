@@ -261,6 +261,18 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     - `imbi-slackbot/system`, from
       `libraries/common/src/imbi/common/prompts/defaults/imbi-slackbot-system.md`
 
+22. Agent requests on tickets of an initiative can follow its approval
+    setting (PRD H10). At the first start, Imbi adds the columns
+    `answerer_kind` and `answerer` to `tickets.requests`, with the index
+    `requests_person_open_idx`, and the column `agents_answer_requests`
+    to `tickets.initiatives`. The setting is off on each initiative, so
+    requests go where they went before. When you turn it on for an
+    initiative with no approver agent and no approver role, Imbi approves
+    each approval request at once, and the PM agent answers each
+    question. With the PM agent off or paused, the person on the ticket
+    answers the question. Add a new version of the `imbi-pm/plan` prompt
+    again, as in item 19, for the `answer_request` action.
+
 23. At the first start, Imbi adds the table `tickets.team_review_limits`
     and the index `tickets_team_status_idx` on `tickets.tickets`. Writes
     to tickets wait until the index build finishes, and the build time

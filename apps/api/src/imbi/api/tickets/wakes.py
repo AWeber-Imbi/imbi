@@ -66,6 +66,9 @@ def wakes(
         return actor.kind not in ('agent', 'subagent')
     if event_type == 'state.changed':
         return payload.get('to') == 'closed'
+    if event_type == 'request.opened':
+        # A question that goes to the PM agent (PRD H3).
+        return payload.get('answerer_kind') == 'pm'
     return event_type in EVENTS
 
 

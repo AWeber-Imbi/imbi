@@ -29,7 +29,7 @@ import pydantic
 from psycopg import rows
 from psycopg.types import json as pg_json
 
-from imbi.api import initiatives, pm_claims, teams, tickets
+from imbi.api import agent_requests, initiatives, pm_claims, teams, tickets
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.preferences import availability
 from imbi.api.tickets import store as ticket_store
@@ -46,6 +46,7 @@ KINDS = (
     'change_ticket',
     'close_ticket',
     'rank_ticket',
+    'answer_request',
     'state_conflict',
     'recommend_level',
 )
@@ -203,6 +204,26 @@ class TicketRank(_TicketAction):
         return value
 
 
+class RequestAnswer(_TicketAction):
+    """An ``answer_request`` action (PRD H3): the answer to a question
+    of an agent on a ticket of the initiative that goes to the PM agent.
+    The PM agent cannot answer an approval request."""
+
+    action: typing.Literal['answer_request']
+    request: uuid.UUID
+    answer: str | None = pydantic.Field(
+        default=None, min_length=1, max_length=tickets_api.MAX_TEXT_LENGTH
+    )
+    #: The facts do not answer it: the person on the ticket answers.
+    to_person: bool = False
+
+    @pydantic.model_validator(mode='after')
+    def _one(self) -> typing.Self:
+        if (self.answer is None) == (not self.to_person):
+            raise ValueError('give an answer, or to_person, not both')
+        return self
+
+
 class Conflict(pydantic.BaseModel):
     """A ``state_conflict`` action (PRD G8): this initiative and
     ``other`` need the same person or project, and one goes first. When
@@ -239,6 +260,7 @@ type Action = (
     | TicketChange
     | TicketClose
     | TicketRank
+    | RequestAnswer
     | Conflict
     | LevelRecommendation
 )
@@ -898,8 +920,8 @@ async def _on_ticket(
     item: Row,
     action: _TicketAction,
 ) -> None:
-    """Apply a change, a close, or a rank of ``task``. Record each value
-    before and after in ``item['changes']`` as it changes, so that a
+    """Apply a change, a close, a rank, or an answer on ``task``. Record
+    each value before and after in ``item['changes']`` as it changes, so that a
     later failure does not hide a change that was made (PRD F7)."""
     item['ticket'] = short_id = action.ticket
     changes: Row = {}
@@ -916,6 +938,35 @@ async def _on_ticket(
                 }
         elif isinstance(action, TicketChange):
             await _change(db, store, org_slug, task, action, actor, changes)
+        elif isinstance(action, RequestAnswer) and action.to_person:
+            if not await agent_requests.to_person(
+                db,
+                store,
+                org_slug,
+                task['organization_id'],
+                short_id,
+                action.request,
+                'pm',
+                actor,
+            ):
+                raise _Failed('The request is not an open question for you')
+            changes['request'] = {'from': 'pm', 'to': 'person'}
+        elif isinstance(action, RequestAnswer):
+            # The store refuses a request that is not a question for the
+            # PM agent.
+            await store.resolve_request(
+                task['organization_id'],
+                short_id,
+                action.request,
+                tickets.Resolution(
+                    status='answered',
+                    answer=action.answer,
+                    constraints=None,
+                    artifact_digests=None,
+                ),
+                actor,
+            )
+            changes['request'] = {'from': 'open', 'to': 'answered'}
         else:
             await _close(store, task, action.reason, actor)
             closed = await store.get(task['organization_id'], short_id)

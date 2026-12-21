@@ -70,6 +70,8 @@ MAX_DOCUMENT_TEXT = 8000
 MAX_TICKET_TEXT = 500
 #: The most characters of the spec line of each open ticket.
 MAX_SPEC = 200
+#: The most open questions of agents that a wake gives.
+MAX_QUESTIONS = 20
 
 #: A reason of :func:`initiatives.wake_for_document`: the document id.
 _CHANGED = re.compile(r'document\.changed (\S+) v\d+')
@@ -121,6 +123,17 @@ _OTHERS: typing.LiteralString = (
     ' AND t.initiative_id = i.id) AS c'
     " WHERE i.organization_id = %s AND i.status = 'active' AND i.id <> %s"
     ' ORDER BY i.name, i.key'
+)
+
+# The open questions of agents that go to the PM agent (PRD H3).
+_QUESTIONS: typing.LiteralString = (
+    'SELECT t.short_id AS ticket, r.id, r.title, r.why, r.options'
+    ' FROM tickets.requests AS r JOIN tickets.tickets AS t'
+    ' ON t.id = r.ticket_id WHERE t.organization_id = %s'
+    " AND t.initiative_id = %s AND r.status = 'open'"
+    " AND r.kind = 'feedback' AND r.answerer_kind = 'pm'"
+    ' AND (r.expires_at IS NULL OR r.expires_at > NOW())'
+    ' ORDER BY r.opened_at, r.id LIMIT %s'
 )
 
 #: The fields of the initiative of a wake from the claim.
@@ -231,6 +244,15 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
         blocks_most = await cursor.fetchone()
         await cursor.execute(_OTHERS, (org_id, initiative_id))
         others = await cursor.fetchall()
+        await cursor.execute(
+            _QUESTIONS, (org_id, initiative_id, MAX_QUESTIONS + 1)
+        )
+        questions = await cursor.fetchall()
+        if len(questions) > MAX_QUESTIONS:
+            # The claim took the reasons: the questions after these need
+            # a wake of their own.
+            questions = questions[:MAX_QUESTIONS]
+            await wakes.wake(conn, org_id, initiative_id, 'request.opened')
         pools = await numbers.pool_shares(
             conn, org_id, initiative_id, pm_digest.DAYS
         )
@@ -263,6 +285,7 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
             # The prefix keeps a team with the slug ``agents`` apart.
             'shares': [{**p, 'pool': _pool_name(p)} for p in pools],
             'blocks_most': blocks_most,
+            'questions': questions,
             'people': people,
             'coverage': await _coverage(db, org_id, wake),
         },

@@ -55,7 +55,10 @@ def entry(
         **({'escalation': True} if escalation else {}),
         'short_id': ticket['short_id'],
         'ticket_title': ticket['title'],
-        'recipient': recipient(ticket),
+        # The approval setting can give the request to another person.
+        'recipient': request['answerer']
+        if request.get('answerer_kind') == 'person'
+        else recipient(ticket),
         **(
             {'code_channel_id': ticket['slack_channel_id']}
             if ticket.get('slack_channel_id')

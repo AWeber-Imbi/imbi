@@ -17,7 +17,7 @@ import orjson
 from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_agent_tasks
-from imbi.api import model_calls, models, scoring, tickets
+from imbi.api import agent_requests, model_calls, models, scoring, tickets
 from imbi.api.auth import permissions
 from imbi.api.endpoints import ticket_harness
 from imbi.api.graph_sql import props_template
@@ -1189,7 +1189,7 @@ class RequestRoutingTests(unittest.IsolatedAsyncioTestCase):
         db = mock.AsyncMock()
         db.execute.return_value = [{'settings': '{}', **row}]
         task = {'agent_id': 'a', 'short_id': 'T-1', 'projects': []}
-        sla, routing = await ticket_harness._request_routing(db, 'acme', task)
+        sla, routing = await agent_requests.request_routing(db, 'acme', task)
         self.assertIsNone(sla)
         self.assertEqual(routing['org_slug'], 'acme')
         return routing['slack_channel']
@@ -1215,7 +1215,7 @@ class RequestRoutingTests(unittest.IsolatedAsyncioTestCase):
         db = mock.AsyncMock()
         db.execute.side_effect = RuntimeError('graph down')
         task = {'agent_id': 'a', 'short_id': 'T-1', 'projects': []}
-        sla, routing = await ticket_harness._request_routing(db, 'acme', task)
+        sla, routing = await agent_requests.request_routing(db, 'acme', task)
         self.assertIsNone(sla)
         self.assertIsNone(routing['slack_channel'])
 

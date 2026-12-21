@@ -1153,6 +1153,11 @@ itself.
       or first. Imbi does not move a ticket that a person placed: the
       action fails, with the reason. A person's place holds until a
       person changes it.
+    - `answer_request`: answer a question that an agent on a ticket of
+      the initiative asks the PM agent (see
+      [Who answers a request](#who-answers-a-request)), or give it to the
+      person on the ticket with `to_person`. The PM agent cannot answer an
+      approval request.
     - `state_conflict`: this initiative and another active initiative
       (`other`) need the same person or project (`need`). The action names
       the initiative that goes `first` and the `effect` on each target
@@ -1808,6 +1813,32 @@ from which channel.
   changes as if the request was resolved.
 - An approval covers the exact artifacts of the request. When the artifacts
   change, the agent opens a new request.
+
+### Who answers a request
+
+The setting **Agents answer requests** of an initiative is off by
+default. Off, the person on the ticket answers each request of its agent,
+as on a ticket with no initiative. A person with `initiative:process`
+turns it on in the PM agent card of the initiative settings. On, the
+approval setting of an active initiative says who answers the requests of
+its agents (PRD H10):
+
+| Approval setting | Who answers |
+| --- | --- |
+| An agent | That agent, on a hidden ticket that Imbi makes for it. Its result answers the request. When it returns `needs_person`, or its ticket closes with no answer (a cancel, a lost runner), the person in the role answers, else the person on the ticket. When the agent cannot answer (it is the agent of the ticket, it worked the ticket, or it cannot take work), the same people answer: Imbi never approves for it |
+| A role | The person in the role. With nobody in the role, the person on the ticket |
+| No agent and no role | An approval: Imbi approves it at once, as `imbi`. A question: the PM agent, with a proposal. With the PM agent off or paused, the person on the ticket |
+
+A request that an agent or the PM agent answers is not in the To do list,
+in **Waiting on me**, or in a Slack message of a person. A person with
+`ticket:resolve` can still answer it on the ticket page.
+
+An agent never answers its own request: the agent of the ticket, and an
+agent that worked the ticket or one of its subtickets, is not its
+approver, and Imbi refuses its answer. The request records the agent as
+the one who answered (`resolved_by` is the agent id), and the
+`request.resolved` event has the actor kind `agent`. A change of who
+answers writes `request.rerouted`.
 
 When the last open request is resolved or expires, a **Needs input** ticket
 changes:

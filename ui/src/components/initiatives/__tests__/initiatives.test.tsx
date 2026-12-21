@@ -50,6 +50,7 @@ vi.mock('@/hooks/useNavAccess', () => ({
 }))
 
 const initiative = (over: Partial<Initiative> = {}): Initiative => ({
+  agents_answer_requests: false,
   approval: {},
   assignees: { agents: [], people: [], teams: [] },
   cost_total: '12.50',
@@ -249,6 +250,19 @@ describe('InitiativeSettings', () => {
       expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
         { op: 'replace', path: '/spending_cap', value: '50' },
         { op: 'replace', path: '/ticket_limit', value: null },
+      ]),
+    )
+  })
+
+  it('turns on agents answer requests', async () => {
+    held.permissions.add('initiative:process')
+    vi.mocked(patchInitiative).mockResolvedValue(initiative())
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    fireEvent.click(screen.getByLabelText(/^Agents answer requests/))
+    fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
+        { op: 'replace', path: '/agents_answer_requests', value: true },
       ]),
     )
   })

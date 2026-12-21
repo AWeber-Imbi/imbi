@@ -12,6 +12,7 @@ from fastapi.middleware import cors
 from uvicorn.middleware import proxy_headers
 
 from imbi.api import (
+    agent_requests,
     agent_tools,
     endpoints,
     harness,
@@ -128,6 +129,7 @@ def create_app() -> fastapi.FastAPI:
             lifespans.iggy_metrics_hook,
             graph.graph_lifespan,
             tickets.store_lifespan,
+            agent_requests.hook,
             stage_agents.hook,
             stage_approvals.hook,
             # Before harness: its fencer must be registered before the
