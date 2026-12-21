@@ -223,6 +223,14 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     the `imbi-pm/plan` prompt that exists. Add a version from
     `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
     the prompt CMS, or the model does not know the new actions.
+20. At the first start, Imbi adds the column `target` to
+    `tickets.initiatives`. An initiative has no target until a person sets
+    one. The PM agent gets the coverage of the target in each wake. An
+    existing `imbi-pm/plan` prompt does not describe the new field: to
+    describe it, copy the new paragraph about `coverage` from the default
+    prompt into it. See
+    [Targets of an initiative](../admin/tickets.md#targets-of-an-initiative).
+
 23. At the first start, Imbi adds the table `tickets.team_review_limits`
     and the index `tickets_team_status_idx` on `tickets.tickets`. On a
     large tickets table, the index build blocks writes to tickets for a
@@ -232,14 +240,6 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
     `people`. Add a version of the `imbi-pm/plan` prompt from
     `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md`
     in the prompt CMS. Deploy imbi-api before imbi-pm.
-
-20. At the first start, Imbi adds the column `target` to
-    `tickets.initiatives`. An initiative has no target until a person sets
-    one. The PM agent gets the coverage of the target in each wake. An
-    existing `imbi-pm/plan` prompt does not describe the new field: to
-    describe it, copy the new paragraph about `coverage` from the default
-    prompt into it. See
-    [Targets of an initiative](../admin/tickets.md#targets-of-an-initiative).
 
 ## 2.87.0
 
