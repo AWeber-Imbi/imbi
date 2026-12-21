@@ -1,3 +1,4 @@
+import { badgeText } from '@/components/ui/badge'
 import type { StatusKind } from '@/components/ui/status-badge'
 import type { DeploymentStatus } from '@/types'
 
@@ -22,16 +23,30 @@ export function integrationStatusKind(
 // backend enum.
 export const DEPLOYMENT_STATUS: Record<
   DeploymentStatus,
-  { color: string; kind: StatusKind; label: string; spin?: boolean }
+  { kind: StatusKind; label: string; spin?: boolean }
 > = {
-  failed: { color: 'text-danger', kind: 'danger', label: 'Failed' },
-  in_progress: {
-    color: 'text-warning',
-    kind: 'running',
-    label: 'Deploying',
-    spin: true,
-  },
-  pending: { color: 'text-tertiary', kind: 'pending', label: 'Queued' },
-  rolled_back: { color: 'text-warning', kind: 'warning', label: 'Rolled back' },
-  success: { color: 'text-success', kind: 'success', label: 'Deployed' },
+  failed: { kind: 'danger', label: 'Failed' },
+  in_progress: { kind: 'running', label: 'Deploying', spin: true },
+  pending: { kind: 'pending', label: 'Queued' },
+  rolled_back: { kind: 'danger', label: 'Rolled back' },
+  success: { kind: 'success', label: 'Deployed' },
 }
+
+/** The badge variant of each status kind. */
+export const STATUS_VARIANT: Record<StatusKind, keyof typeof badgeText> = {
+  danger: 'danger',
+  info: 'info',
+  neutral: 'neutral',
+  pending: 'neutral',
+  running: 'info',
+  success: 'success',
+  warning: 'warning',
+}
+
+/** The text color of each status kind: the text color of its badge. */
+export const STATUS_TEXT = Object.fromEntries(
+  Object.entries(STATUS_VARIANT).map(([kind, variant]) => [
+    kind,
+    badgeText[variant],
+  ]),
+) as Record<StatusKind, string>

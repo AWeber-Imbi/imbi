@@ -52,7 +52,7 @@ import {
   formatFieldKey,
   formatFieldValue,
 } from '@/lib/project-field-formatting'
-import { DEPLOYMENT_STATUS } from '@/lib/status-colors'
+import { DEPLOYMENT_STATUS, STATUS_TEXT } from '@/lib/status-colors'
 import { sanitizeUri } from '@/lib/utils'
 import type { DeploymentStatus, LatestDeployment, Project } from '@/types'
 
@@ -732,13 +732,14 @@ function isDraftField(key: string, def: ProjectSchemaSectionProperty): boolean {
 function ReleaseStatus({ status }: { status: string }) {
   const meta = DEPLOYMENT_STATUS[status as DeploymentStatus]
   if (!meta) return null
+  const color = STATUS_TEXT[meta.kind]
   return (
     <span className="text-secondary flex items-center gap-2 text-sm">
       {meta.spin ? (
-        <LoaderCircle className={`size-3 animate-spin ${meta.color}`} />
+        <LoaderCircle className={`size-3 animate-spin ${color}`} />
       ) : (
         <StatusDot
-          className={`size-2 rounded-full bg-current ${meta.color}`}
+          className={`size-2 rounded-full bg-current ${color}`}
           status={meta.kind}
         />
       )}

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 
 import { Badge, type BadgeProps } from '@/components/ui/badge'
+import { STATUS_TEXT, STATUS_VARIANT } from '@/lib/status-colors'
 import { cn } from '@/lib/utils'
 
 /** The kind of a status. It sets the badge color and the icon. */
@@ -24,17 +25,14 @@ export type StatusKind =
   | 'success'
   | 'warning'
 
-const KINDS: Record<
-  StatusKind,
-  { icon: LucideIcon; text: string; variant: BadgeProps['variant'] }
-> = {
-  danger: { icon: CircleX, text: 'text-danger', variant: 'danger' },
-  info: { icon: Info, text: 'text-info', variant: 'info' },
-  neutral: { icon: CircleMinus, text: 'text-tertiary', variant: 'neutral' },
-  pending: { icon: Clock, text: 'text-tertiary', variant: 'neutral' },
-  running: { icon: LoaderCircle, text: 'text-info', variant: 'info' },
-  success: { icon: CircleCheck, text: 'text-success', variant: 'success' },
-  warning: { icon: TriangleAlert, text: 'text-warning', variant: 'warning' },
+const ICONS: Record<StatusKind, LucideIcon> = {
+  danger: CircleX,
+  info: Info,
+  neutral: CircleMinus,
+  pending: Clock,
+  running: LoaderCircle,
+  success: CircleCheck,
+  warning: TriangleAlert,
 }
 
 /** A Badge in the color of its status, with the status icon. */
@@ -47,7 +45,7 @@ export function StatusBadge({
   return (
     <Badge
       className={cn('gap-1', className)}
-      variant={KINDS[status].variant}
+      variant={STATUS_VARIANT[status]}
       {...props}
     >
       <StatusIcon status={status} />
@@ -70,7 +68,7 @@ export function StatusDot({
     <>
       <span className={cn('status-dot', className)} {...props} />
       {/* The icon takes the status color, not the text color of the row. */}
-      <StatusIcon className={KINDS[status].text} status={status} />
+      <StatusIcon className={STATUS_TEXT[status]} status={status} />
     </>
   )
 }
@@ -87,7 +85,7 @@ export function StatusIcon({
   className?: string
   status: StatusKind
 }) {
-  const Icon = KINDS[status].icon
+  const Icon = ICONS[status]
   return (
     <Icon
       aria-hidden
