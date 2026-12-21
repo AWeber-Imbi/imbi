@@ -9050,6 +9050,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/tickets/{short_id}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Ticket Check
+         * @description Report a check on the work of a ticket (D9), such as the health of
+         *     a deploy. Imbi writes a ``check.reported`` event with the caller as
+         *     the actor. A failed check holds the promotions of the ticket, and a
+         *     check that fails after Imbi promoted the work sends the ticket back
+         *     (ADR 0039). The ticket can be closed: a deploy that closed it can
+         *     still fail its checks.
+         *
+         *     Raises:
+         *         403: The caller has no ``ticket:check``.
+         *         404: No such task.
+         */
+        post: operations["report_ticket_check_api_organizations__org_slug__tickets__short_id__checks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/tickets/{short_id}/slack-channel": {
         parameters: {
             query?: never;
@@ -10172,6 +10201,36 @@ export interface paths {
          *         503: ``pull_requests_unavailable``: ClickHouse did not answer.
          */
         post: operations["get_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__get_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/report-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Step Check
+         * @description Report the check of a running report_check step on its ticket.
+         *     Engine only. The workflow service account is the actor, as for the
+         *     report-check route. A repeat with the same ``Idempotency-Key``
+         *     returns the first result and writes nothing.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a running report_check step, or a call
+         *             with this key did not finish (``outcome_unknown``).
+         *         422: ``ticket_not_found``, or ``invalid_check``: a rendered
+         *             value is not valid for a check.
+         */
+        post: operations["report_step_check_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__report_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -22214,6 +22273,13 @@ export interface components {
              * @description With ``promote``: the slug of an agent of the org that reviews each change before Imbi promotes it. When the agent does not find it safe, a person must promote.
              */
             review_agent?: string | null;
+            /**
+             * On Failed Check
+             * @description With ``promote`` and the fact ``deployed``: what a check that fails in the environment after the promotion does. ``hold``: Imbi holds the next promotion. ``rollback``: Imbi also rolls back the deploy. Either way the ticket goes back to the stage that builds the work.
+             * @default hold
+             * @enum {string}
+             */
+            on_failed_check: "hold" | "rollback";
         };
         /** InitiativeStatusSet */
         InitiativeStatusSet: {
@@ -26353,7 +26419,8 @@ export interface components {
         /**
          * PromotionClaim
          * @description A promotion to ship: release ``sha``, which ``from_environment``
-         *     runs, to ``to_environment``.
+         *     runs, to ``to_environment``. A ``rollback`` rolls ``to_environment``
+         *     back to its last healthy release.
          */
         PromotionClaim: {
             /**
@@ -26361,6 +26428,12 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Kind
+             * @default promote
+             * @enum {string}
+             */
+            kind: "promote" | "rollback";
             /**
              * Claim
              * Format: uuid
@@ -31514,6 +31587,41 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * TicketCheckReport
+         * @description A check on the work of a ticket, such as the error rate after a
+         *     deploy (D9). The latest report of each ``name`` counts.
+         */
+        TicketCheckReport: {
+            /**
+             * Name
+             * @description The name of the check. Only the latest report of each name counts.
+             */
+            name: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "pass" | "fail" | "warn";
+            /** Value */
+            value?: number | string | null;
+            /** Baseline */
+            baseline?: number | string | null;
+            /** Delta */
+            delta?: number | string | null;
+            /** Source */
+            source?: string | null;
+            /**
+             * Sha
+             * @description The commit that the check is about. With no commit, the check is about the ticket as a whole.
+             */
+            sha?: string | null;
+            /**
+             * Environment
+             * @description The slug of the environment that the check is about.
+             */
+            environment?: string | null;
+        };
         /** TicketCost */
         TicketCost: {
             /** Short Id */
@@ -33407,6 +33515,13 @@ export interface components {
             trust?: string | null;
             /** Files */
             files?: components["schemas"]["File"][];
+        };
+        /** Output */
+        imbi__common__workflows__registry__report_check__Output: {
+            /** Task Id */
+            task_id: string;
+            /** Event Id */
+            event_id: string;
         };
         /** Output */
         imbi__common__workflows__registry__script__Output: {
@@ -48585,6 +48700,42 @@ export interface operations {
             };
         };
     };
+    report_ticket_check_api_organizations__org_slug__tickets__short_id__checks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketCheckReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskEventResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     set_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_put: {
         parameters: {
             query?: never;
@@ -50191,6 +50342,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["imbi__common__workflows__registry__get_ticket__Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    report_step_check_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__report_check_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                slug: string;
+                run_id: string;
+                node_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["imbi__common__workflows__registry__report_check__Output"];
                 };
             };
             /** @description Validation Error */

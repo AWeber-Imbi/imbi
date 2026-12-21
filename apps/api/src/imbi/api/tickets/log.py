@@ -60,7 +60,8 @@ HarnessEventType = typing.Literal[
 ]
 
 #: What the feed leaves out, unless a person did it: the reports of a
-#: session on its own work. A comment of a person is a ``turn``.
+#: session on its own work. A comment of a person is a ``turn``. A check
+#: from the report-check route is not a report of a session, so it shows.
 _SESSION_TYPES = (*typing.get_args(HarnessEventType), 'usage.reported')
 
 #: The events of an organization after a position. See
@@ -79,7 +80,8 @@ WHERE organization_id = {{organization_id:String}}
   AND at >= fromUnixTimestamp64Micro({{after_position:Int64}}, 'UTC')
   AND at <= fromUnixTimestamp64Micro({{until_position:Int64}}, 'UTC')
   AND (position, tie) > ({{after_position:Int64}}, {{after_tie:String}})
-  AND (type NOT IN {_SESSION_TYPES} OR actor_kind = 'human')
+  AND (type NOT IN {_SESSION_TYPES} OR actor_kind = 'human'
+       OR (type = 'check.reported' AND channel <> 'harness'))
   AND (empty({{types:Array(String)}}) OR type IN {{types:Array(String)}})
 ORDER BY position, tie
 LIMIT 1 BY ticket_id, seq

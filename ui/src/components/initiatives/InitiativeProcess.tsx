@@ -490,6 +490,7 @@ function StageFields({
                 ...stage,
                 environment: null,
                 fact: v as InitiativeStage['fact'],
+                on_failed_check: 'hold',
                 promote: false,
                 review_agent: null,
               })
@@ -519,7 +520,12 @@ function StageFields({
               className="mt-0.5"
               disabled={disabled}
               onCheckedChange={(v) =>
-                onChange({ ...stage, promote: v === true, review_agent: null })
+                onChange({
+                  ...stage,
+                  on_failed_check: 'hold',
+                  promote: v === true,
+                  review_agent: null,
+                })
               }
             />
             <span>
@@ -542,6 +548,26 @@ function StageFields({
             onChange={(v) => onChange({ ...stage, review_agent: v || null })}
             options={[{ label: 'No review', value: '' }, ...agents]}
             value={stage.review_agent ?? ''}
+          />
+        </Row>
+      )}
+      {stage.promote && stage.fact === 'deployed' && (
+        <Row htmlFor={`stage-${at}-on-failed-check`} label="When a check fails">
+          <Combobox
+            className="h-9 w-64"
+            disabled={disabled}
+            id={`stage-${at}-on-failed-check`}
+            onChange={(v) =>
+              onChange({
+                ...stage,
+                on_failed_check: v as InitiativeStage['on_failed_check'],
+              })
+            }
+            options={[
+              { label: 'Hold the next promotion', value: 'hold' },
+              { label: 'Roll back the deploy', value: 'rollback' },
+            ]}
+            value={stage.on_failed_check ?? 'hold'}
           />
         </Row>
       )}

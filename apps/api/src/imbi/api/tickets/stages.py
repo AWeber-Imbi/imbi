@@ -118,6 +118,33 @@ def promotion(table: abc.Sequence[Row], at: int) -> tuple[str, str] | None:
     return None if source is None else (source, str(table[at]['environment']))
 
 
+def build(table: abc.Sequence[Row], at: int) -> int:
+    """The stage that builds the work that the stage in the place ``at``
+    promotes: the last stage before it that a holder finishes, else the
+    first stage. A failed check sends the ticket back to it."""
+    return next(
+        (i for i in range(at - 1, -1, -1) if table[i]['exit'] == 'finished'),
+        0,
+    )
+
+
+def promote_at(
+    table: abc.Sequence[Row], environment: str | None = None
+) -> int:
+    """The place of the stage that promotes a deploy to ``environment``,
+    or of the first such stage with ``None``, else -1."""
+    return next(
+        (
+            i
+            for i, stage in enumerate(table)
+            if stage.get('promote')
+            and stage['fact'] == 'deployed'
+            and environment in (None, stage['environment'])
+        ),
+        -1,
+    )
+
+
 def true_keys(facts: Facts) -> list[str]:
     """The facts to keep. One that does not apply is not kept, so it is
     new when it becomes true."""

@@ -46,9 +46,11 @@ PromoteAuth = typing.Annotated[
 
 class PromotionClaim(pydantic.BaseModel):
     """A promotion to ship: release ``sha``, which ``from_environment``
-    runs, to ``to_environment``."""
+    runs, to ``to_environment``. A ``rollback`` rolls ``to_environment``
+    back to its last healthy release."""
 
     id: uuid.UUID
+    kind: typing.Literal['promote', 'rollback'] = 'promote'
     claim: uuid.UUID = pydantic.Field(
         description='Give it back with the result.'
     )

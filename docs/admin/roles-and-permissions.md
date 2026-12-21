@@ -18,8 +18,8 @@ are for the service accounts of Imbi services.
 |---|---|---|---|
 | `admin` | Administrator | People | Every permission, but not the [platform permissions](#platform-permissions) |
 | `developer` | Developer | People | Read most resources. Create and change projects, agents, agent tasks, workflows, prompts, scheduled tasks, documents, comments, and tags. Change organizations, teams, integrations, webhooks, and link definitions. Deploy and promote projects, sync commits and pull requests, and read the operations log. No `role:read` |
-| `default` | Default | People | Read most resources, work with tickets (`ticket:create`, `ticket:manage`, `ticket:resolve`), and rescore projects (`scoring_policy:rescore`). Imbi gives this role to a new user on first sign-in |
-| `readonly` | Read Only | People | The `default` role without `ticket:create`, `ticket:manage`, `ticket:resolve`, and `scoring_policy:rescore` |
+| `default` | Default | People | Read most resources, work with tickets (`ticket:create`, `ticket:manage`, `ticket:resolve`, `ticket:check`), and rescore projects (`scoring_policy:rescore`). Imbi gives this role to a new user on first sign-in |
+| `readonly` | Read Only | People | The `default` role without `ticket:create`, `ticket:manage`, `ticket:resolve`, `ticket:check`, and `scoring_policy:rescore` |
 | `imbi-scheduler` | Imbi Scheduler | `imbi-scheduler` | Manage and run scheduled tasks, start agent tasks and workflow runs, and read the resources that a task looks at |
 | `imbi-gateway` | Imbi Gateway | `imbi-gateway` | Change projects and record releases, find users by identity, start agent tasks and workflow runs |
 | `imbi-workflows` | Imbi Workflows | `imbi-workflows` | Deploy projects and manage the scheduled tasks of schedule triggers |
@@ -307,6 +307,7 @@ it.
 | `ticket:create` | Create tickets | yes | yes | yes |  | yes | yes |  |  |  |
 | `ticket:manage` | Pause, resume, cancel, and reassign tickets | yes | yes | yes |  |  |  |  |  |  |
 | `ticket:resolve` | Answer feedback requests and resolve approvals of tickets | yes | yes | yes |  |  |  |  |  |  |
+| `ticket:check` | Report checks on the work of tickets | yes | yes | yes |  |  |  |  |  |  |
 | `ticket:delete` | Delete closed tickets | yes |  |  |  |  |  |  |  |  |
 | `initiative:read` | View initiatives | yes | yes | yes | yes |  |  |  |  |  |
 | `initiative:write` | Create and edit initiatives | yes | yes |  |  |  |  |  |  |  |

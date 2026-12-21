@@ -20,6 +20,7 @@ CLAIM = {
     'to_environment': 'production',
     'sha': 'a' * 40,
     'attempt': 2,
+    'kind': 'promote',
     'state': {'tag': '1.2.0'},
 }
 
@@ -52,6 +53,16 @@ class ResultTestCase(unittest.TestCase):
         self.assertEqual(
             promotions.result(output('failed', 'deployment_failed'))['status'],
             'failed',
+        )
+        # A failed deployment has no error in its output.
+        failed = promotions.result(
+            executors.Outcome(
+                output={'deployment_id': 'r1', 'status': 'failure'},
+                failed=True,
+            )
+        )
+        self.assertEqual(
+            (failed['status'], failed['reason']), ('failed', 'failure')
         )
 
 
@@ -97,6 +108,26 @@ class PromoterTestCase(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.assertEqual(body['status'], 'succeeded')
+
+    async def test_a_rollback_calls_the_rollback_step(self) -> None:
+        claim = {**CLAIM, 'kind': 'rollback', 'state': {}}
+        self.api.request = mock.AsyncMock(
+            side_effect=lambda _, path, **__: (
+                claim if path == '/promotions/claims' else {}
+            )
+        )
+        self.assertTrue(await self.promoter.once())
+        call: executors.Call = self.steps.run.await_args.args[0]
+        self.assertEqual(call.node.type, 'rollback')
+        self.assertEqual(
+            call.params,
+            {
+                'project_id': 'web',
+                'environment': 'production',
+                'target': 'last_healthy',
+            },
+        )
+        self.assertEqual(call.idempotency_key, f'promotion:{CLAIM["id"]}:2')
 
     async def test_nothing_due(self) -> None:
         self.api.request = mock.AsyncMock(return_value={})
@@ -181,7 +212,7 @@ class ReleaseOnlyTestCase(unittest.IsolatedAsyncioTestCase):
             organization_id='org',
             workflow_slug=promotions.SLUG,
             run_id=uuid.uuid4(),
-            node=promotions._NODE,  # pyright: ignore[reportPrivateUsage]
+            node=promotions._NODES['promote'],  # pyright: ignore[reportPrivateUsage]
             params={
                 'project_id': 'lib',
                 'from_environment': '',

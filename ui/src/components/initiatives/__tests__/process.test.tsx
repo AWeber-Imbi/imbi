@@ -1,4 +1,5 @@
 import { arraySwap } from '@dnd-kit/sortable'
+import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -188,6 +189,44 @@ describe('InitiativeProcess', () => {
         { ...blankStage(), exit: 'fact', fact: 'deployed', stage: 'live' },
       ]),
     ).toEqual(['Choose an environment.'])
+  })
+
+  it('chooses what a failed check does after a promotion', async () => {
+    vi.mocked(patchInitiative).mockResolvedValue(leads)
+    const deploys = [
+      stage({
+        environment: 'staging',
+        exit: 'fact',
+        fact: 'deployed',
+        stage: 'staging',
+      }),
+      stage({
+        environment: 'production',
+        exit: 'fact',
+        fact: 'deployed',
+        promote: true,
+        stage: 'production',
+      }),
+    ]
+    render(
+      <InitiativeProcess
+        initiative={{ ...leads, stages: deploys } as Initiative}
+        orgSlug="acme"
+      />,
+    )
+    const select = screen.getByRole('combobox', { name: 'When a check fails' })
+    expect(select).toHaveTextContent('Hold the next promotion')
+    await userEvent.click(select)
+    await userEvent.click(
+      screen.getByRole('option', { name: 'Roll back the deploy' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save process' }))
+    await waitFor(() => expect(patchInitiative).toHaveBeenCalled())
+    expect(vi.mocked(patchInitiative).mock.calls[0][2]).toContainEqual({
+      op: 'replace',
+      path: '/stages',
+      value: [deploys[0], { ...deploys[1], on_failed_check: 'rollback' }],
+    })
   })
 
   it('shows the stage of the link', () => {

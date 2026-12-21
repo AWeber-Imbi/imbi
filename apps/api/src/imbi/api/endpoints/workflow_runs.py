@@ -85,6 +85,7 @@ from imbi.common.workflows.registry import get_ticket as get_step
 from imbi.common.workflows.registry import http as http_step
 from imbi.common.workflows.registry import memory_edit as edit_memory_step
 from imbi.common.workflows.registry import memory_read as read_memory_step
+from imbi.common.workflows.registry import report_check as check_step
 from imbi.common.workflows.registry import run_swarm as run_swarm_step
 from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import slack as slack_step
@@ -2385,6 +2386,71 @@ async def get_step_ticket(
         )
     params = get_step.Params.model_validate(step['input'])
     return await ticket_steps.read(db, tasks, org_id, params.ticket)
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/report-check',
+    response_model=check_step.Output,
+)
+async def report_step_check(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    tasks: ticket_store.Store,
+    auth: EngineAuth,
+    idempotency_key: IdempotencyKey,
+) -> dict[str, typing.Any]:
+    """Report the check of a running report_check step on its ticket.
+    Engine only. The workflow service account is the actor, as for the
+    report-check route. A repeat with the same ``Idempotency-Key``
+    returns the first result and writes nothing.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a running report_check step, or a call
+            with this key did not finish (``outcome_unknown``).
+        422: ``ticket_not_found``, or ``invalid_check``: a rendered
+            value is not valid for a check.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != check_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running report_check step',
+        )
+    try:
+        params = check_step.Params.model_validate(step['input'])
+        report = tickets.TicketCheckReport.model_validate(
+            params.model_dump(exclude={'ticket'})
+        )
+    except pydantic.ValidationError as e:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail={'error': 'invalid_check', 'message': str(e)[:500]},
+        ) from e
+    short_id = params.ticket.upper()
+
+    async def call() -> dict[str, typing.Any]:
+        try:
+            event = await tasks.report_check(
+                org_id,
+                short_id,
+                report.model_dump(mode='json', exclude_none=True),
+                ticket_store.Actor('system', auth.principal_name, 'api'),
+            )
+        except ticket_store.TaskNotFound as e:
+            raise fastapi.HTTPException(
+                status_code=422, detail={'error': 'ticket_not_found'}
+            ) from e
+        return {'task_id': short_id, 'event_id': str(event['event_id'])}
+
+    return await runs.once(
+        auth.principal_name, 'step-report-check', idempotency_key, call
+    )
 
 
 @workflow_runs_router.post(

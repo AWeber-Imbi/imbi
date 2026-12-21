@@ -77,6 +77,7 @@ from imbi.common.workflows.registry import (
     memory_read,
     model_decision,
     release,
+    report_check,
     rollback,
     run_swarm,
     run_workflow,
@@ -443,6 +444,7 @@ class Executors:
                 | 'get_ticket'
                 | 'update_ticket'
                 | 'create_ticket'
+                | 'report_check'
             ):
                 return await self._ticket(call)
             case 'run_workflow':
@@ -666,8 +668,22 @@ class Executors:
                 return await self._update_ticket(call)
             case 'create_ticket':
                 return await self._create_ticket(call)
+            case 'report_check':
+                return await self._report_check(call)
             case _:
                 return await self._assign_ticket(call)
+
+    async def _report_check(self, call: Call) -> Outcome:
+        params = _params(report_check.Params, call)
+        result = await self._ticket_step(
+            call,
+            'report-check',
+            # A replay returns the first event, so a retry writes one.
+            headers={'Idempotency-Key': call.idempotency_key},
+        )
+        if result is None:
+            raise StepError(f'ticket_not_found: {params.ticket}', retry=False)
+        return Outcome(output=result, reached_api=True)
 
     async def _assign_ticket(self, call: Call) -> Outcome:
         _params(assign_ticket.Params, call)

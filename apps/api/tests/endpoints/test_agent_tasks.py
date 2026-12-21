@@ -50,6 +50,7 @@ ALL_PERMISSIONS = frozenset(
         'ticket:create',
         'ticket:manage',
         'ticket:resolve',
+        'ticket:check',
         'ticket:delete',
     }
 )
@@ -2053,6 +2054,12 @@ class PermissionTests(AgentTaskTestCase):
                 {'owner': self.member},
             ),
             ('ticket:manage', 'POST', 'T-1/reply', {'body': 'Hi.'}),
+            (
+                'ticket:check',
+                'POST',
+                'T-1/checks',
+                {'name': 'smoke', 'verdict': 'pass'},
+            ),
             ('ticket:manage', 'POST', 'T-1/acknowledge', None),
             ('ticket:create', 'POST', 'T-1/retry', {}),
             ('ticket:read', 'POST', 'T-1/retry', {}),

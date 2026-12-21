@@ -217,7 +217,13 @@ class FakeApi:
         if path.endswith('/http'):
             return self.http_step
         if path.endswith(
-            ('/get-ticket', '/update-ticket', '/memory-read', '/memory-edit')
+            (
+                '/get-ticket',
+                '/update-ticket',
+                '/memory-read',
+                '/memory-edit',
+                '/report-check',
+            )
         ):
             return self.ticket_step
         if path.endswith('/create-ticket'):
@@ -1641,6 +1647,30 @@ class CrashTestCase(EngineTestCase):
             ),
         )
         self.assertEqual(step['port'], 2)
+
+    async def test_report_check(self) -> None:
+        output = {'task_id': 'T-1', 'event_id': 'e1'}
+        params = {'ticket': 'T-1', 'name': 'error-rate', 'verdict': 'fail'}
+        step = await self._ticket_run(
+            'report_check', params, httpx.Response(200, json=output)
+        )
+        self.assertEqual((step['port'], step['output']), (0, output))
+        self.assertTrue(
+            self.api.requests[-1][1].endswith('/steps/ticket/report-check')
+        )
+        self.api.ticket_step = lambda _request: httpx.Response(
+            422, json={'detail': {'error': 'ticket_not_found'}}
+        )
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('ticket', 'report_check', params),
+            ],
+            [_edge('start', 'ticket')],
+            {'on_failure': 'none'},
+        )
+        run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'failed', run)
 
     async def test_update_ticket_sends_its_key(self) -> None:
         seen: list[httpx.Request] = []
