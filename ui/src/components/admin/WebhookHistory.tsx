@@ -94,9 +94,9 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
     isFetchingNextPage,
     isLoading,
     refetch,
-  } = useInfiniteWebhookEvents(filters, toRefetchInterval(interval))
+  } = useInfiniteWebhookEvents(orgSlug, filters, toRefetchInterval(interval))
 
-  const pinnedQuery = useWebhookEvent(eventId)
+  const pinnedQuery = useWebhookEvent(orgSlug, eventId)
 
   // The options come from the organization's webhooks, not from the
   // loaded rows: a busy webhook fills every loaded page, so a quiet one

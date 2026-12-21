@@ -62,7 +62,7 @@ from .documents import (
 )
 from .egress_destinations import egress_destinations_router
 from .environments import environments_router
-from .events import events_project_router
+from .events import events_org_router, events_project_router
 from .initiatives import initiatives_router, pm_agent_router
 from .integration_workflow_steps import integration_workflow_steps_router
 from .integrations import integrations_router
@@ -310,6 +310,10 @@ org_router.include_router(
 org_router.include_router(
     webhooks_router,
     prefix='/webhooks',
+)
+org_router.include_router(
+    events_org_router,
+    prefix='/events',
 )
 org_router.include_router(
     operations_log_org_router,

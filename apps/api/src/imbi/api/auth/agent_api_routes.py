@@ -530,9 +530,9 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         # Operations log edits: an entry is an audit record. An agent adds entries (POST /organizations/{org_slug}/operations-log/) but does not change or delete them.
         'DELETE /organizations/{org_slug}/operations-log/{entry_id}',
         'PATCH /organizations/{org_slug}/operations-log/{entry_id}',
-        # Lists and records of every organization: an agent reaches its own organization's data only. Use the project route instead: GET /organizations/{org_slug}/projects/{project_id}/events/.
-        'GET /events/',
-        'GET /events/{event_id}',
+        # Organization event feed: an admin audit read. Use the project route instead: GET /organizations/{org_slug}/projects/{project_id}/events/.
+        'GET /organizations/{org_slug}/events/',
+        'GET /organizations/{org_slug}/events/{event_id}',
         'GET /users/',
         'GET /users/by-identity',
         'GET /users/{email}',

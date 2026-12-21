@@ -27,7 +27,7 @@ Each webhook belongs to one organization.
 | `webhook:read` | View webhooks | `admin`, `developer`, `default`, `readonly`, `imbi-scheduler` |
 | `webhook:update` | Update webhooks | `admin`, `developer` |
 | `webhook:delete` | Delete webhooks | `admin` |
-| `admin:events:read` | List events across every organization (audit / support) | none |
+| `admin:events:read` | List the events of the organization (audit / support) | none |
 
 <!-- END GENERATED -->
 
@@ -193,8 +193,7 @@ Use the filters to narrow the list:
 | Project | All projects, or one |
 | Time range | Last 24 hours, Last 7 days (default), Last 30 days, All time |
 
-The list reads the events of every organization, not only the
-organization that you select.
+The list shows only the deliveries of the organization that you select.
 
 To load the list again, click **Refresh now**. To load it again at an
 interval, select the interval in the **Auto-refresh** menu: Off (default),
