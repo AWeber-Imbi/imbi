@@ -22,10 +22,6 @@ export const STATUS_LABEL: Record<ComponentStatus, string> = {
 /** The marks a status menu offers, strictest last. */
 export const STATUS_OPTIONS: ComponentStatus[] = ['deprecated', 'forbidden']
 
-export function statusKind(status: ComponentStatus) {
-  return STATUS_KIND[status]
-}
-
 export function statusLabel(status: ComponentStatus) {
   return STATUS_LABEL[status]
 }

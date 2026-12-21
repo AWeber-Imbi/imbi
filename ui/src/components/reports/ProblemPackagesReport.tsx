@@ -10,7 +10,7 @@ import {
 } from '@/components/packages/AdvisoryChips'
 import { ComponentNotesDialog } from '@/components/packages/ComponentNotesDialog'
 import { EnvironmentChips } from '@/components/packages/EnvironmentChips'
-import { statusKind, statusLabel } from '@/components/packages/status'
+import { STATUS_KIND, statusLabel } from '@/components/packages/status'
 import { useComponentGovernance } from '@/components/packages/useComponentGovernance'
 import { Button } from '@/components/ui/button'
 import { FilterPopover } from '@/components/ui/filter-popover'
@@ -269,7 +269,7 @@ function FindingRow({
         </TableCell>
         <TableCell className="px-4 py-2">
           {row.status ? (
-            <StatusBadge status={statusKind(row.status)}>
+            <StatusBadge status={STATUS_KIND[row.status]}>
               {statusLabel(row.status)}
             </StatusBadge>
           ) : (
