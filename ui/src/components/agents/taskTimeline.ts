@@ -37,6 +37,7 @@ const SHOWN = new Set([
   'rank.changed',
   'reopened',
   'request.opened',
+  'request.rerouted',
   'request.resolved',
   'roles.changed',
   'stage.check_failed',
