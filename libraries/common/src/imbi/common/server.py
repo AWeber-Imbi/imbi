@@ -31,6 +31,7 @@ class _UvicornRunParams(typing.TypedDict):
     host: str
     log_config: dict[str, typing.Any]
     log_level: typing.NotRequired[str | int]
+    loop: str
     port: int
     reload: typing.NotRequired[bool]
     reload_dirs: typing.NotRequired[list[str]]
@@ -128,6 +129,9 @@ def serve(
         'env_file': env_file,
         'host': host,
         'log_config': config_data,
+        # Never uvloop: a subprocess it starts takes over SIGCHLD, and
+        # monty's (tokio) workers then stay zombies (#1553).
+        'loop': 'asyncio',
         'port': port,
     }
     if dev:
