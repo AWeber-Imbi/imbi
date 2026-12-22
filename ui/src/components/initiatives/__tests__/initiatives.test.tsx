@@ -37,6 +37,7 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
   useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
+  useOptionalOrganization: () => null,
 }))
 
 // fallow-ignore-next-line unresolved-import
@@ -51,7 +52,7 @@ vi.mock('@/hooks/useNavAccess', () => ({
 
 const initiative = (over: Partial<Initiative> = {}): Initiative => ({
   agents_answer_requests: false,
-  approval: {},
+  approval: { agent: null, role: null },
   assignees: { agents: [], people: [], teams: [] },
   cost_total: '12.50',
   created_at: '2026-12-01T00:00:00Z',
@@ -263,6 +264,29 @@ describe('InitiativeSettings', () => {
     await waitFor(() =>
       expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
         { op: 'replace', path: '/agents_answer_requests', value: true },
+      ]),
+    )
+  })
+
+  it('saves the role that approves proposals', async () => {
+    held.permissions.add('initiative:process')
+    vi.mocked(patchInitiative).mockResolvedValue(initiative())
+    render(
+      <InitiativeSettings
+        initiative={initiative({ roles: { lead: 'ada@example.com' } })}
+        orgSlug="acme"
+      />,
+    )
+    fireEvent.click(screen.getByLabelText('Approver role'))
+    fireEvent.click(screen.getByRole('option', { name: 'lead' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
+        {
+          op: 'replace',
+          path: '/approval',
+          value: { agent: null, role: 'lead' },
+        },
       ]),
     )
   })
