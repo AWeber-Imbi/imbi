@@ -257,6 +257,7 @@ unset.
 | `IMBI_INTERNAL_ASSISTANT_URL` | str | `''` | Internal URL of imbi-assistant, for the status dashboard. Empty: not probed. |
 | `IMBI_INTERNAL_GATEWAY_URL` | str | `''` | Internal URL of imbi-gateway, for the status dashboard |
 | `IMBI_INTERNAL_MCP_URL` | str | `''` | Internal URL of imbi-mcp, for the status dashboard |
+| `IMBI_INTERNAL_PM_URL` | str | `''` | Internal URL of imbi-pm, for the status dashboard |
 | `IMBI_INTERNAL_SCHEDULER_URL` | str | `''` | Internal URL of imbi-scheduler, for the status dashboard |
 | `IMBI_INTERNAL_SLACKBOT_URL` | str | `''` | Internal URL of imbi-slackbot, for the status dashboard and the messages of workflow `slack` steps. Empty: those steps fail with `slack_not_configured`. |
 | `IMBI_INTERNAL_WORKFLOWS_URL` | str | `''` | Internal URL of imbi-workflows, for the status dashboard |

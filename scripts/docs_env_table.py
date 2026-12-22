@@ -432,6 +432,8 @@ DESCRIPTIONS: dict[str, str] = {
     'status dashboard',
     'IMBI_INTERNAL_MCP_URL': 'Internal URL of imbi-mcp, for the status '
     'dashboard',
+    'IMBI_INTERNAL_PM_URL': 'Internal URL of imbi-pm, for the status '
+    'dashboard',
     'IMBI_INTERNAL_SCHEDULER_URL': 'Internal URL of imbi-scheduler, for the '
     'status dashboard',
     'IMBI_INTERNAL_SLACKBOT_URL': 'Internal URL of imbi-slackbot, for the '

@@ -97,7 +97,7 @@ class DashboardStatusEndpointTestCase(support.SharedAppTestCase):
         self.pg_size_patch = mock.patch.object(
             dashboard, '_postgres_size', mock.AsyncMock(return_value=4096)
         )
-        # All six sibling services configured.
+        # All seven sibling services configured.
         self.services_patch = mock.patch.object(
             dashboard.settings,
             'get_internal_services',
@@ -108,6 +108,7 @@ class DashboardStatusEndpointTestCase(support.SharedAppTestCase):
                 scheduler_url='http://scheduler:8005',
                 slackbot_url='http://slackbot:8004',
                 workflows_url='http://workflows:8006',
+                pm_url='http://pm:8007',
             ),
         )
         self.clickhouse_patch.start()
@@ -151,6 +152,7 @@ class DashboardStatusEndpointTestCase(support.SharedAppTestCase):
                 'Assistant',
                 'Gateway',
                 'MCP',
+                'PM agent',
                 'Scheduler',
                 'Slackbot',
                 'Workflows',
@@ -210,7 +212,7 @@ class DashboardStatusEndpointTestCase(support.SharedAppTestCase):
         """A non-200 from a service marks it down without failing others."""
 
         def handler(request: httpx.Request) -> httpx.Response:
-            if request.url.host == 'gateway':
+            if request.url.host in ('gateway', 'pm'):
                 return httpx.Response(503)
             return _ok_status_handler(request)
 
@@ -219,6 +221,7 @@ class DashboardStatusEndpointTestCase(support.SharedAppTestCase):
         self.assertEqual(200, response.status_code)
         services = {s['name']: s for s in response.json()['services']}
         self.assertEqual('down', services['Gateway']['status'])
+        self.assertEqual('down', services['PM agent']['status'])
         self.assertEqual('up', services['Assistant']['status'])
 
     def test_unconfigured_service_marked_down(self) -> None:
@@ -240,6 +243,8 @@ class DashboardStatusEndpointTestCase(support.SharedAppTestCase):
         self.assertEqual('not configured', services['Scheduler']['detail'])
         self.assertEqual('down', services['Workflows']['status'])
         self.assertEqual('not configured', services['Workflows']['detail'])
+        self.assertEqual('down', services['PM agent']['status'])
+        self.assertEqual('not configured', services['PM agent']['detail'])
 
     def test_requires_permission(self) -> None:
         """A non-admin without admin:dashboard:read is forbidden."""

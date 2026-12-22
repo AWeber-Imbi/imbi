@@ -5,6 +5,7 @@
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeftRight,
+  Bot,
   Box,
   CalendarClock,
   Database,
@@ -39,6 +40,7 @@ const SERVICE_ICONS: Record<string, LucideIcon> = {
   Assistant: Sparkles,
   Gateway: ArrowLeftRight,
   MCP: Plug,
+  'PM agent': Bot,
   Scheduler: CalendarClock,
   Slackbot: Hash,
   Workflows: Workflow,

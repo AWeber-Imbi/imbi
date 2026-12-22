@@ -266,6 +266,7 @@ class InternalServices(pydantic_settings.BaseSettings):
     assistant_url: str = ''
     gateway_url: str = ''
     mcp_url: str = ''
+    pm_url: str = ''
     scheduler_url: str = ''
     slackbot_url: str = ''
     workflows_url: str = ''
@@ -274,6 +275,7 @@ class InternalServices(pydantic_settings.BaseSettings):
         'assistant_url',
         'gateway_url',
         'mcp_url',
+        'pm_url',
         'scheduler_url',
         'slackbot_url',
         'workflows_url',
