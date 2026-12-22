@@ -273,20 +273,23 @@ describe('InitiativeSettings', () => {
     vi.mocked(patchInitiative).mockResolvedValue(initiative())
     render(
       <InitiativeSettings
-        initiative={initiative({ roles: { lead: 'ada@example.com' } })}
+        initiative={initiative({
+          approval: { agent: 'reviewer', role: null },
+          roles: { lead: 'ada@example.com' },
+        })}
         orgSlug="acme"
       />,
+    )
+    // The agent list does not have the saved agent.
+    expect(screen.getByLabelText('Approver agent')).toHaveTextContent(
+      'reviewer',
     )
     fireEvent.click(screen.getByLabelText('Approver role'))
     fireEvent.click(screen.getByRole('option', { name: 'lead' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
     await waitFor(() =>
       expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
-        {
-          op: 'replace',
-          path: '/approval',
-          value: { agent: null, role: 'lead' },
-        },
+        { op: 'replace', path: '/approval/role', value: 'lead' },
       ]),
     )
   })

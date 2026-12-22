@@ -189,6 +189,10 @@ function Approvers({
             options={[
               { label: 'No agent', value: '' },
               ...agents.map((a) => ({ label: a.name, value: a.slug })),
+              // The saved agent stays an option when the list does not have it.
+              ...(agent && !agents.some((a) => a.slug === agent)
+                ? [{ label: agent, value: agent }]
+                : []),
             ]}
             value={agent}
           />
@@ -290,16 +294,24 @@ function PMLimits({
   // A blank field is null: no cap, the limit of the org, no digest.
   const value = (d: typeof draft) => ({
     agents_answer_requests: d.agents_answer_requests,
-    approval: {
-      agent: d.approver_agent || null,
-      role: d.approver_role || null,
-    },
     propose_only: d.propose_only,
     slack_channel: d.slack_channel.trim() || null,
     spending_cap: d.spending_cap.trim() || null,
     ticket_limit: d.ticket_limit.trim() ? Number(d.ticket_limit) : null,
   })
-  const operations = buildDiffPatch(value(before), value(draft))
+  const approval = (d: typeof draft) => ({
+    agent: d.approver_agent || null,
+    role: d.approver_role || null,
+  })
+  // Each approver field has its own path: a save of the role does not
+  // send back an agent that a different person changed.
+  const operations = [
+    ...buildDiffPatch(value(before), value(draft)),
+    ...buildDiffPatch(approval(before), approval(draft)).map((op) => ({
+      ...op,
+      path: `/approval${op.path}`,
+    })),
+  ]
   const disabled = !canProcess || save.isPending
   return (
     <Card className="flex flex-col gap-4 p-5">
