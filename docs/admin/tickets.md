@@ -1175,7 +1175,10 @@ itself.
     or act as a person. Imbi checks each action again when it applies
     it, so a ticket that moved to another initiative after the proposal
     is refused.
-- **Approval:** with no approver on the initiative and propose only off,
+- **Approval:** set **Approver role** and **Approver agent** in the **PM
+  agent** card on the **Settings** tab of the initiative. You need
+  `initiative:process`. With no approver on the initiative and propose only off
+  for the organization and the initiative,
   Imbi applies a proposal at once. Else the proposal waits. The person in
   the role that approves decides it. With no person in that role, or when
   only propose only or an agent approver holds it, a person with

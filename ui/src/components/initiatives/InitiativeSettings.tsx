@@ -7,8 +7,10 @@ import {
   patchInitiative,
   removeInitiativeDependency,
 } from '@/api/endpoints'
+import { useAgentList } from '@/components/agents/agentQueries'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -115,11 +117,154 @@ function WaitsOn({
 
 const limitsOf = (i: Initiative) => ({
   agents_answer_requests: i.agents_answer_requests,
+  approver_agent: i.approval?.agent ?? '',
+  approver_role: i.approval?.role ?? '',
   propose_only: i.propose_only,
   slack_channel: i.slack_channel ?? '',
   spending_cap: i.spending_cap ?? '',
   ticket_limit: i.ticket_limit?.toString() ?? '',
 })
+
+type LimitField = 'slack_channel' | 'spending_cap' | 'ticket_limit'
+
+/** Who decides the proposals of the PM agent. */
+function Approvers({
+  agent,
+  disabled,
+  onChange,
+  orgSlug,
+  role,
+  roles,
+}: {
+  agent: string
+  disabled: boolean
+  onChange: (change: {
+    approver_agent?: string
+    approver_role?: string
+  }) => void
+  orgSlug: string
+  role: string
+  /** The roles of the initiative. */
+  roles: Initiative['roles']
+}) {
+  const agentId = useId()
+  const roleId = useId()
+  const { data: agents = [] } = useAgentList(orgSlug)
+  // The saved role stays an option when the initiative no longer has it.
+  const names = [
+    ...new Set([...Object.keys(roles ?? {}), role].filter(Boolean)),
+  ]
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label
+            className="text-secondary text-[13px] font-medium"
+            htmlFor={roleId}
+          >
+            Approver role
+          </label>
+          <Combobox
+            disabled={disabled}
+            id={roleId}
+            onChange={(v) => onChange({ approver_role: v })}
+            options={[
+              { label: 'No role', value: '' },
+              ...names.map((r) => ({ label: r, value: r })),
+            ]}
+            value={role}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label
+            className="text-secondary text-[13px] font-medium"
+            htmlFor={agentId}
+          >
+            Approver agent
+          </label>
+          <Combobox
+            disabled={disabled}
+            id={agentId}
+            onChange={(v) => onChange({ approver_agent: v })}
+            options={[
+              { label: 'No agent', value: '' },
+              ...agents.map((a) => ({ label: a.name, value: a.slug })),
+              // The saved agent stays an option when the list does not have it.
+              ...(agent && !agents.some((a) => a.slug === agent)
+                ? [{ label: agent, value: agent }]
+                : []),
+            ]}
+            value={agent}
+          />
+        </div>
+      </div>
+      <span className="text-tertiary text-[12.5px]">
+        The person in the approver role decides the proposals of the PM agent.
+        With no person in that role, a person with initiative:process decides.
+        With no role and no agent, Imbi applies them at once, unless{' '}
+        {PROPOSE_ONLY} is on here or for the organization. The approver agent
+        does not decide proposals yet. It answers agent requests when Agents
+        answer requests is on.
+      </span>
+    </div>
+  )
+}
+
+function LimitFields({
+  disabled,
+  draft,
+  invalid,
+  onChange,
+}: {
+  disabled: boolean
+  draft: Record<LimitField, string>
+  invalid: boolean
+  onChange: (change: Partial<Record<LimitField, string>>) => void
+}) {
+  const fields = [
+    ['spending_cap', 'Spending cap (USD)', 'No cap', 'Agent and PM cost.'],
+    [
+      'ticket_limit',
+      'Ticket limit',
+      'The limit of the org',
+      'Open tickets that the PM agent made.',
+    ],
+    [
+      'slack_channel',
+      'Slack channel ID',
+      'No digest',
+      'Gets the daily digest, such as C0123456789.',
+    ],
+  ] as const
+  return (
+    <>
+      <div className="grid grid-cols-3 gap-3">
+        {fields.map(([field, label, placeholder, hint]) => (
+          <label className="flex flex-col gap-1.5" key={field}>
+            <span className="text-secondary text-[13px] font-medium">
+              {label}
+            </span>
+            <Input
+              disabled={disabled}
+              inputMode={field === 'slack_channel' ? undefined : 'decimal'}
+              onChange={(e) => onChange({ [field]: e.target.value })}
+              placeholder={placeholder}
+              value={draft[field]}
+            />
+            <span className="text-tertiary text-[12.5px]">{hint}</span>
+          </label>
+        ))}
+      </div>
+      {invalid && (
+        <p className="text-danger text-xs" role="alert">
+          The cap is a number of dollars below 100,000,000, with at most 6
+          decimal places. The limit is a whole number from 0 to 1000. Leave a
+          field blank for none.
+        </p>
+      )}
+    </>
+  )
+}
 
 /** The limits on the PM agent for the initiative (ADR 0040). They need
  * `initiative:process`, as the process does. */
@@ -154,23 +299,20 @@ function PMLimits({
     spending_cap: d.spending_cap.trim() || null,
     ticket_limit: d.ticket_limit.trim() ? Number(d.ticket_limit) : null,
   })
-  const operations = buildDiffPatch(value(before), value(draft))
+  const approval = (d: typeof draft) => ({
+    agent: d.approver_agent || null,
+    role: d.approver_role || null,
+  })
+  // Each approver field has its own path: a save of the role does not
+  // send back an agent that a different person changed.
+  const operations = [
+    ...buildDiffPatch(value(before), value(draft)),
+    ...buildDiffPatch(approval(before), approval(draft)).map((op) => ({
+      ...op,
+      path: `/approval${op.path}`,
+    })),
+  ]
   const disabled = !canProcess || save.isPending
-  const fields = [
-    ['spending_cap', 'Spending cap (USD)', 'No cap', 'Agent and PM cost.'],
-    [
-      'ticket_limit',
-      'Ticket limit',
-      'The limit of the org',
-      'Open tickets that the PM agent made.',
-    ],
-    [
-      'slack_channel',
-      'Slack channel ID',
-      'No digest',
-      'Gets the daily digest, such as C0123456789.',
-    ],
-  ] as const
   return (
     <Card className="flex flex-col gap-4 p-5">
       <div>
@@ -192,6 +334,14 @@ function PMLimits({
           {PROPOSE_ONLY}
         </label>
       </div>
+      <Approvers
+        agent={draft.approver_agent}
+        disabled={disabled}
+        onChange={(change) => setDraft({ ...draft, ...change })}
+        orgSlug={orgSlug}
+        role={draft.approver_role}
+        roles={initiative.roles}
+      />
       <div className="flex items-start gap-2">
         <Switch
           checked={draft.agents_answer_requests}
@@ -211,30 +361,12 @@ function PMLimits({
           </span>
         </label>
       </div>
-      <div className="grid grid-cols-3 gap-3">
-        {fields.map(([field, label, placeholder, hint]) => (
-          <label className="flex flex-col gap-1.5" key={field}>
-            <span className="text-secondary text-[13px] font-medium">
-              {label}
-            </span>
-            <Input
-              disabled={disabled}
-              inputMode={field === 'slack_channel' ? undefined : 'decimal'}
-              onChange={(e) => setDraft({ ...draft, [field]: e.target.value })}
-              placeholder={placeholder}
-              value={draft[field]}
-            />
-            <span className="text-tertiary text-[12.5px]">{hint}</span>
-          </label>
-        ))}
-      </div>
-      {invalid && (
-        <p className="text-danger text-xs" role="alert">
-          The cap is a number of dollars below 100,000,000, with at most 6
-          decimal places. The limit is a whole number from 0 to 1000. Leave a
-          field blank for none.
-        </p>
-      )}
+      <LimitFields
+        disabled={disabled}
+        draft={draft}
+        invalid={invalid}
+        onChange={(change) => setDraft({ ...draft, ...change })}
+      />
       {canProcess && (
         <Button
           className="self-end"
