@@ -75,6 +75,13 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Next release
+
+- To show imbi-pm in the System Health report, set `IMBI_INTERNAL_PM_URL` on
+  imbi-api to the in-cluster URL of imbi-pm, for example
+  `http://imbi-pm:8007`. Empty: the report shows it as down, `not
+  configured`.
+
 ## 2.87.0
 
 1. Deploy imbi-slackbot immediately before imbi-api. A request or a

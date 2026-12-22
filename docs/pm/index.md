@@ -8,6 +8,9 @@ The service runs on port 8007. It has no public API. Its only endpoint is
 `GET /status`, which reports that the process is up and checks no
 dependency.
 
+To show imbi-pm in the System Health report, set `IMBI_INTERNAL_PM_URL` on
+imbi-api, for example `http://imbi-pm:8007`.
+
 ## How it works
 
 Each round, `imbi-pm` does these steps:
