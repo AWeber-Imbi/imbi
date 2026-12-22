@@ -1,4 +1,7 @@
+import asyncio
+import os
 import pathlib
+import sys
 import tempfile
 import tomllib
 import typing
@@ -7,8 +10,39 @@ from importlib import resources
 
 import tomli_w
 import typer.testing
+import uvicorn
 
 from imbi.common import helpers, server, settings
+from imbi.common.workflows import script_runner
+
+
+def _has_zombie_child() -> bool:
+    try:  # WNOWAIT looks without reaping.
+        found = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:  # No children at all.
+        return False
+    return found is not None
+
+
+async def _run_scripts_around_a_subprocess() -> bool:
+    async with script_runner.open_runner(
+        processes=2, max_memory=64 * 1024 * 1024, max_seconds=5.0
+    ) as runner:
+
+        async def scripts() -> None:
+            for _ in range(20):
+                async with runner.pool.checkout() as session:
+                    await session.feed_run('1 + 1')
+
+        await scripts()
+        # The services start subprocesses too: prompt render workers.
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, '-c', ''
+        )
+        await process.wait()
+        await scripts()
+        await asyncio.sleep(1)
+        return _has_zombie_child()
 
 
 class ServerCliTests(unittest.TestCase):
@@ -33,6 +67,7 @@ class ServerCliTests(unittest.TestCase):
             'factory': True,
             'host': '127.0.0.1',
             'log_config': self.log_config_data,
+            'loop': 'asyncio',
             'port': 8000,
         }
         self.cli = typer.Typer()
@@ -197,3 +232,15 @@ class ServerCliTests(unittest.TestCase):
             'package.module:func',
             **{**self.standard_kwargs, 'port': 9000},
         )
+
+    @unittest.skipUnless(
+        sys.platform == 'linux', 'only Linux reaps children through SIGCHLD'
+    )
+    def test_served_loop_leaves_no_zombie_workers(self) -> None:
+        server.serve('package.module:func')
+        config = uvicorn.Config(
+            'package.module:func',
+            loop=self.uvicorn_run.call_args.kwargs['loop'],
+        )
+        with asyncio.Runner(loop_factory=config.get_loop_factory()) as loop:
+            self.assertFalse(loop.run(_run_scripts_around_a_subprocess()))
