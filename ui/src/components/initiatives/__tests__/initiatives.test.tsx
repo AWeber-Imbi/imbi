@@ -36,8 +36,8 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
-  useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
   useOptionalOrganization: () => null,
+  useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
 }))
 
 // fallow-ignore-next-line unresolved-import
