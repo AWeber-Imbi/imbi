@@ -9,7 +9,9 @@ The service runs on port 8007. It has no public API. Its only endpoint is
 dependency.
 
 To show imbi-pm in the System Health report, set `IMBI_INTERNAL_PM_URL` on
-imbi-api, for example `http://imbi-pm:8007`.
+imbi-api, for example `http://imbi-pm:8007`. The Service of the Helm chart
+listens on port 8080: use `http://imbi-pm:8080` for a release named
+`imbi-pm`.
 
 ## How it works
 

@@ -212,7 +212,7 @@ class DashboardStatusEndpointTestCase(support.SharedAppTestCase):
         """A non-200 from a service marks it down without failing others."""
 
         def handler(request: httpx.Request) -> httpx.Response:
-            if request.url.host == 'gateway':
+            if request.url.host in ('gateway', 'pm'):
                 return httpx.Response(503)
             return _ok_status_handler(request)
 
@@ -221,6 +221,7 @@ class DashboardStatusEndpointTestCase(support.SharedAppTestCase):
         self.assertEqual(200, response.status_code)
         services = {s['name']: s for s in response.json()['services']}
         self.assertEqual('down', services['Gateway']['status'])
+        self.assertEqual('down', services['PM agent']['status'])
         self.assertEqual('up', services['Assistant']['status'])
 
     def test_unconfigured_service_marked_down(self) -> None:
