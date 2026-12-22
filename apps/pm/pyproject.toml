@@ -1,6 +1,6 @@
 [project]
 name = "imbi-pm"
-version = "2.87.0"
+version = "2.88.0"
 description = "Imbi PM agent service"
 readme = "README.md"
 requires-python = ">=3.14"
@@ -12,7 +12,7 @@ classifiers = []
 dependencies = [
   "fastapi>=0.135.1,<0.137",
   "httpx>=0.28.1",
-  "imbi-common[sentry,server]==2.87.0",
+  "imbi-common[sentry,server]==2.88.0",
   "pydantic~=2.12",
 ]
 
