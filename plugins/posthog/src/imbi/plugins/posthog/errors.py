@@ -14,6 +14,7 @@ import asyncio
 import collections.abc
 import contextlib
 import datetime
+import email.utils
 import time
 import typing
 import urllib.parse
@@ -46,11 +47,12 @@ _ORDER_BY = {
     'events': 'occurrences',
     'users': 'users',
 }
-_QUERY_STATUS = {
-    None: 'all',
-    'unresolved': 'active',
-    'resolved': 'resolved',
-    'muted': 'suppressed',
+#: The API filters one exact status, so some need two queries.
+_QUERY_STATUS: dict[base.ErrorStatus | None, tuple[str, ...]] = {
+    None: ('all',),
+    'unresolved': ('active',),
+    'resolved': ('resolved', 'pending_release'),
+    'muted': ('suppressed', 'archived'),
 }
 _STATUS: dict[str, base.ErrorStatus] = {
     'active': 'unresolved',
@@ -239,11 +241,10 @@ async def _query(
             f'PostHog rejected the API key ({status}): {response.text}'
         )
     if status == 429:
-        try:
-            wait = float(response.headers.get('retry-after', ''))
-        except ValueError:
-            wait = 60.0
-        raise PluginRateLimited(time.time() + wait, 'PostHog rate limit')
+        raise PluginRateLimited(
+            _retry_at(response.headers.get('retry-after', '')),
+            'PostHog rate limit',
+        )
     if status == 404:
         raise PluginResourceNotFound(
             f'PostHog has no such resource in project {project}'
@@ -254,6 +255,15 @@ async def _query(
         )
     response.raise_for_status()
     return as_dict(response.json())
+
+
+def _retry_at(header: str) -> float:
+    """``Retry-After`` is a delay in seconds or an HTTP date."""
+    with contextlib.suppress(ValueError):
+        return time.time() + float(header)
+    with contextlib.suppress(ValueError):
+        return email.utils.parsedate_to_datetime(header).timestamp()
+    return time.time() + 60.0
 
 
 def _row_fields(issue: _Record) -> _Record:
@@ -551,7 +561,6 @@ class PostHogErrors(base.ErrorsCapability):
             'dateRange': _date_range(
                 query.range, datetime.datetime.now(datetime.UTC)
             ),
-            'status': _QUERY_STATUS[query.status],
             'orderBy': _ORDER_BY[query.sort],
             'orderDirection': query.direction.upper(),
             'limit': max(1, min(query.limit, _MAX_ISSUES)),
@@ -560,17 +569,24 @@ class PostHogErrors(base.ErrorsCapability):
         }
         if query.text:
             body['searchQuery'] = query.text[:500]
+        reads = [
+            (environment, project, status)
+            for environment, project in projects.items()
+            for status in _QUERY_STATUS[query.status]
+        ]
         async with self._session(ctx, credentials) as client:
             pages = await asyncio.gather(
                 *(
-                    _query(client, project, 'issues', body)
-                    for project in projects.values()
+                    _query(
+                        client, project, 'issues', body | {'status': status}
+                    )
+                    for _, project, status in reads
                 )
             )
         rows = [
             _list_row(ctx, project, environment, issue)
-            for (environment, project), page in zip(
-                projects.items(), pages, strict=True
+            for (environment, project, _), page in zip(
+                reads, pages, strict=True
             )
             for issue in _records(page.get('results'))
         ]

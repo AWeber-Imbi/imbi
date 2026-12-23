@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { useSearchParams } from 'react-router-dom'
 
@@ -10,6 +10,7 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 
 import {
   defaultEnvironment,
@@ -101,12 +102,21 @@ export function useErrorFilters(environments: { slug: string }[]) {
   const [params] = useSearchParams()
   const provider = providerSort(params)
   // A sort by a column that only the browser sorts keeps the sort of the
-  // provider, so that it does not read the list again.
+  // provider, so that it does not read the list again. The URL holds it in
+  // ``psort`` and ``pdir``, so that a reload reads the same list.
   const local = params.has('sort') && !provider.sort
+  const saved = providerSort(params, 'p')
   const [kept, setKept] = useState(provider)
-  const sort = local ? kept : provider
+  const sort = !local ? provider : saved.sort ? saved : kept
   if (kept.sort !== sort.sort || kept.direction !== sort.direction)
     setKept(sort)
+  const psort = local ? (sort.sort ?? null) : null
+  const pdir = psort ? (sort.direction ?? null) : null
+  const [, patch] = useUrlPatch()
+  useEffect(() => {
+    if (params.get('psort') !== psort || params.get('pdir') !== pdir)
+      patch({ pdir, psort })
+  }, [params, patch, pdir, psort])
   const request: ErrorListParams = {
     environment: env === 'all' ? undefined : env,
     q: params.get('q') || undefined,
@@ -120,9 +130,13 @@ export function useErrorFilters(environments: { slug: string }[]) {
 /** The sort that the provider applies, from the `sort` and `dir` params. */
 function providerSort(
   params: URLSearchParams,
+  prefix = '',
 ): Pick<ErrorListParams, 'direction' | 'sort'> {
-  const sort = PROVIDER_SORTS.find((s) => s === params.get('sort'))
+  const sort = PROVIDER_SORTS.find((s) => s === params.get(`${prefix}sort`))
   return sort
-    ? { direction: params.get('dir') === 'asc' ? 'asc' : 'desc', sort }
+    ? {
+        direction: params.get(`${prefix}dir`) === 'asc' ? 'asc' : 'desc',
+        sort,
+      }
     : {}
 }

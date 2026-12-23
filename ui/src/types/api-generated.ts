@@ -21455,6 +21455,16 @@ export interface components {
             errors: number;
             /** Events */
             events: number;
+            /**
+             * Errors Partial
+             * @default false
+             */
+            errors_partial: boolean;
+            /**
+             * Events Partial
+             * @default false
+             */
+            events_partial: boolean;
         };
         /** ErrorDeployment */
         ErrorDeployment: {

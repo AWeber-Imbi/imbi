@@ -239,7 +239,7 @@ A person's link to their own account on an external platform, through one integr
 _Avoid_: OAuth identity
 
 **Error**:
-One group of like exceptions that an error tracking system reports for a project. Imbi reads it from the system and stores only its link to a ticket.
+One group of like exceptions that an error tracking system reports for a project.
 _Avoid_: issue, incident
 
 **Error Event**:

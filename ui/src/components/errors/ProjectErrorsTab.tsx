@@ -290,7 +290,7 @@ export function ProjectErrorsTab({
           patch({ dir: null, sort: null })
           setSource(v)
         }}
-        source={selected?.slug ?? ''}
+        source={shown?.slug ?? ''}
         sources={sources}
       >
         <div className="text-secondary ml-auto flex items-center gap-1 text-xs">

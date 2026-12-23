@@ -101,14 +101,16 @@ const rowKey = (e: OrgErrorRow) =>
 export function ErrorsPage() {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug ?? ''
-  const canRead = useHasPermission('error:read', orgSlug)
+  const canReadErrors = useHasPermission('error:read', orgSlug)
+  const canReadProjects = useHasPermission('project:read', orgSlug)
+  const canRead = canReadErrors && canReadProjects
   return (
     <ZonePage>
       {canRead ? (
         <OrgErrors key={orgSlug} orgSlug={orgSlug} />
       ) : (
         <StateCard title="You cannot see errors">
-          Ask an organization admin for error:read.
+          Ask an organization admin for error:read and project:read.
         </StateCard>
       )}
     </ZonePage>
@@ -466,8 +468,12 @@ function ProjectRows({
   const header = (key: string, label: string, facet?: 'project' | 'team') =>
     sortHeader(sort, key, label, facet && facets.facet(facet, label))
   const count = (p: OrgErrorProject, slug: string, field: CountField) => {
-    const value = p.counts?.[slug]?.[field]
-    if (value !== undefined) return formatCount(value)
+    const counts = p.counts?.[slug]
+    if (counts) {
+      const value = counts[field]
+      if (!counts[`${field}_partial`]) return formatCount(value)
+      return value ? `${formatCount(value)}+` : 'Unknown'
+    }
     const lost = failed.some(
       (f) => f.project_id === p.project_id && f.source === slug,
     )
@@ -552,8 +558,9 @@ function SeverityMarker({ severity }: { severity?: null | string }) {
 
 /** No errors at any source, and every source answered. */
 const isQuiet = (p: OrgErrorProject, failed: FailedProject[]) =>
-  Object.values(p.counts ?? {}).every((c) => c.errors === 0) &&
-  !failed.some((f) => f.project_id === p.project_id)
+  Object.values(p.counts ?? {}).every(
+    (c) => c.errors === 0 && !c.errors_partial,
+  ) && !failed.some((f) => f.project_id === p.project_id)
 
 /** The projects that the table lists: those with something to read. */
 const quietLast = (projects: OrgErrorProject[], failed: FailedProject[]) =>
@@ -611,6 +618,10 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
       : e.substatus === 'new' || e.substatus === 'regressed',
   ).length
   const failed = data?.failed ?? []
+  // A lower bound shows a "+".
+  const more = connected.some((p) => p.counts?.[slug]?.errors_partial)
+    ? '+'
+    : ''
 
   return (
     <div className="space-y-4">
@@ -618,7 +629,7 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
         <StatCard
           label={`${status === 'all' ? 'All' : status} errors, ${provider}`}
           loading={!data}
-          value={formatCount(total)}
+          value={formatCount(total) + more}
         />
         <StatCard
           label={
@@ -697,7 +708,7 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
           />
           <p className="text-secondary text-center text-xs" role="status">
             {total > rows.length
-              ? `First ${formatCount(rows.length)} of ${formatCount(total)} errors, last ${RANGE_LABEL[range]}`
+              ? `First ${formatCount(rows.length)} of ${formatCount(total)}${more} errors, last ${RANGE_LABEL[range]}`
               : `${formatCount(rows.length)} errors, last ${RANGE_LABEL[range]}`}
             {ascendingNote(
               shown?.provider,

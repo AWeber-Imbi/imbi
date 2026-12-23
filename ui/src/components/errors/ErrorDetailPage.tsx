@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -18,6 +18,7 @@ import {
 import { getReleaseHistory } from '@/api/releases'
 import { useTicketHref } from '@/components/agents/agentsNav'
 import { NewTaskDialog } from '@/components/agents/NewTaskDialog'
+import { errorMessage } from '@/components/agents/taskQueries'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -300,11 +301,33 @@ export function ErrorDetailPage({
   // "Latest" changes, so the URL keeps the id of the event it shows.
   const loadedId = event.data?.id
   useEffect(() => {
-    if (!loadedId || eventId === loadedId) return
+    // Wait for a refresh, or "Latest" would pin the cached event.
+    if (!loadedId || eventId === loadedId || event.isFetching) return
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(loadedId)) return
     queryClient.setQueryData(['projectErrorEvent', ref, loadedId], event.data)
     patch({ eventId: loadedId })
-  }, [loadedId, eventId, event.data, patch, queryClient, ref])
+  }, [loadedId, eventId, event.data, event.isFetching, patch, queryClient, ref])
+
+  // A ticket that was made but not linked. The person retries the link,
+  // and does not make a second ticket.
+  const [unlinked, setUnlinked] = useState<{ key: string; ref: ErrorRef }>()
+  const pending = unlinked?.ref === ref ? unlinked.key : undefined
+  const linkTicket = async (key: string) => {
+    try {
+      const link = await linkProjectErrorTicket(ref, key)
+      queryClient.setQueryData(
+        detailKey,
+        (old: typeof data) => old && { ...old, ticket: link },
+      )
+      setUnlinked(undefined)
+      toast.success(`Ticket ${key} created`)
+    } catch (err) {
+      setUnlinked({ key, ref })
+      toast.error(
+        `${key} was created, but not linked: ${errorMessage(err as Error)}`,
+      )
+    }
+  }
 
   const loaded = !!detail
   useEffect(() => {
@@ -319,6 +342,7 @@ export function ErrorDetailPage({
     canCreate &&
     !!data &&
     !data.ticket &&
+    !pending &&
     !event.isPending
 
   const absent = detail
@@ -433,6 +457,17 @@ export function ErrorDetailPage({
                       Open ticket {data.ticket.key}
                     </Link>
                   </Button>
+                ) : pending ? (
+                  <>
+                    <Button asChild variant="outline">
+                      <Link to={ticketHref(orgSlug, pending)}>
+                        Open ticket {pending}
+                      </Link>
+                    </Button>
+                    <Button onClick={() => void linkTicket(pending)}>
+                      Retry link
+                    </Button>
+                  </>
                 ) : (
                   canCreate && (
                     <Button onClick={() => patch({ ticket: 'new' })}>
@@ -643,14 +678,7 @@ export function ErrorDetailPage({
         <NewTaskDialog
           isOpen
           onClose={() => patch({ ticket: null })}
-          onCreated={async (ticket) => {
-            const link = await linkProjectErrorTicket(ref, ticket.short_id)
-            queryClient.setQueryData(
-              detailKey,
-              (old: typeof data) => old && { ...old, ticket: link },
-            )
-            toast.success(`Ticket ${ticket.short_id} created`)
-          }}
+          onCreated={(ticket) => linkTicket(ticket.short_id)}
           prefill={ticketPrefill({
             detail: data.detail,
             errorUrl: `${window.location.origin}${window.location.pathname}${

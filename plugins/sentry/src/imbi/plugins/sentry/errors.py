@@ -7,6 +7,7 @@ Imbi wants the raise site first, so this module reverses both.
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import re
 import time
@@ -219,10 +220,13 @@ def _row_values(issue: dict[str, typing.Any]) -> dict[str, typing.Any]:
     }
 
 
-def _row(issue: dict[str, typing.Any]) -> ErrorRow:
+def _row(issue: dict[str, typing.Any], environment: str | None) -> ErrorRow:
+    """``environment`` is the Imbi slug that filtered the list."""
     stats = as_list(as_dict(issue.get('stats')).get('auto'))
     return ErrorRow(
-        **_row_values(issue), trend=[int(point[1]) for point in stats]
+        **_row_values(issue),
+        environment=environment,
+        trend=[int(point[1]) for point in stats],
     )
 
 
@@ -435,8 +439,12 @@ class SentryErrors(ErrorsCapability):
             if environment:  # Sentry has never seen this environment.
                 return ErrorList(total=0)
             raise
-        except _Forbidden:
-            if await client.get_project(s, slug) is None:
+        except _Forbidden as forbidden:
+            try:
+                project = await client.get_project(s, slug)
+            except client.SentryClientError:
+                raise forbidden from None
+            if project is None:
                 raise PluginProjectNotMapped(
                     f'Sentry project {slug!r} does not exist'
                 ) from None
@@ -444,7 +452,7 @@ class SentryErrors(ErrorsCapability):
         hits = response.headers.get('X-Hits', '')
         return ErrorList(
             errors=[
-                _row(i)
+                _row(i, query.environment)
                 for i in map(as_dict, as_list(_payload(response)))
                 if as_dict(i.get('project')).get('slug') == slug
             ],
@@ -469,6 +477,8 @@ class SentryErrors(ErrorsCapability):
                 slug = _slug(ctx)
             except PluginProjectNotMapped as exc:
                 results[ctx.project_id] = exc
+                if on_result:
+                    await on_result(ctx.project_id, exc)
                 continue
             environment = _environment(ctx, query.environment)
             groups.setdefault(environment, []).append((ctx, slug))
@@ -476,15 +486,15 @@ class SentryErrors(ErrorsCapability):
             for start in range(0, len(members), _BULK_PROJECTS):
                 chunk = members[start : start + _BULK_PROJECTS]
                 try:
-                    found = await self._list_chunk(
-                        chunk, credentials, query, environment
+                    found = await asyncio.wait_for(
+                        self._list_chunk(
+                            chunk, credentials, query, environment
+                        ),
+                        call_timeout,
                     )
-                    results |= found
-                    if on_result:
-                        for project_id, result in found.items():
-                            await on_result(project_id, result)
                 except _Forbidden:
                     # One stale link fails the whole call; ask one by one.
+                    # The base method calls ``on_result`` itself.
                     results |= await super().list_errors_bulk(
                         [ctx for ctx, _ in chunk],
                         credentials,
@@ -493,8 +503,13 @@ class SentryErrors(ErrorsCapability):
                         call_timeout=call_timeout,
                         on_result=on_result,
                     )
+                    continue
                 except Exception as exc:  # noqa: BLE001
-                    results |= {ctx.project_id: exc for ctx, _ in chunk}
+                    found = {ctx.project_id: exc for ctx, _ in chunk}
+                results |= found
+                if on_result:
+                    for project_id, result in found.items():
+                        await on_result(project_id, result)
         return results
 
     async def _list_chunk(
@@ -524,15 +539,16 @@ class SentryErrors(ErrorsCapability):
             if not cursor:
                 break
         results: dict[str, ErrorList | Exception] = {}
+        limit = max(1, min(query.limit, _PAGE_SIZE))
         for ctx, slug in chunk:
             rows = [
-                _row(i)
+                _row(i, query.environment)
                 for i in issues
                 if as_dict(i.get('project')).get('slug') == slug
             ]
-            truncated = cursor is not None or len(rows) > query.limit
+            truncated = cursor is not None or len(rows) > limit
             results[ctx.project_id] = ErrorList(
-                errors=rows[: query.limit],
+                errors=rows[:limit],
                 total=None if cursor else len(rows),
                 truncated=truncated,
             )

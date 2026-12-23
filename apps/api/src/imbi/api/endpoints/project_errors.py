@@ -8,6 +8,7 @@ import asyncio
 import collections.abc
 import datetime
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -131,6 +132,9 @@ class OrgErrorRow(ErrorRow):
 class ErrorCounts(pydantic.BaseModel):
     errors: int
     events: int
+    #: The provider read stopped early, so the count is a lower bound.
+    errors_partial: bool = False
+    events_partial: bool = False
 
 
 class OrgErrorProject(pydantic.BaseModel):
@@ -542,6 +546,19 @@ def _latest_before(
     )
 
 
+def _deployments(
+    rows: list[dict[str, typing.Any]],
+) -> list[ErrorDeployment]:
+    return [
+        ErrorDeployment(
+            time=clickhouse.as_utc(row['occurred_at']),
+            version=row.get('version') or None,
+            environment=str(row['environment_slug']),
+        )
+        for row in rows
+    ]
+
+
 @project_errors_router.get('/{source}/{environment}/{error_id}')
 async def get_project_error(
     org_slug: str,
@@ -562,20 +579,18 @@ async def get_project_error(
         db, org_slug, org_id, project_id, source, environment
     )
     since = datetime.datetime.now(datetime.UTC) - ERROR_RANGES[range]
+    params: dict[str, typing.Any] = {
+        'org_id': org_id,
+        'project_id': project_id,
+        'since': since,
+        'environment': ctx.environment or '',
+    }
     detail, rows, link = await asyncio.gather(
         _call(
             resolved,
             lambda h, creds: h.get_error(ctx, creds, error_id, range),
         ),
-        clickhouse.query(
-            _DEPLOYMENTS_SQL,
-            {
-                'org_id': org_id,
-                'project_id': project_id,
-                'since': since,
-                'environment': ctx.environment or '',
-            },
-        ),
+        clickhouse.query(_DEPLOYMENTS_SQL, params),
         store.error_link(
             org_id,
             project_id,
@@ -587,15 +602,18 @@ async def get_project_error(
     if not holds(auth, 'error:sensitive:read'):
         detail.breakdowns = [b for b in detail.breakdowns if not b.private]
     detail.repository_url = ctx.project_links.get('github-repository')
-    deployments = [
-        ErrorDeployment(
-            time=clickhouse.as_utc(row['occurred_at']),
-            version=row.get('version') or None,
-            environment=str(row['environment_slug']),
-        )
-        for row in rows
-    ]
-    at = _latest_before(detail.first_seen, [d.time for d in deployments])
+    deployments = _deployments(rows)
+    candidates = deployments
+    if detail.first_seen:
+        # The deployment before the first event can be older than the range.
+        start = clickhouse.as_utc(detail.first_seen) - _AFTER_DEPLOY
+        if start < since:
+            candidates = _deployments(
+                await clickhouse.query(
+                    _DEPLOYMENTS_SQL, {**params, 'since': start}
+                )
+            )
+    at = _latest_before(detail.first_seen, [d.time for d in candidates])
     return ProjectErrorResponse(
         source=resolved.integration_slug,
         provider=resolved.plugin_slug,
@@ -604,7 +622,7 @@ async def get_project_error(
         ticket=ErrorTicket(id=str(link['id']), key=link['short_id'])
         if link
         else None,
-        first_seen_after=next((d for d in deployments if d.time == at), None),
+        first_seen_after=next((d for d in candidates if d.time == at), None),
     )
 
 
@@ -716,15 +734,21 @@ async def _bulk(
     misses: list[PluginContext] = []
     keys: dict[str, str] = {}
     resolved = group[0][1]
-    for project, binding in group:
-        ctx = _context(binding, project, org_slug, org_id)
-        key = _cache_key(ctx, query)
-        cached = await _cache_get(key)
-        if cached is None:
-            misses.append(ctx)
-            keys[project.id] = key
-        else:
-            out[project.id] = cached[1]
+    contexts = [
+        _context(binding, project, org_slug, org_id)
+        for project, binding in group
+    ]
+    # Batched, so that a large organization does not use up the pool.
+    for batch in itertools.batched(contexts, 50, strict=False):
+        found = await asyncio.gather(
+            *(_cache_get(_cache_key(ctx, query)) for ctx in batch)
+        )
+        for ctx, cached in zip(batch, found, strict=True):
+            if cached is None:
+                misses.append(ctx)
+                keys[ctx.project_id] = _cache_key(ctx, query)
+            else:
+                out[ctx.project_id] = cached[1]
     if not misses:
         return out
 
@@ -896,6 +920,8 @@ async def list_org_errors(
                 if result.total is None
                 else result.total,
                 events=sum(e.events for e in result.errors),
+                errors_partial=result.total is None and result.truncated,
+                events_partial=result.truncated,
             )
             if item.slug == selected:
                 truncated = truncated or result.truncated

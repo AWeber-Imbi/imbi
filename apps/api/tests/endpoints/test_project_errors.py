@@ -376,7 +376,15 @@ class ProjectErrorsTestCase(support.SharedAppTestCase):
         self.assertEqual(data['failed'], [])
         (project,) = data['projects']
         self.assertEqual(
-            project['counts'], {'sentry': {'errors': 2, 'events': 6}}
+            project['counts'],
+            {
+                'sentry': {
+                    'errors': 2,
+                    'events': 6,
+                    'errors_partial': False,
+                    'events_partial': False,
+                }
+            },
         )
 
     def test_organization_page_names_failed_projects(self) -> None:
@@ -405,6 +413,12 @@ class ErrorStorageTests(test_agent_task_harness.HarnessTestCase):
         found = await self.store.error_link(self.org, *key)
         assert found is not None
         self.assertEqual(str(found['id']), self.task['id'])
+        # The same error, read with an environment filter.
+        filtered = await self.store.error_link(
+            self.org, 'p1', 'sentry', 'production', '1'
+        )
+        assert filtered is not None
+        self.assertEqual(str(filtered['id']), self.task['id'])
         self.assertIsNone(await self.store.error_link('other', *key))
         self.assertIsNone(
             await self.store.set_error_link('other', 'T-1', *key, actor)

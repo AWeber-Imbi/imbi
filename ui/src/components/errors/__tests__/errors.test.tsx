@@ -153,7 +153,23 @@ describe('ProjectErrorsTab', () => {
     screen.getByText(/Sentry cannot sort ascending/)
     fireEvent.click(screen.getByRole('button', { name: 'Error' }))
     await waitFor(() => expect(window.location.search).toContain('sort=error'))
+    // The URL keeps the provider sort, so a reload reads the same list.
+    await waitFor(() =>
+      expect(window.location.search).toContain('psort=events'),
+    )
     expect(errorsApi.listProjectErrors).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads with the saved provider sort after a reload', async () => {
+    at('/x?sort=error&psort=events&pdir=asc')
+    render(tab())
+    await screen.findByText('Boom a')
+    expect(errorsApi.listProjectErrors).toHaveBeenCalledWith(
+      'acme',
+      'p1',
+      expect.objectContaining({ direction: 'asc', sort: 'events' }),
+      expect.anything(),
+    )
   })
 
   it('applies a column filter from the URL', async () => {

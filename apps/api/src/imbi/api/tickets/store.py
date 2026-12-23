@@ -4237,7 +4237,11 @@ class TicketStore:
         environment: str,
         error_id: str,
     ) -> Row | None:
-        """Return ``id`` and ``short_id`` of the ticket of an error."""
+        """Return ``id`` and ``short_id`` of the ticket of an error.
+
+        One error can be seen in many environments, so a link made in
+        another environment counts; the link of ``environment`` wins.
+        """
         async with self._pool.connection() as conn:
             return await _fetch_one(
                 conn,
@@ -4246,9 +4250,9 @@ class TicketStore:
                 ' ON t.organization_id = e.organization_id'
                 ' AND t.id = e.ticket_id'
                 ' WHERE e.organization_id = %s AND e.project_id = %s'
-                ' AND e.source = %s AND e.environment = %s'
-                ' AND e.error_id = %s',
-                (organization_id, project_id, source, environment, error_id),
+                ' AND e.source = %s AND e.error_id = %s'
+                ' ORDER BY e.environment = %s DESC, e.added_at DESC LIMIT 1',
+                (organization_id, project_id, source, error_id, environment),
             )
 
     async def set_error_link(

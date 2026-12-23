@@ -352,7 +352,9 @@ from Sentry or PostHog. Imbi stores no error data.
   not copy variables, user data, breadcrumbs, or recordings.
 - **Work > Errors** shows the errors of all projects. Its **Projects**
   view does not list the projects that have no errors. **Show them** adds
-  the projects that have no error provider.
+  the projects that have no error provider. A count with a `+` is a lower
+  bound, because the provider did not send all errors. **Work > Errors**
+  also needs the `project:read` permission.
 - The URL keeps the view, so you can share a link to it.
 
 You need the `error:read` permission. Private data in an event (user,

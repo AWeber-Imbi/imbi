@@ -138,6 +138,29 @@ class ErrorsTestCase(unittest.IsolatedAsyncioTestCase):
             first.calls.last.request.headers['authorization'],
         )
 
+    async def test_status_with_two_provider_states(self) -> None:
+        route = self.router.post(url('2', 'issues')).respond(
+            json={'results': []}
+        )
+        await self.capability.list_errors(
+            context(),
+            CREDENTIALS,
+            base.ErrorQuery(environment='staging', status='muted'),
+        )
+        self.assertEqual(
+            ['archived', 'suppressed'],
+            sorted(
+                json.loads(call.request.content)['status']
+                for call in route.calls
+            ),
+        )
+
+    def test_retry_after_date(self) -> None:
+        self.assertEqual(
+            1_800_000_000,
+            posthog._retry_at('Fri, 15 Jan 2027 08:00:00 GMT'),
+        )
+
     async def test_list_one_environment(self) -> None:
         route = self.router.post(url('2', 'issues')).respond(
             json={'results': []}
