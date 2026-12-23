@@ -857,6 +857,11 @@ class SwarmRun(task.TaskRun):
     def instruction(self) -> str:
         return str(self.session['prompt'])
 
+    async def read_history(self) -> str:
+        """None: the engine gives each session its whole prompt, and no
+        session is open yet when the task starts."""
+        return ''
+
     async def _ask_for_outcome(
         self,
         client: sdk.ClaudeSDKClient,  # noqa: ARG002

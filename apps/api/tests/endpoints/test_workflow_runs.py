@@ -1636,6 +1636,40 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         self.assertEqual(again.json(), expected)
         self.assertFalse(self.post.called)
 
+    async def _post_to_team(
+        self, key: str, project: str, **params: str
+    ) -> httpx.Response:
+        await self._set_input(team_of=project, text='Hi', **params)
+        return await self._run_step(key)
+
+    async def test_team_channel(self) -> None:
+        project = f'{self.org}-project'
+        await self.graph.execute(
+            'MATCH (o:Organization {{id: {org}}})'
+            ' CREATE (p:Project {{id: {project}}})-[:OWNED_BY]->'
+            '(t:Team {{id: {project}, slug: {project},'
+            " slack_channel: '#backend'}})-[:BELONGS_TO]->(o)"
+            ' RETURN t',
+            {'org': self.org, 'project': project},
+            ['t'],
+        )
+        response = await self._post_to_team(
+            'team:1', project, fallback_channel='C0123456789'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self._posted()['channel'], 'backend')
+
+        response = await self._post_to_team(
+            'team:2', 'none', fallback_channel='C0123456789'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self._posted()['channel'], 'C0123456789')
+
+        calls = self.post.call_count
+        response = await self._post_to_team('team:3', 'none')
+        self.assertEqual(response.json()['error'], 'no_channel')
+        self.assertEqual(self.post.call_count, calls)
+
     async def test_invalid_user(self) -> None:
         response = await self._post_to_user(user='nobody@example')
         self.assertEqual(response.status_code, 422, response.text)

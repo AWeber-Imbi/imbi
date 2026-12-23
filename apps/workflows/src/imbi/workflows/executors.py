@@ -642,10 +642,12 @@ class Executors:
             raise StepError(
                 'outcome_unknown', retry=False, responded=e.responded
             ) from e
-        if posted.get('error') == slack.NO_SLACK_USER:
+        skipped = {slack.NO_SLACK_USER: 1, slack.NO_CHANNEL: 2}
+        port = skipped.get(str(posted.get('error')))
+        if port is not None:
             return Outcome(
                 output={'channel': '', 'ts': None, 'permalink': None},
-                port=1,
+                port=port,
                 reached_api=True,
             )
         if posted.get('error'):

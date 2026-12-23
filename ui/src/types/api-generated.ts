@@ -10303,7 +10303,10 @@ export interface paths {
          *     the text keeps the bare email, which notifies no one. A step with a
          *     ``ticket`` shows the ticket below the message (see
          *     :func:`workflow_tickets.with_ticket_block`). A step with a ``user``
-         *     sends a direct message; with a ``ticket`` too, it goes in the thread
+         *     sends a direct message; a step with ``team_of`` posts to the channel
+         *     of the team that owns that project, else to ``fallback_channel``,
+         *     else nowhere (``no_channel``); with a ``ticket`` too, a direct
+         *     message goes in the thread
          *     of the person for the ticket (:mod:`imbi.common.slack_threads`),
          *     and a new thread shows the ticket. The first line of each message
          *     names the workflow and links to the run (:func:`_sender_line`).

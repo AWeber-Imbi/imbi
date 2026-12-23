@@ -37,6 +37,10 @@ MENTION = re.compile(r'<@([^@\s<>|]+@[^@\s<>|]+\.[^@\s<>|.]+)>')
 #: account, or the account is a bot. The step takes ``No Slack user``.
 NO_SLACK_USER = 'no_slack_user'
 
+#: The ``error`` of the Slack route when the team of the project has no
+#: channel and the step has no fallback. The step takes ``No channel``.
+NO_CHANNEL = 'no_channel'
+
 #: The timestamp of a Slack message, which is its id in the channel.
 MESSAGE_TS = re.compile(r'^[0-9]{10}\.[0-9]{6}$')
 
@@ -55,7 +59,7 @@ class Params(pydantic.BaseModel):
         default=None,
         pattern=_CHANNEL,
         description='Channel ID, for example C0123456789. Invite the '
-        'Imbi bot to the channel first. Set this or user.',
+        'Imbi bot to the channel first. Set this, user, or team_of.',
     )
     user: str | None = pydantic.Field(
         default=None,
@@ -63,7 +67,20 @@ class Params(pydantic.BaseModel):
         description='A person to send the message to as a direct '
         'message: an email address, or a reference such as '
         '{{ trigger.assignee }}. With a ticket, the message goes in the '
-        "person's thread for the ticket. Set this or channel.",
+        "person's thread for the ticket. Set this, channel, or team_of.",
+    )
+    team_of: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description='A project id, or a reference such as '
+        '{{ trigger.project }}. The message goes to the Slack channel '
+        'of the team that owns the project. Set this, channel, or user.',
+    )
+    fallback_channel: str | None = pydantic.Field(
+        default=None,
+        pattern=_CHANNEL,
+        description='Channel ID to use when the team of team_of has no '
+        'Slack channel. Without it, the step posts nothing.',
     )
     text: str = pydantic.Field(
         min_length=1,
@@ -91,9 +108,12 @@ class Params(pydantic.BaseModel):
 
     @pydantic.model_validator(mode='after')
     def _one_target(self) -> typing.Self:
-        if (self.channel is None) == (self.user is None):
-            raise ValueError('Set either channel or user')
-        if self.user is not None and self.thread_ts is not None:
+        targets = (self.channel, self.user, self.team_of)
+        if sum(target is not None for target in targets) != 1:
+            raise ValueError('Set one of channel, user, or team_of')
+        if self.fallback_channel is not None and self.team_of is None:
+            raise ValueError('fallback_channel is only for team_of')
+        if self.channel is None and self.thread_ts is not None:
             raise ValueError(
                 'thread_ts is only for a channel; a message to a user '
                 'goes in the thread of its ticket'
@@ -103,7 +123,7 @@ class Params(pydantic.BaseModel):
 
 class Output(pydantic.BaseModel):
     #: The channel id; for a ``user``, the direct message channel. Empty
-    #: on the ``No Slack user`` port.
+    #: on the ``No Slack user`` and ``No channel`` ports.
     channel: str
     #: The timestamp of the message. ``None`` when an operator marked an
     #: unknown send done.
@@ -131,8 +151,8 @@ STEP = step_type.StepType(
         'permalink': 'https://example.slack.com/archives/C0123456789'
         '/p1700000000000100',
     },
-    # The first port keeps the edges of the steps saved before the second.
-    ports=('Posted', 'No Slack user'),
+    # New ports go last, so that the edges of saved steps stay.
+    ports=('Posted', 'No Slack user', 'No channel'),
     side_effect=True,
     timeout_seconds=120,
     # Only ``slack_ratelimited`` and ``slack_lookup_failed`` are
