@@ -7,7 +7,8 @@ Date: 2026-12-23
 Proposed
 
 Related: [ADR 0039](0039-initiative-processes-and-gates.md) (Imbi promotes
-to production and checks the health).
+to production, checks reported on a ticket hold its promotions, and a stage
+can roll back).
 
 ## Context
 
@@ -18,17 +19,28 @@ for production while the staging acceptance tests are still running, or
 after they failed.
 
 Imbi already has a CI status for each commit (pass, fail, warn, or
-unknown). That does not answer this question, for two reasons:
+unknown), and the promote gate reads it for the deployed commit. That
+gives the wrong answer here, for three reasons:
 
 - **A running build reads as unknown.** The GitHub plugin returns
   `unknown` while any check run on the commit is not complete. Imbi cannot
-  tell "still running" from "never ran".
+  tell "still running" from "never ran", and the gate lets `unknown`
+  through.
 - **These tests belong to a deployment, not to a commit.** The same commit
   is tested again in each environment that it reaches. We saw one API
   commit go to testing, staging, and production in 12 minutes, and each
-  environment had its own acceptance run on that commit. A result for each commit mixes the three. The promote
-  gate also reads the commit on the default branch, not the commit of the
-  tag, so it never sees these runs.
+  environment had its own acceptance run on that commit. Those runs are
+  check runs of the commit, so the CI status mixes them. A failed testing
+  run blocks a promote from staging to production, and a commit would read
+  as running while *any* environment tests it.
+- **The gate can miss a failure.** `get_check_status` reads only the first
+  page of check runs (30). A commit that reached three environments had
+  100.
+
+Imbi also promotes on its own for initiatives (ADR 0039). There, a failed
+check sends a ticket back and can roll back, but only for checks that are
+reported on the ticket (`check.reported`). A failed acceptance run is not
+reported, so Imbi does neither.
 
 ### How projects verify today
 
@@ -50,10 +62,15 @@ installation, by kind of project:
 | Libraries and Docker images | No, release only | No |
 
 All projects that test after a deployment use the same pattern, from one
-set of shared, reusable workflows. The job runs only when the
-state is `success`, so GitHub also records a `skipped` run for each
-`queued` and `in_progress` status. Most deployable projects test nothing
-after a deployment, because their checks are in the deploy job itself.
+set of shared, reusable workflows. The job runs only when the state is
+`success`, so GitHub also records a `skipped` run for each `queued` and
+`in_progress` status. Most deployable projects test nothing after a
+deployment, because their checks are in the deploy job itself.
+
+GitHub starts no workflow for an event that a workflow made with its
+`GITHUB_TOKEN`. A deploy workflow that posts deployment statuses with that
+token starts no verification. The projects above post them with a GitHub
+App token.
 
 ## Decision
 
@@ -65,8 +82,8 @@ environment that it reached. Each deployment has one verification state:
 
 | State | Meaning |
 |---|---|
-| `none` | The deployment started no verification. |
-| `pending` | At least one verification run is queued or running. |
+| `none` | The deployment started no verification, and none is expected. |
+| `pending` | A verification run is queued or running, or one is expected and has not started. |
 | `pass` | All verification runs passed. |
 | `warn` | No run failed, but at least one was cancelled or stale. |
 | `fail` | At least one verification run failed or timed out. |
@@ -81,14 +98,26 @@ environment that it reached. Each deployment has one verification state:
 - A project with no deployments, such as a library or a Docker image, has
   no verification. This needs no special case.
 
-### CI status gets `pending`
+### Each result gates once
 
-`CheckStatus` gets the value `pending`. The GitHub plugin returns it when
-any current check run on the commit is not complete, in place of
-`unknown`. The CI status and the deployment verification then use the same
-values, and verification adds `none`.
+A verification run is a check run of the deployed commit, so without a
+change it gates twice: as the commit's CI status in every environment, and
+as the verification of its own environment. Verification runs leave the
+CI status:
 
-The CI status gate does not change. Only `fail` gates.
+- The GitHub plugin drops the check runs of `deployment_status` workflow
+  runs when it computes a commit's CI status. The commit's CI status is
+  then the CI of the commit, and each verification gates only for its
+  environment.
+- `CheckStatus` gets the value `pending`. The GitHub plugin returns it when
+  a check run that remains is not complete, in place of `unknown`. The CI
+  status and the deployment verification then use the same values, and
+  verification adds `none`.
+- `get_check_status` reads every page of check runs, as the commit sync
+  does. This fixes the missed failures now, and does not wait for this
+  ADR.
+
+The CI status gate does not change otherwise. Only `fail` gates.
 
 ### Which runs verify which deployment
 
@@ -110,6 +139,23 @@ and its latest attempt counts.
 A workflow run does not name the deployment that started it, so the link
 uses the commit and the time. No other link exists in the GitHub API.
 
+### An environment that verifies
+
+A project and environment **verifies** after Imbi sees a verification run
+for a deployment there. Imbi stores this for the project and environment.
+Then:
+
+- A new deployment there with no runs yet is `pending`, not `none`. This
+  covers the seconds before a run starts, and a run that waits in a
+  concurrency queue.
+- If no run starts within 30 minutes of the deployment's success, the
+  state is `unknown`.
+- A person can clear the flag, for example after the project removes its
+  verification workflow.
+
+The first verified deployment of a project and environment reads `none`
+until its run starts. After that, Imbi expects a run.
+
 ### Plugin contract
 
 `DeploymentCapability` gets an optional method that returns the
@@ -120,8 +166,9 @@ or not at all.
 
 ### Keeping it current
 
-Imbi stores the verification state with the deployment's record in the
-operations log, and does not ask the code host each time a page loads.
+Imbi stores the verification state and the runs on the `Deployment` node,
+which the deployment pages and the initiative code read. It does not ask
+the code host each time a page loads.
 
 - A `workflow_run` webhook with `event == deployment_status` updates the
   state of the deployment that the run belongs to. Imbi already receives
@@ -131,10 +178,41 @@ operations log, and does not ask the code host each time a page loads.
 - A deployment that is `pending` is asked again on a schedule, in case a
   webhook is lost.
 
-There is a gap of a few seconds between a deployment's success and the
-start of its runs. In that gap, a new deployment reads `none`. If the last
-deployment to the same environment had a verification, a new deployment
-with no runs reads `pending` for its first five minutes.
+### Verification is a check on the ticket
+
+When a deployment's verification settles, Imbi reports it as a check
+(`check.reported`) on the tickets whose work the deployment ships, with
+the environment and the commit. The check passes on `pass` and fails on
+`fail`. ADR 0039's handling then applies with no new code: a failed check
+holds the promotions of the ticket, sends the ticket back to the stage
+that builds the work, and rolls back when the stage has the `rollback`
+option. Automatic rollback stays opt-in, so a flaky acceptance test does
+not roll back production unless a team asked for that.
+
+A `deployed` stage waits for the verification too: the `deployed` fact
+counts when the deployment succeeded and its verification is `pass` or
+`none`. A ticket does not close before its tests fail.
+
+### The promote gate
+
+A promote reads the verification of the deployment that the source
+environment runs now. People and Imbi get different rules, because a
+person can judge a cancelled or unreadable run, and Imbi cannot:
+
+| State | A person promotes | Imbi or an agent promotes |
+|---|---|---|
+| `pass`, `none` | Yes | Yes |
+| `pending` | After acknowledging it | Holds, and checks again each round |
+| `warn`, `unknown` | Yes, with a warning | Holds until a person promotes |
+| `fail` | After acknowledging it, recorded as a CI override | Never |
+
+- For initiatives, `initiative_promote.check()` tests the verification
+  before Imbi queues a promotion, as it tests failed checks. A `pending`
+  source holds the promotion and is checked again in the next round. It is
+  not refused, so it does not wait 15 minutes to be tried again.
+- The promote route also refuses an agent or a workflow on `pending`,
+  `warn`, `unknown`, and `fail`, for callers that do not go through
+  `check()`. An agent or a workflow cannot acknowledge.
 
 ### What people see
 
@@ -143,25 +221,15 @@ with no runs reads `pending` for its first five minutes.
   running, for example "Verifying: Playwright acceptance (staging)".
 - `none` shows nothing.
 
-### The promote gate
-
-A promote reads the verification of the deployment that the source
-environment runs now:
-
-- `fail` needs a person to acknowledge it. Imbi records the decision as a
-  CI override.
-- `pending` needs a person to acknowledge it.
-- An agent or a workflow cannot acknowledge either state. On `pending` it
-  gets a `409` with `Retry-After` and waits. On `fail` it stops.
-- `pass`, `warn`, `none`, and `unknown` do not gate. A failure to ask must
-  never read as a failed verification.
-
 ## Consequences
 
 - Projects that test after a deployment get the feature with no change.
   Projects that do not see no change.
 - A project can add verification by adding a workflow with
   `on: deployment_status`. Imbi needs no configuration.
+- A commit's CI status no longer includes the acceptance runs. A failed
+  testing run no longer blocks a promote from staging to production; it
+  fails the testing deployment's verification instead.
 - Every workflow that starts on `deployment_status` counts as
   verification. Today every such workflow that we found is a test suite.
   If a team adds another kind, for example a Slack notification, it will
@@ -169,19 +237,22 @@ environment runs now:
 - The link depends on the time, not on an id. If two deployments of the
   same commit succeed in the same second, rule 3 can give a run to the
   wrong one.
+- A project whose deploy workflow posts statuses with `GITHUB_TOKEN` reads
+  `none`, because GitHub starts no verification for it.
+- Imbi promotes less on its own: `warn` and `unknown` need a person. That
+  is the cost of never shipping an unverified deployment unattended.
 - Each check costs one or two more GitHub API calls for each deployment.
   Webhooks do most of the work, so the cost stays small.
 - Scheduled jobs that deploy from a workflow chain create no GitHub
-  deployments. They get no
-  verification until Imbi records their deployments in another way. That
-  is a separate problem.
+  deployments. They get no verification until Imbi records their
+  deployments in another way. That is a separate problem.
 
 ## Alternatives
 
-- **Read the commit's CI status.** The runs are on the deployed commit, so
-  the CI status would include them. But it mixes the runs of every
-  environment that the commit reached, so staging would read green after
-  only testing passed.
+- **Keep the verification in the commit's CI status.** The runs are on the
+  deployed commit, so the CI status already includes them. But it mixes the
+  runs of every environment that the commit reached, so staging would read
+  green after only testing passed, or red because testing failed.
 - **Read a test results dashboard.** A QA dashboard can collect the same
   results from GitHub. It would be a second source of truth, and a
   dependency on a service that other Imbi installations do not have.
@@ -195,9 +266,6 @@ environment runs now:
 - **Configure the verification workflows in Imbi.** Exact, but every
   project would need configuration to get what the convention already
   gives.
-
-## Open questions
-
-- Should `warn` gate? A cancelled acceptance run means the deployment was
-  not verified. The CI status does not gate on `warn`, and this ADR keeps
-  the two the same.
+- **A fixed wait after each deployment for runs to start.** Simple, but
+  every project that does not verify would read `pending` for that time,
+  and a run that starts late would still be missed.

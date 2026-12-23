@@ -700,15 +700,16 @@ Gives a ticket an id that tells which initiative or team it is from, such as `CS
 
 *Date: 2026-12-23 | Status: Proposed*
 
-Shows whether the CI that a deployment starts, such as acceptance tests, is still running, passed, or failed, and gates a promote on it.
+Shows whether the CI that a deployment starts, such as acceptance tests, is still running, passed, or failed, and gates promotes on it for people and for Imbi.
 
 **Key Decisions:**
 
 - A deployment's verification is the CI that starts on GitHub's `deployment_status` event when it succeeds; Imbi finds it from the code host and needs no configuration
-- States are `none`, `pending`, `pass`, `warn`, `fail`, and `unknown`; `none` shows nothing and `unknown` is not a failure
-- A run belongs to the deployment of its commit whose `success` status is the latest one before the run started, so each environment's runs stay apart
-- The CI status gets `pending` in place of `unknown` while check runs are not complete
-- A promote off a `fail` or `pending` source needs a person to acknowledge it; an agent waits on `pending` and stops on `fail`
+- States are `none`, `pending`, `pass`, `warn`, `fail`, and `unknown`; a run belongs to the deployment of its commit whose `success` status is the latest one before the run started
+- Verification runs leave the commit's CI status, so each result gates once and only for its environment; the CI status gets `pending`
+- After an environment has verified once, a new deployment there is `pending` until its run starts
+- Verification is reported as a check on the ticket, so ADR 0039's hold, send-back, and opt-in rollback apply, and a `deployed` stage waits for it
+- People acknowledge `pending` and `fail`; Imbi and agents hold on `pending`, `warn`, and `unknown` and never ship on `fail`
 
 ---
 
