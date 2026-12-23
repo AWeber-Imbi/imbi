@@ -1,5 +1,4 @@
 import asyncio
-import concurrent.futures
 import multiprocessing
 import os
 import pathlib
@@ -248,11 +247,10 @@ class ServerCliTests(unittest.TestCase):
         server.serve('package.module:func')
         # A new process: the check sees every child of its process, and
         # a test worker has the children that other tests did not reap.
-        with concurrent.futures.ProcessPoolExecutor(
-            1, mp_context=multiprocessing.get_context('spawn')
-        ) as pool:
-            future = pool.submit(
+        # Leaving a Pool terminates a hung worker; an executor waits for it.
+        with multiprocessing.get_context('spawn').Pool(1) as pool:
+            result = pool.apply_async(
                 _served_loop_leaves_zombie,
-                self.uvicorn_run.call_args.kwargs['loop'],
+                (self.uvicorn_run.call_args.kwargs['loop'],),
             )
-            self.assertFalse(future.result(timeout=60))
+            self.assertFalse(result.get(timeout=60))
