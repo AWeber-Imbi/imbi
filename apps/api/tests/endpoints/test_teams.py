@@ -5,6 +5,7 @@ import datetime
 import unittest
 from unittest import mock
 
+import fastapi
 import psycopg.errors
 from fastapi import testclient
 
@@ -429,6 +430,15 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
                 )
 
         self.assertEqual(response.status_code, 200)
+
+    def test_slack_channel_check(self) -> None:
+        from imbi.api.endpoints import teams
+
+        for good in (None, '', 'C0123456789', '#backend', 'team-backend'):
+            teams._check_slack_channel(good)
+        for bad in ('Backend Team', 'a,b', 5):
+            with self.assertRaises(fastapi.HTTPException):
+                teams._check_slack_channel(bad)
 
     def test_patch_team_not_found(self) -> None:
         """Test patching a non-existent team returns 404."""

@@ -2029,6 +2029,42 @@ async def send_step_email(
     )
 
 
+def _check_slack_params(params: slack_step.Params) -> None:
+    """Refuse a rendered parameter that has the wrong form (422)."""
+    if params.user is not None and not slack_step.EMAIL.fullmatch(params.user):
+        raise fastapi.HTTPException(
+            status_code=422, detail={'error': 'invalid_user'}
+        )
+    # A step with ``user`` or ``team_of`` has no ``channel`` to check.
+    channels = [params.fallback_channel]
+    if params.user is None and params.team_of is None:
+        channels.append(params.channel or '')
+    if any(
+        channel is not None and not slack_step.CHANNEL_ID.match(channel)
+        for channel in channels
+    ):
+        raise fastapi.HTTPException(
+            status_code=422, detail={'error': 'invalid_channel'}
+        )
+    if params.thread_ts and not slack_step.MESSAGE_TS.fullmatch(
+        params.thread_ts
+    ):
+        raise fastapi.HTTPException(
+            status_code=422, detail={'error': 'invalid_thread_ts'}
+        )
+
+
+async def _record_skip(
+    runs: workflows.Runs, principal: str, idempotency_key: str, error: str
+) -> dict[str, typing.Any]:
+    """Record a step that posts nothing, so a repeat takes the same port."""
+
+    async def call() -> dict[str, typing.Any]:
+        return SlackResult(channel='', error=error).model_dump()
+
+    return await runs.once(principal, 'step-slack', idempotency_key, call)
+
+
 @workflow_runs_router.post(
     '/{slug}/runs/{run_id}/steps/{node_id}/slack', response_model=SlackResult
 )
@@ -2042,6 +2078,7 @@ async def send_step_slack(
     runs: workflows.Runs,
     tasks: ticket_store.Store,
     slackbot: SlackbotUrl,
+    db: graph.Pool,
     auth: EngineAuth,
     idempotency_key: IdempotencyKey,
 ) -> dict[str, typing.Any]:
@@ -2080,7 +2117,10 @@ async def send_step_slack(
     the text keeps the bare email, which notifies no one. A step with a
     ``ticket`` shows the ticket below the message (see
     :func:`workflow_tickets.with_ticket_block`). A step with a ``user``
-    sends a direct message; with a ``ticket`` too, it goes in the thread
+    sends a direct message; a step with ``team_of`` posts to the channel
+    of the team that owns that project, else to ``fallback_channel``,
+    else nowhere (``no_channel``); with a ``ticket`` too, a direct
+    message goes in the thread
     of the person for the ticket (:mod:`imbi.common.slack_threads`),
     and a new thread shows the ticket. The first line of each message
     names the workflow and links to the run (:func:`_sender_line`).
@@ -2101,21 +2141,7 @@ async def send_step_slack(
             status_code=503, detail={'error': 'slack_not_configured'}
         )
     params = slack_step.Params.model_validate(step['input'])
-    if params.user is not None:
-        if not slack_step.EMAIL.fullmatch(params.user):
-            raise fastapi.HTTPException(
-                status_code=422, detail={'error': 'invalid_user'}
-            )
-    elif not slack_step.CHANNEL_ID.match(params.channel or ''):
-        raise fastapi.HTTPException(
-            status_code=422, detail={'error': 'invalid_channel'}
-        )
-    if params.thread_ts and not slack_step.MESSAGE_TS.fullmatch(
-        params.thread_ts
-    ):
-        raise fastapi.HTTPException(
-            status_code=422, detail={'error': 'invalid_thread_ts'}
-        )
+    _check_slack_params(params)
     # Read before the key is taken too: a failed read posted nothing.
     task: dict[str, typing.Any] | None = None
     if params.ticket:
@@ -2131,6 +2157,25 @@ async def send_step_slack(
     )
     if recorded is not None:
         return recorded
+    channel = params.channel
+    if params.team_of is not None:
+        channel = (
+            await _team_channel(db, org_id, params.team_of)
+            or params.fallback_channel
+        )
+        if channel is None:
+            LOGGER.info(
+                'Run %s step %s: no Slack channel for project %s, not posted',
+                run_id,
+                node_id,
+                params.team_of,
+            )
+            return await _record_skip(
+                runs,
+                auth.principal_name,
+                idempotency_key,
+                slack_step.NO_CHANNEL,
+            )
     ticket = (
         slack_messages.Ticket(
             ticket_id=str(task['id']),
@@ -2154,13 +2199,11 @@ async def send_step_slack(
         # Recorded with the key, so a repeat takes the same port when
         # the person joined Slack since.
 
-        async def no_user() -> dict[str, typing.Any]:
-            return SlackResult(
-                channel='', error=slack_step.NO_SLACK_USER
-            ).model_dump()
-
-        return await runs.once(
-            auth.principal_name, 'step-slack', idempotency_key, no_user
+        return await _record_skip(
+            runs,
+            auth.principal_name,
+            idempotency_key,
+            slack_step.NO_SLACK_USER,
         )
     # A direct message has no ``thread_ts`` (:class:`slack_step.Params`):
     # it replies only in the thread of the person for the ticket.
@@ -2170,7 +2213,7 @@ async def send_step_slack(
     if task is not None and not (params.user and thread_ts):
         text = workflow_tickets.with_ticket_block(text, task, org_slug)
     post = slack_messages.PostRequest(
-        channel=resolved.channel or params.channel or '',
+        channel=resolved.channel or channel or '',
         text=text,
         thread_ts=thread_ts,
         ticket=ticket,
@@ -2179,6 +2222,28 @@ async def send_step_slack(
     return await _post_once(
         runs, auth.principal_name, idempotency_key, slackbot, post
     )
+
+
+_TEAM_CHANNEL: typing.LiteralString = (
+    'MATCH (:Project {{id: {project_id}}})-[:OWNED_BY]->(t:Team)'
+    '-[:BELONGS_TO]->(:Organization {{id: {org_id}}})'
+    ' RETURN t.slack_channel AS channel'
+)
+
+
+async def _team_channel(
+    db: graph.Graph, org_id: str, project_id: str
+) -> str | None:
+    """The Slack channel of the team that owns the project, if set."""
+    records = await db.execute(
+        _TEAM_CHANNEL,
+        {'project_id': project_id, 'org_id': org_id},
+        ['channel'],
+    )
+    if not records:
+        return None
+    channel = graph.parse_agtype(records[0]['channel'])
+    return str(channel or '').removeprefix('#') or None
 
 
 async def _post_once(

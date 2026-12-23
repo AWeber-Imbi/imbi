@@ -796,8 +796,10 @@ BelongsToOrganization = typing.Annotated[
 
 class Team(Node):
     organization: BelongsToOrganization
-    #: The Slack channel that gets the ticket requests of the team after
-    #: the agent's response SLA. ``None`` uses the team slug.
+    #: The Slack channel (id or name) that gets the ticket requests of the
+    #: team after the agent's response SLA; ``None`` uses the team slug.
+    #: A workflow ``slack`` step with ``team_of`` posts here too, and has
+    #: no slug default.
     slack_channel: str | None = None
 
 

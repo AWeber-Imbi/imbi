@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import logging
+import re
 import typing
 import uuid
 from collections import abc
@@ -19,10 +20,29 @@ from imbi.api.relationships import relationship_link
 from imbi.api.tickets import prefixes, reviews
 from imbi.common import blueprints, graph, models, relational
 from imbi.common import patch as json_patch
+from imbi.common.workflows.registry import slack as slack_step
 
 LOGGER = logging.getLogger(__name__)
 
 teams_router = fastapi.APIRouter(tags=['Teams'])
+
+#: A channel name (no capitals, spaces, or commas).
+_SLACK_CHANNEL_NAME = re.compile(r'#?[^\s#,A-Z]{1,80}')
+
+
+def _check_slack_channel(value: object) -> None:
+    if value and not (
+        isinstance(value, str)
+        and (
+            slack_step.CHANNEL_ID.fullmatch(value)
+            or _SLACK_CHANNEL_NAME.fullmatch(value)
+        )
+    ):
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail='slack_channel must be a channel ID, for example '
+            'C0123456789, or a channel name',
+        )
 
 
 def _team_relationships(
@@ -80,6 +100,7 @@ async def create_team(
     payload = dict(data)
     payload.pop('organization_slug', None)
     payload.pop('organization', None)
+    _check_slack_channel(payload.get('slack_channel'))
 
     # Validate team fields (without organization relationship)
     try:
@@ -487,6 +508,9 @@ async def patch_team(
     if 'slug' not in patched:
         patched['slug'] = slug
     renamed = patched['slug'] != slug
+    # Only a change is checked: a stored value must not block other edits.
+    if patched.get('slack_channel') != existing.get('slack_channel'):
+        _check_slack_channel(patched.get('slack_channel'))
     async with deploy_approvals.team_lock(
         db, org_slug, slug if renamed else None
     ) as conn:

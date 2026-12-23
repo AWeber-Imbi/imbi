@@ -159,7 +159,9 @@ export function TeamDetail({ onBack, onEdit, team }: TeamDetailProps) {
             <div>
               <div className="text-secondary text-sm">Slack channel</div>
               <div className="text-primary mt-1">
-                #{team.slack_channel || team.slug}
+                {/^[CG][A-Z0-9]{8,}$/.test(team.slack_channel ?? '')
+                  ? team.slack_channel
+                  : `#${team.slack_channel || team.slug}`}
               </div>
             </div>
             <div>
