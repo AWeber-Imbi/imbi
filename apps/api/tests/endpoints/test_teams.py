@@ -5,6 +5,7 @@ import datetime
 import unittest
 from unittest import mock
 
+import fastapi
 import psycopg.errors
 from fastapi import testclient
 
@@ -430,6 +431,15 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
 
         self.assertEqual(response.status_code, 200)
 
+    def test_slack_channel_check(self) -> None:
+        from imbi.api.endpoints import teams
+
+        for good in (None, '', 'C0123456789', '#backend', 'team-backend'):
+            teams._check_slack_channel(good)
+        for bad in ('Backend Team', 'a,b', 'backend/ops', 'ops.eu', 5):
+            with self.assertRaises(fastapi.HTTPException):
+                teams._check_slack_channel(bad)
+
     def test_patch_team_not_found(self) -> None:
         """Test patching a non-existent team returns 404."""
         from imbi.common import models as common_models
@@ -492,6 +502,34 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
                 )
 
         self.assertEqual(response.status_code, 400)
+
+    def test_patch_team_rejects_bare_hash_channel(self) -> None:
+        """``#`` is rejected when the team has no stored channel."""
+        from imbi.common import models as common_models
+
+        self.mock_db.execute.return_value = [
+            {
+                't': {'name': 'Backend', 'slug': 'backend'},
+                'o': {'name': 'Engineering', 'slug': 'engineering'},
+            }
+        ]
+
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+            mock.patch(
+                'imbi.common.blueprints.get_model',
+                return_value=common_models.Team,
+            ),
+        ):
+            response = self.client.patch(
+                '/organizations/engineering/teams/backend',
+                json=[{'op': 'add', 'path': '/slack_channel', 'value': '#'}],
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('slack_channel', response.json()['detail'])
 
     def test_patch_team_slug_conflict(self) -> None:
         """Renaming team slug to a conflicting value returns 409."""

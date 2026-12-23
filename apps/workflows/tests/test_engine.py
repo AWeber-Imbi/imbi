@@ -1998,6 +1998,17 @@ class CrashTestCase(EngineTestCase):
             tell['output'], {'channel': '', 'ts': None, 'permalink': None}
         )
 
+    async def test_slack_no_channel_takes_third_port(self) -> None:
+        self.api.slack_error = 'no_channel'
+        run = await self._drive(
+            await self._start(
+                await self._slack_user_workflow('{{ trigger.user }}'),
+                {'user': 'ada@example.com'},
+            )
+        )
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['tell']['port'], 2)
+
     async def test_slack_user_with_no_value_fails(self) -> None:
         run = await self._drive(
             await self._start(

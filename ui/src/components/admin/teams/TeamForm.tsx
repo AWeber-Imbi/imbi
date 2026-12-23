@@ -278,8 +278,9 @@ export function TeamForm({
                 value={slackChannel}
               />
               <p className="text-tertiary mt-1 text-xs">
-                Gets ticket requests that wait past the agent&apos;s response
-                SLA. Empty uses the team slug.
+                A channel ID or name. Gets ticket requests that wait past the
+                agent&apos;s response SLA (empty uses the team slug), and
+                workflow posts to the owning team.
               </p>
             </div>
 

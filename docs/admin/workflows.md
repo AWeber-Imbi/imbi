@@ -218,7 +218,7 @@ with one output port has no port name.
 | `script` | Script | Logic | One, or one for each branch |
 | `llm_call` | LLM Call | Logic | One |
 | `email` | Send email | Actions | One |
-| `slack` | Slack message | Actions | `Posted`, `No Slack user` |
+| `slack` | Slack message | Actions | `Posted`, `No Slack user`, `No channel` |
 | `assign_ticket` | Assign ticket to role | Actions | `Assigned`, `No one in role` |
 | `get_ticket` | Get ticket | Actions | `Found`, `Not found` |
 | `update_ticket` | Update ticket | Actions | `Updated`, `Nobody`, `Not found`, `Stage refused` |
@@ -1202,15 +1202,28 @@ recipients already have the message.
 ### Slack message
 
 Posts a message to a Slack channel, or to a person as a direct message,
-as the Imbi bot. Set `channel` or `user`, not both.
+as the Imbi bot. Set one of `channel`, `user`, or `team_of`.
 
 | Parameter | What to enter |
 |---|---|
 | `channel` | The channel ID, for example `C0123456789`, or one plain reference such as `{{ trigger.channel }}`. Not the channel name |
 | `user` | A person to send a direct message to: an email address, or one plain reference such as `{{ trigger.assignee }}` |
+| `team_of` | A project id, or one plain reference such as `{{ trigger.project }}`. The message goes to the **Slack channel** of the team that owns the project |
+| `fallback_channel` | Optional, with `team_of` only. The channel ID to use when the team has no Slack channel, or the project has no team |
 | `text` | The message, in Markdown, up to 40,000 characters. Text over 12,000 characters is sent as more than one message. Templates are allowed |
 | `ticket` | Optional. An agent task (a ticket) to show below the message: a short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` or `{{ ask.task_id }}`. With `user`, it also picks the thread (see below) |
 | `thread_ts` | Optional, with `channel` only. A message of the channel to reply to in its thread: the timestamp of the message, for example `1700000000.000100`, or one plain reference such as `{{ tell.ts }}` |
+
+With `team_of`, when there is no team channel and no
+`fallback_channel`, the step posts nothing, logs this, and takes its
+`No channel` port. A team with no **Slack channel** does not use its
+slug here. When the `team_of` reference has no value, the step fails
+with `invalid_params`.
+
+Set the team **Slack channel** to a channel ID if the message can be
+long. Slack cannot upload a file to a channel name, so a single block
+over 12,000 characters (one paragraph or code block) fails to post
+there.
 
 To find a channel ID in Slack, open the channel details. The ID is at the
 bottom of the **About** tab.
@@ -1327,7 +1340,8 @@ which the bot already has for ticket requests.
 **Output:** `channel` (with `user`, the direct message channel), `ts`
 (the message timestamp), and `permalink` (a link to the message, or
 empty when Slack did not return one). On `No Slack user`, `channel` is
-empty and `ts` and `permalink` are `null`.
+empty and `ts` and `permalink` are `null`. `No channel` gives the same
+output.
 
 ### Assign ticket to role
 

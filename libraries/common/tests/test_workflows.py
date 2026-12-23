@@ -1097,8 +1097,26 @@ class RegistryTestCase(unittest.TestCase):
     def test_slack_ports(self) -> None:
         # Port 0 keeps the edges of the steps saved with one port.
         self.assertEqual(
-            registry.STEP_TYPES['slack'].ports, ('Posted', 'No Slack user')
+            registry.STEP_TYPES['slack'].ports,
+            ('Posted', 'No Slack user', 'No channel'),
         )
+
+    def test_slack_team_of(self) -> None:
+        params = registry.STEP_TYPES['slack'].params
+        params.model_validate(
+            {
+                'team_of': '{{ trigger.project }}',
+                'fallback_channel': 'C0123456789',
+                'text': 'Hi',
+            }
+        )
+        for bad in (
+            {'team_of': 'p', 'channel': 'C0123456789'},
+            {'channel': 'C0123456789', 'fallback_channel': 'C0123456789'},
+            {'team_of': 'p', 'thread_ts': '1700000000.000100'},
+        ):
+            with self.assertRaises(pydantic.ValidationError):
+                params.model_validate({'text': 'Hi', **bad})
 
     def test_slack_text_is_a_template(self) -> None:
         issues = _check(
