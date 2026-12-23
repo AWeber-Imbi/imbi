@@ -2745,6 +2745,25 @@ class CheckStatusTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 'pass')
 
     @respx.mock
+    async def test_check_status_reads_each_page(self) -> None:
+        url = 'https://api.github.com/repos/octo/demo/commits/abc/check-runs'
+
+        def pages(request: httpx.Request) -> httpx.Response:
+            first = 'page' not in request.url.params
+            conclusion = 'success' if first else 'failure'
+            headers = {'link': f'<{url}?page=2>; rel="next"'} if first else {}
+            run = {'status': 'completed', 'conclusion': conclusion}
+            return httpx.Response(
+                200, json={'check_runs': [run]}, headers=headers
+            )
+
+        respx.get(url__startswith=url).mock(side_effect=pages)
+        status = await GitHubDeployment().get_check_status(
+            _ctx(), _CREDS, 'abc'
+        )
+        self.assertEqual(status, 'fail')
+
+    @respx.mock
     async def test_check_status_fail(self) -> None:
         respx.get(
             'https://api.github.com/repos/octo/demo/commits/abc/check-runs'

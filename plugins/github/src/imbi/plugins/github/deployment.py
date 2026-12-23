@@ -143,6 +143,9 @@ _HTTP_TIMEOUT_SECONDS = 10.0
 # the deployment-plugin UI's purposes.
 _MAX_REF_PAGES = 10
 
+# 100 runs per page. The cap only bounds a pathological repository.
+_MAX_CHECK_RUN_PAGES = 5
+
 # Pinned *per call* on the workflow-dispatch request only -- never on the
 # shared client.  From this version GitHub answers a dispatch with 200 +
 # a body naming the run it started, instead of a bodiless 204; older
@@ -655,6 +658,55 @@ def _check_runs_to_status(
     return 'unknown'
 
 
+async def _read_check_status(
+    get: collections.abc.Callable[
+        [dict[str, str]], collections.abc.Awaitable[httpx.Response]
+    ],
+    sha: str,
+    *,
+    credentials: dict[str, str],
+    host: str,
+    owner: str,
+    repo: str,
+) -> CheckStatus:
+    """Read each page of ``/check-runs`` and roll up the runs.
+
+    ``get`` requests the endpoint of ``sha`` with the given params. A part
+    of the runs can read ``pass`` while the failed run is on a later page,
+    so a page that cannot be read gives ``unknown``.
+    """
+    if _checks_disabled(credentials, host, owner, repo):
+        return 'unknown'
+    runs: list[dict[str, typing.Any]] = []
+    params: dict[str, str] = {'per_page': '100'}
+    try:
+        for _ in range(_MAX_CHECK_RUN_PAGES):
+            resp = await get(params)
+            if resp.status_code == 403:
+                _record_checks_disabled(credentials, host, owner, repo)
+                return 'unknown'
+            if resp.status_code != 200:
+                return 'unknown'
+            payload = typing.cast('dict[str, typing.Any]', resp.json())
+            runs.extend(payload.get('check_runs') or [])
+            next_url = _next_page_url(resp.headers.get('link'))
+            page = _query_param(next_url, 'page') if next_url else None
+            if page is None:
+                break
+            params = {**params, 'page': page}
+        else:
+            LOGGER.warning(
+                'Read only %d pages (%d runs) of check-runs for %s; the CI '
+                'status may be incomplete',
+                _MAX_CHECK_RUN_PAGES,
+                len(runs),
+                _short_sha(sha),
+            )
+    except (httpx.HTTPError, ValueError):
+        return 'unknown'
+    return _check_runs_to_status({'check_runs': runs})
+
+
 def _permission_missing(exc: httpx.HTTPStatusError) -> bool:
     """An App installation without the permission: GitHub refuses the
     scoped token (422 on access_tokens) or the request (403). A rate limit
@@ -1066,24 +1118,17 @@ class GitHubDeployment(DeploymentCapability):
         repo: str,
         commit: Commit,
     ) -> Commit:
-        if _checks_disabled(credentials, host, owner, repo):
-            return commit
-        try:
-            resp = await client.get(f'/commits/{commit.sha}/check-runs')
-        except httpx.HTTPError:
-            return commit
-        if resp.status_code == 403:
-            _record_checks_disabled(credentials, host, owner, repo)
-            return commit
-        if resp.status_code != 200:
-            return commit
-        try:
-            payload = typing.cast(dict[str, typing.Any], resp.json())
-        except ValueError:
-            return commit
-        return commit.model_copy(
-            update={'ci_status': _check_runs_to_status(payload)}
+        status = await _read_check_status(
+            lambda params: client.get(
+                f'/commits/{commit.sha}/check-runs', params=params
+            ),
+            commit.sha,
+            credentials=credentials,
+            host=host,
+            owner=owner,
+            repo=repo,
         )
+        return commit.model_copy(update={'ci_status': status})
 
     async def resolve_committish(
         self,
@@ -2003,20 +2048,16 @@ class GitHubDeployment(DeploymentCapability):
             return 'unknown'
         encoded = urllib.parse.quote(committish, safe='')
         async with self._client(ctx, credentials, SCOPE_CHECKS_READ) as client:
-            try:
-                resp = await client.get(f'/commits/{encoded}/check-runs')
-            except httpx.HTTPError:
-                return 'unknown'
-            if resp.status_code == 403:
-                _record_checks_disabled(credentials, host, owner, repo)
-                return 'unknown'
-            if resp.status_code != 200:
-                return 'unknown'
-            try:
-                payload = typing.cast(dict[str, typing.Any], resp.json())
-            except ValueError:
-                return 'unknown'
-            return _check_runs_to_status(payload)
+            return await _read_check_status(
+                lambda params: client.get(
+                    f'/commits/{encoded}/check-runs', params=params
+                ),
+                committish,
+                credentials=credentials,
+                host=host,
+                owner=owner,
+                repo=repo,
+            )
 
     async def get_deployment_status(
         self,
