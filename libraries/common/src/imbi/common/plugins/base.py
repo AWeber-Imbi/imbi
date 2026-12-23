@@ -597,9 +597,6 @@ class ServiceWriteback(pydantic.BaseModel):
 class PluginContext(pydantic.BaseModel):
     project_id: str
     project_slug: str
-    # The display name of the project. ``''`` when the host does not
-    # populate it.
-    project_name: str = ''
     org_slug: str
     # The id of the organization. A capability that writes ClickHouse
     # rows records it as ``organization_id``. ``''`` when the host does
