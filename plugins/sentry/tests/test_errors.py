@@ -280,7 +280,7 @@ class DetailTests(_Case):
                     'topValues': [{'value': 'Firefox', 'count': 9}],
                 },
                 {
-                    'key': 'user',
+                    'key': 'User',
                     'topValues': [{'value': 'email:a@b.c', 'count': 1}],
                 },
             ],
@@ -293,7 +293,7 @@ class DetailTests(_Case):
         )
         self.assertEqual((14, 14), (len(detail.buckets), detail.events))
         self.assertEqual(
-            [('Browser', False), ('user', True)],
+            [('Browser', False), ('User', True)],
             [(b.title, b.private) for b in detail.breakdowns],
         )
         self.assertEqual('demo@1', detail.first_release)
@@ -377,7 +377,8 @@ class DetailTests(_Case):
                 'context': {'payload': {'a': 1}},
                 'tags': [
                     {'key': 'server_name', 'value': 'web-1'},
-                    {'key': 'user', 'value': 'email:a@b.c'},
+                    {'key': 'User', 'value': 'email:a@b.c'},
+                    {'key': 'URL', 'value': 'https://x/?t=1'},
                 ],
                 'errors': [
                     {'type': 'js_no_source', 'message': 'No source'},
@@ -405,7 +406,7 @@ class DetailTests(_Case):
             {s.title: s.private for s in event.sections},
         )
         self.assertEqual(
-            [('server_name', False), ('user', True)],
+            [('server_name', False), ('User', True), ('URL', True)],
             [(t.name, t.private) for t in event.tags],
         )
         self.assertEqual('{"rows": 1}', event.breadcrumbs[0].data)

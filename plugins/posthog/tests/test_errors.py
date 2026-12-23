@@ -263,7 +263,7 @@ class ErrorsTestCase(unittest.IsolatedAsyncioTestCase):
                     'occurrences': 9,
                     'top_values': {
                         'browser': [{'value': 'Firefox', 'count': 9}],
-                        'url': [{'value': 'https://x/?t=1', 'count': 9}],
+                        'URL': [{'value': 'https://x/?t=1', 'count': 9}],
                     },
                 },
                 external_issues=[

@@ -316,7 +316,11 @@ def _detail(
     sparkline = typing.cast('list[object]', issue.get('sparkline') or [])
     trend = [_count(value) for value in sparkline]
     step = base.ERROR_RANGES[range_] / _BUCKETS[range_]
-    top_values = as_dict(breakdown.get('top_values'))
+    # Match the names without case, so that ``URL`` is private too.
+    top_values = {
+        key.lower(): value
+        for key, value in as_dict(breakdown.get('top_values')).items()
+    }
     url = _issue_url(ctx, project, str(issue['id']))
     return base.ErrorDetail(
         **_row_fields(issue),

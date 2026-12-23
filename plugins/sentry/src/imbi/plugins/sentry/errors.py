@@ -273,7 +273,7 @@ def _breakdowns(tags: list[typing.Any]) -> list[ErrorBreakdown]:
                     title=str(tag.get('name') or tag.get('key')),
                     total=tag.get('totalValues'),
                     values=values,
-                    private=tag.get('key') in _PRIVATE_TAGS,
+                    private=str(tag.get('key')).lower() in _PRIVATE_TAGS,
                 )
             )
     return result
@@ -377,7 +377,7 @@ def _event(event: dict[str, typing.Any]) -> ErrorEvent:
             ErrorField(
                 name=str(t['key']),
                 value=str(t['value']),
-                private=t['key'] in _PRIVATE_TAGS,
+                private=str(t['key']).lower() in _PRIVATE_TAGS,
             )
             for t in map(as_dict, as_list(event.get('tags')))
             if t.get('value') is not None
