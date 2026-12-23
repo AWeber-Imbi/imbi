@@ -2764,6 +2764,39 @@ class CheckStatusTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 'fail')
 
     @respx.mock
+    async def test_check_status_incomplete_read(self) -> None:
+        url = 'https://api.github.com/repos/octo/demo/commits/abc/check-runs'
+
+        # ``error_page`` answers 500; None means the pages never end.
+        for conclusion, error_page, expected in (
+            ('success', '2', 'unknown'),
+            ('failure', '2', 'fail'),
+            ('success', None, 'unknown'),
+            ('failure', None, 'fail'),
+        ):
+
+            def pages(
+                request: httpx.Request,
+                conclusion: str = conclusion,
+                error_page: str | None = error_page,
+            ) -> httpx.Response:
+                page = request.url.params.get('page', '1')
+                if page == error_page:
+                    return httpx.Response(500)
+                run = {'status': 'completed', 'conclusion': conclusion}
+                link = f'<{url}?page={int(page) + 1}>; rel="next"'
+                return httpx.Response(
+                    200, json={'check_runs': [run]}, headers={'link': link}
+                )
+
+            respx.get(url__startswith=url).mock(side_effect=pages)
+            with self.subTest(conclusion=conclusion, error_page=error_page):
+                status = await GitHubDeployment().get_check_status(
+                    _ctx(), _CREDS, 'abc'
+                )
+                self.assertEqual(status, expected)
+
+    @respx.mock
     async def test_check_status_fail(self) -> None:
         respx.get(
             'https://api.github.com/repos/octo/demo/commits/abc/check-runs'

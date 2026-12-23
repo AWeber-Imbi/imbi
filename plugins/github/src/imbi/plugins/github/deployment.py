@@ -673,38 +673,39 @@ async def _read_check_status(
 
     ``get`` requests the endpoint of ``sha`` with the given params. A part
     of the runs can read ``pass`` while the failed run is on a later page,
-    so a page that cannot be read gives ``unknown``.
+    so an incomplete read gives ``fail`` or ``unknown``.
     """
     if _checks_disabled(credentials, host, owner, repo):
         return 'unknown'
     runs: list[dict[str, typing.Any]] = []
     params: dict[str, str] = {'per_page': '100'}
-    try:
+    complete = False
+    with contextlib.suppress(httpx.HTTPError, ValueError):
         for _ in range(_MAX_CHECK_RUN_PAGES):
             resp = await get(params)
             if resp.status_code == 403:
                 _record_checks_disabled(credentials, host, owner, repo)
-                return 'unknown'
+                break
             if resp.status_code != 200:
-                return 'unknown'
+                break
             payload = typing.cast('dict[str, typing.Any]', resp.json())
             runs.extend(payload.get('check_runs') or [])
             next_url = _next_page_url(resp.headers.get('link'))
             page = _query_param(next_url, 'page') if next_url else None
             if page is None:
+                complete = True
                 break
             params = {**params, 'page': page}
         else:
             LOGGER.warning(
                 'Read only %d pages (%d runs) of check-runs for %s; the CI '
-                'status may be incomplete',
+                'status is incomplete',
                 _MAX_CHECK_RUN_PAGES,
                 len(runs),
                 _short_sha(sha),
             )
-    except (httpx.HTTPError, ValueError):
-        return 'unknown'
-    return _check_runs_to_status({'check_runs': runs})
+    status = _check_runs_to_status({'check_runs': runs})
+    return status if complete or status == 'fail' else 'unknown'
 
 
 def _permission_missing(exc: httpx.HTTPStatusError) -> bool:
