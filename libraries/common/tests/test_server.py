@@ -1,4 +1,6 @@
 import asyncio
+import concurrent.futures
+import multiprocessing
 import os
 import pathlib
 import sys
@@ -43,6 +45,12 @@ async def _run_scripts_around_a_subprocess() -> bool:
         await scripts()
         await asyncio.sleep(1)
         return _has_zombie_child()
+
+
+def _served_loop_leaves_zombie(loop: str) -> bool:
+    config = uvicorn.Config('package.module:func', loop=loop)
+    with asyncio.Runner(loop_factory=config.get_loop_factory()) as runner:
+        return runner.run(_run_scripts_around_a_subprocess())
 
 
 class ServerCliTests(unittest.TestCase):
@@ -238,9 +246,13 @@ class ServerCliTests(unittest.TestCase):
     )
     def test_served_loop_leaves_no_zombie_workers(self) -> None:
         server.serve('package.module:func')
-        config = uvicorn.Config(
-            'package.module:func',
-            loop=self.uvicorn_run.call_args.kwargs['loop'],
-        )
-        with asyncio.Runner(loop_factory=config.get_loop_factory()) as loop:
-            self.assertFalse(loop.run(_run_scripts_around_a_subprocess()))
+        # A new process: the check sees every child of its process, and
+        # a test worker has the children that other tests did not reap.
+        with concurrent.futures.ProcessPoolExecutor(
+            1, mp_context=multiprocessing.get_context('spawn')
+        ) as pool:
+            future = pool.submit(
+                _served_loop_leaves_zombie,
+                self.uvicorn_run.call_args.kwargs['loop'],
+            )
+            self.assertFalse(future.result(timeout=60))
