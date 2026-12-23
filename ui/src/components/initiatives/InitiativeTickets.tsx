@@ -1,7 +1,12 @@
+import { useState } from 'react'
+
 import { Link } from 'react-router-dom'
+
+import { Plus } from 'lucide-react'
 
 import { useAgentList } from '@/components/agents/agentQueries'
 import { ticketsPath } from '@/components/agents/agentsNav'
+import { NewTaskDialog } from '@/components/agents/NewTaskDialog'
 import { PriorityBadge } from '@/components/agents/priority'
 import { statusKind, statusLabel } from '@/components/agents/taskEvents'
 import { OPEN_STATUSES } from '@/components/agents/taskFilters'
@@ -16,6 +21,7 @@ import {
 } from '@/components/ui/segmented-control'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { UserIdentity } from '@/components/ui/user-identity'
+import { useHasPermission } from '@/hooks/useHasPermission'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
 import type { Initiative, TicketListItem } from '@/types'
 
@@ -33,6 +39,10 @@ export function InitiativeTickets({
 }) {
   const [params, patch] = useUrlPatch()
   const hidden = params.get('show') === 'hidden'
+  const [creating, setCreating] = useState(false)
+  // No ticket can join an initiative that is done or cancelled.
+  const canCreate =
+    useHasPermission('ticket:create', orgSlug) && initiative.status === 'active'
   const { data, error, isLoading } = useTickets(orgSlug, {
     initiative: [initiative.key],
     limit: LIMIT,
@@ -76,6 +86,12 @@ export function InitiativeTickets({
             >
               Show in Tickets
             </Link>
+          </Button>
+        )}
+        {!hidden && canCreate && (
+          <Button onClick={() => setCreating(true)} size="sm">
+            <Plus className="mr-2 size-4" />
+            New ticket
           </Button>
         )}
       </div>
@@ -129,6 +145,11 @@ export function InitiativeTickets({
         getRowLabel={(t) => t.title}
         loading={isLoading}
         rows={data ?? []}
+      />
+      <NewTaskDialog
+        initiativeKey={initiative.key}
+        isOpen={creating}
+        onClose={() => setCreating(false)}
       />
     </div>
   )
