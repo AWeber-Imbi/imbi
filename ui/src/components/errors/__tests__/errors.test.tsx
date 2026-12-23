@@ -155,13 +155,13 @@ describe('ProjectErrorsTab', () => {
     await waitFor(() => expect(window.location.search).toContain('sort=error'))
     // The URL keeps the provider sort, so a reload reads the same list.
     await waitFor(() =>
-      expect(window.location.search).toContain('psort=events'),
+      expect(window.location.search).toContain('apisort=events'),
     )
     expect(errorsApi.listProjectErrors).toHaveBeenCalledTimes(1)
   })
 
   it('reads with the saved provider sort after a reload', async () => {
-    at('/x?sort=error&psort=events&pdir=asc')
+    at('/x?sort=error&apisort=events&apidir=asc')
     render(tab())
     await screen.findByText('Boom a')
     expect(errorsApi.listProjectErrors).toHaveBeenCalledWith(
@@ -170,6 +170,13 @@ describe('ProjectErrorsTab', () => {
       expect.objectContaining({ direction: 'asc', sort: 'events' }),
       expect.anything(),
     )
+  })
+
+  it('leaves the sort of the projects table in the URL', async () => {
+    at('/x?psort=project&pdir=desc')
+    render(tab())
+    await screen.findByText('Boom a')
+    expect(window.location.search).toBe('?psort=project&pdir=desc')
   })
 
   it('applies a column filter from the URL', async () => {

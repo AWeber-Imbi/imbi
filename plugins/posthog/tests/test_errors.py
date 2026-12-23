@@ -155,6 +155,18 @@ class ErrorsTestCase(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
+    async def test_limit_covers_both_provider_states(self) -> None:
+        self.router.post(url('2', 'issues')).respond(
+            json={'results': [issue('2026-01-01T00:00:00Z')]}
+        )
+        result = await self.capability.list_errors(
+            context(),
+            CREDENTIALS,
+            base.ErrorQuery(environment='staging', status='muted', limit=1),
+        )
+        self.assertEqual(1, len(result.errors))
+        self.assertTrue(result.truncated)
+
     def test_retry_after_date(self) -> None:
         self.assertEqual(
             1_800_000_000,

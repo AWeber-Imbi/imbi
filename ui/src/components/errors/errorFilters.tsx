@@ -103,20 +103,21 @@ export function useErrorFilters(environments: { slug: string }[]) {
   const provider = providerSort(params)
   // A sort by a column that only the browser sorts keeps the sort of the
   // provider, so that it does not read the list again. The URL holds it in
-  // ``psort`` and ``pdir``, so that a reload reads the same list.
+  // ``apisort`` and ``apidir``, so that a reload reads the same list. The
+  // ``p`` prefix belongs to the sort of the projects table.
   const local = params.has('sort') && !provider.sort
-  const saved = providerSort(params, 'p')
+  const saved = providerSort(params, 'api')
   const [kept, setKept] = useState(provider)
   const sort = !local ? provider : saved.sort ? saved : kept
   if (kept.sort !== sort.sort || kept.direction !== sort.direction)
     setKept(sort)
-  const psort = local ? (sort.sort ?? null) : null
-  const pdir = psort ? (sort.direction ?? null) : null
+  const apisort = local ? (sort.sort ?? null) : null
+  const apidir = apisort ? (sort.direction ?? null) : null
   const [, patch] = useUrlPatch()
   useEffect(() => {
-    if (params.get('psort') !== psort || params.get('pdir') !== pdir)
-      patch({ pdir, psort })
-  }, [params, patch, pdir, psort])
+    if (params.get('apisort') !== apisort || params.get('apidir') !== apidir)
+      patch({ apidir, apisort })
+  }, [params, patch, apidir, apisort])
   const request: ErrorListParams = {
     environment: env === 'all' ? undefined : env,
     q: params.get('q') || undefined,

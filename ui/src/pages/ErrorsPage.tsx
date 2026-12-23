@@ -709,7 +709,7 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
           <p className="text-secondary text-center text-xs" role="status">
             {total > rows.length
               ? `First ${formatCount(rows.length)} of ${formatCount(total)}${more} errors, last ${RANGE_LABEL[range]}`
-              : `${formatCount(rows.length)} errors, last ${RANGE_LABEL[range]}`}
+              : `${formatCount(rows.length)}${more} errors, last ${RANGE_LABEL[range]}`}
             {ascendingNote(
               shown?.provider,
               filters.request.direction,

@@ -11,6 +11,7 @@ return the errors of other Imbi projects.
 """
 
 import asyncio
+import collections
 import collections.abc
 import contextlib
 import datetime
@@ -594,9 +595,17 @@ class PostHogErrors(base.ErrorsCapability):
             key=lambda row: _sort_key(query.sort, row),
             reverse=query.direction == 'desc',
         )
+        # A status with two provider states reads two pages of ``limit``.
+        kept: list[base.ErrorRow] = []
+        counts: collections.Counter[str | None] = collections.Counter()
+        for row in rows:
+            counts[row.environment] += 1
+            if counts[row.environment] <= body['limit']:
+                kept.append(row)
         return base.ErrorList(
-            errors=rows,
-            truncated=any(page.get('hasMore') for page in pages),
+            errors=kept,
+            truncated=len(kept) < len(rows)
+            or any(page.get('hasMore') for page in pages),
         )
 
     async def get_error(
