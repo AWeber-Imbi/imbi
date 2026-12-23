@@ -238,6 +238,13 @@ _Avoid_: identity source
 A person's link to their own account on an external platform, through one integration, so Imbi can act as them there.
 _Avoid_: OAuth identity
 
+**Error**:
+One group of like exceptions that an error tracking system reports for a project. Imbi reads it from the system and stores only its link to a ticket.
+_Avoid_: issue, incident
+
+**Error Event**:
+One occurrence of an error.
+
 **Webhook**:
 An inbound endpoint that receives notifications from one integration.
 

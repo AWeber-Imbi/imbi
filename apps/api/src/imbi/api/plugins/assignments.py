@@ -172,7 +172,62 @@ async def effective_bindings(
 
     integrations = await org_integrations(db, str(org_slug))
     assigned_ids = await _assigned_type_ids(db, str(org_slug), kind)
+    return _bind(integrations, assigned_ids, proj_edges, ptype_edges, kind)
 
+
+_PROJECTS_CONTEXT: typing.LiteralString = """
+MATCH (p:Project)
+WHERE p.id IN {project_ids}
+OPTIONAL MATCH (p)-[pe:USES]->(pi:Integration)
+  WHERE pe.capability = {kind}
+OPTIONAL MATCH (p)-[:TYPE]->(:ProjectType)-[pte:USES]->(pti:Integration)
+  WHERE pte.capability = {kind}
+RETURN p.id AS project_id,
+  collect(DISTINCT {{id: pi.id, options: pe.options,
+    env_payloads: pe.env_payloads, default: pe.default,
+    identity_integration_id: pe.identity_integration_id}}) AS proj_edges,
+  collect(DISTINCT {{id: pti.id, options: pte.options,
+    env_payloads: pte.env_payloads, default: pte.default,
+    identity_integration_id: pte.identity_integration_id}}) AS ptype_edges
+"""
+
+
+async def projects_bindings(
+    db: graph.Graph, org_slug: str, project_ids: list[str], kind: str
+) -> dict[str, list[CapabilityBinding]]:
+    """:func:`effective_bindings` for many projects of one organization,
+    with the organization reads done once. The caller makes sure that
+    the projects are in ``org_slug``."""
+    if not project_ids:
+        return {}
+    integrations, assigned_ids, records = await asyncio.gather(
+        org_integrations(db, org_slug),
+        _assigned_type_ids(db, org_slug, kind),
+        db.execute(
+            _PROJECTS_CONTEXT,
+            {'project_ids': project_ids, 'kind': kind},
+            ['project_id', 'proj_edges', 'ptype_edges'],
+        ),
+    )
+    return {
+        str(graph.parse_agtype(r['project_id'])): _bind(
+            integrations,
+            assigned_ids,
+            _edges_by_id(r['proj_edges']),
+            _edges_by_id(r['ptype_edges']),
+            kind,
+        )
+        for r in records
+    }
+
+
+def _bind(
+    integrations: dict[str, dict[str, typing.Any]],
+    assigned_ids: set[str],
+    proj_edges: dict[str, dict[str, typing.Any]],
+    ptype_edges: dict[str, dict[str, typing.Any]],
+    kind: str,
+) -> list[CapabilityBinding]:
     bindings: list[CapabilityBinding] = []
     for iid, integration in integrations.items():
         if not capability_enabled(integration, kind):

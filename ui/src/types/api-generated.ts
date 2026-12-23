@@ -5202,6 +5202,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/{project_id}/errors/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Errors
+         * @description List the errors of the project from its error tracking system
+         *     (Sentry, PostHog). ``status`` is ``unresolved`` when not given;
+         *     ``all`` is every status.
+         */
+        get: operations["list_project_errors_api_organizations__org_slug__projects__project_id__errors__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/errors/{source}/{environment}/{error_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Error
+         * @description One error with its trend, breakdowns, deployments, and ticket.
+         *     ``environment`` is ``all`` when the row had none.
+         */
+        get: operations["get_project_error_api_organizations__org_slug__projects__project_id__errors__source___environment___error_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/errors/{source}/{environment}/{error_id}/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Error Event
+         * @description One occurrence of an error. ``selector`` is ``recommended``,
+         *     ``latest``, ``oldest``, or an event id. Without
+         *     ``error:sensitive:read`` the private data is removed.
+         */
+        get: operations["get_project_error_event_api_organizations__org_slug__projects__project_id__errors__source___environment___error_id__event_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/errors/{source}/{environment}/{error_id}/ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Link Project Error Ticket
+         * @description Record the ticket of an error. Create the ticket first.
+         */
+        put: operations["link_project_error_ticket_api_organizations__org_slug__projects__project_id__errors__source___environment___error_id__ticket_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/lifecycle/sync": {
         parameters: {
             query?: never;
@@ -6304,6 +6389,28 @@ export interface paths {
          * @description Return the current score and its change over the last *days* days.
          */
         get: operations["get_score_trend_api_organizations__org_slug__projects__project_id__score_trend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/errors/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Org Errors
+         * @description The errors of all projects of the organization. ``rows`` are of
+         *     one ``source`` (the first when not given); ``projects`` has the
+         *     counts of each source.
+         */
+        get: operations["list_org_errors_api_organizations__org_slug__errors__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21267,6 +21374,69 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ErrorActivity */
+        ErrorActivity: {
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Text */
+            text: string;
+            /** Actor */
+            actor?: string | null;
+        };
+        /** ErrorBreadcrumb */
+        ErrorBreadcrumb: {
+            /** Time */
+            time?: string | null;
+            /** Category */
+            category?: string | null;
+            /** Level */
+            level?: string | null;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Data */
+            data?: string | null;
+        };
+        /** ErrorBreakdown */
+        ErrorBreakdown: {
+            /** Title */
+            title: string;
+            /** Total */
+            total?: number | null;
+            /** Values */
+            values: components["schemas"]["ErrorBreakdownValue"][];
+        };
+        /** ErrorBreakdownValue */
+        ErrorBreakdownValue: {
+            /** Value */
+            value: string;
+            /** Count */
+            count: number;
+        };
+        /** ErrorCounts */
+        ErrorCounts: {
+            /** Errors */
+            errors: number;
+            /** Events */
+            events: number;
+        };
+        /** ErrorDeployment */
+        ErrorDeployment: {
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Version */
+            version?: string | null;
+            /** Environment */
+            environment: string;
+        };
         /**
          * ErrorDetail
          * @description The JSON body of an ``HTTPException`` response.
@@ -21277,6 +21447,226 @@ export interface components {
         ErrorDetail: {
             /** Detail */
             detail: string;
+        };
+        /**
+         * ErrorEvent
+         * @description One occurrence of an error.
+         */
+        ErrorEvent: {
+            /** Id */
+            id: string;
+            /** Time */
+            time?: string | null;
+            /**
+             * Exceptions
+             * @default []
+             */
+            exceptions: components["schemas"]["ErrorException"][];
+            /**
+             * Sections
+             * @default []
+             */
+            sections: components["schemas"]["ErrorSection"][];
+            /**
+             * Tags
+             * @default []
+             */
+            tags: components["schemas"]["ErrorField"][];
+            /**
+             * Breadcrumbs
+             * @default []
+             */
+            breadcrumbs: components["schemas"]["ErrorBreadcrumb"][];
+            /**
+             * Replays
+             * @default []
+             */
+            replays: components["schemas"]["ErrorReplay"][];
+            /** Missing Symbols */
+            missing_symbols?: string | null;
+            /**
+             * Redacted
+             * @default false
+             */
+            redacted: boolean;
+        };
+        /** ErrorException */
+        ErrorException: {
+            /** Type */
+            type: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+            /**
+             * Frames
+             * @default []
+             */
+            frames: components["schemas"]["ErrorFrame"][];
+        };
+        /** ErrorField */
+        ErrorField: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+        };
+        /** ErrorFrame */
+        ErrorFrame: {
+            /** Function */
+            function?: string | null;
+            /** File */
+            file?: string | null;
+            /** Line */
+            line?: number | null;
+            /** Column */
+            column?: number | null;
+            /**
+             * In App
+             * @default false
+             */
+            in_app: boolean;
+            /**
+             * Source Lines
+             * @default []
+             */
+            source_lines: [
+                number,
+                string
+            ][];
+            /**
+             * Variables
+             * @default {}
+             */
+            variables: {
+                [key: string]: string;
+            };
+        };
+        /** ErrorLink */
+        ErrorLink: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /** State */
+            state?: string | null;
+        };
+        /** ErrorReplay */
+        ErrorReplay: {
+            /** Id */
+            id: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * ErrorRow
+         * @description One grouped error (a Sentry or PostHog issue).
+         */
+        ErrorRow: {
+            /** Id */
+            id: string;
+            /** Short Id */
+            short_id?: string | null;
+            /** Title */
+            title: string;
+            /** Location */
+            location?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unresolved" | "resolved" | "muted";
+            /** Substatus */
+            substatus?: string | null;
+            /** Severity */
+            severity?: ("low" | "medium" | "high" | "critical") | null;
+            /** Environment */
+            environment?: string | null;
+            /**
+             * Events
+             * @default 0
+             */
+            events: number;
+            /** Users */
+            users?: number | null;
+            /** Sessions */
+            sessions?: number | null;
+            /** First Seen */
+            first_seen?: string | null;
+            /** Last Seen */
+            last_seen?: string | null;
+            /** First Release */
+            first_release?: string | null;
+            /**
+             * Trend
+             * @default []
+             */
+            trend: number[];
+            /** Assignee */
+            assignee?: string | null;
+            /** Url */
+            url: string;
+        };
+        /**
+         * ErrorSection
+         * @description A titled block of name and value pairs in an event.
+         */
+        ErrorSection: {
+            /** Title */
+            title: string;
+            /** Fields */
+            fields: components["schemas"]["ErrorField"][];
+            /**
+             * Private
+             * @default false
+             */
+            private: boolean;
+        };
+        /** ErrorSource */
+        ErrorSource: {
+            /** Slug */
+            slug: string;
+            /** Provider */
+            provider: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * ErrorSummary
+         * @description AI text from the provider. It is a guess, not a fact.
+         */
+        ErrorSummary: {
+            /** What Happened */
+            what_happened?: string | null;
+            /** Likely Cause */
+            likely_cause?: string | null;
+            /** Who Is Affected */
+            who_is_affected?: string | null;
+            /** Next Step */
+            next_step?: string | null;
+        };
+        /** ErrorTicket */
+        ErrorTicket: {
+            /** Id */
+            id: string;
+            /** Key */
+            key?: string | null;
+        };
+        /** ErrorTicketSet */
+        ErrorTicketSet: {
+            /** Ticket Id */
+            ticket_id: string;
+        };
+        /** ErrorTrendBucket */
+        ErrorTrendBucket: {
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Count */
+            count: number;
         };
         /** EvalMetric */
         EvalMetric: {
@@ -21395,6 +21785,15 @@ export interface components {
              * @description What the write changes: a branch, a URL, or a route.
              */
             target: string;
+        };
+        /** FailedProject */
+        FailedProject: {
+            /** Project Id */
+            project_id: string;
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
         };
         /** FeedPage[OperationLogFeedEntry] */
         FeedPage_OperationLogFeedEntry_: {
@@ -24459,6 +24858,115 @@ export interface components {
             /** Data */
             data: components["schemas"]["DocumentReadSummary"][];
         };
+        /** OrgErrorProject */
+        OrgErrorProject: {
+            /** Project Id */
+            project_id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Team Name */
+            team_name: string;
+            /** Last Production Deploy */
+            last_production_deploy?: string | null;
+            /**
+             * Counts
+             * @default {}
+             */
+            counts: {
+                [key: string]: components["schemas"]["ErrorCounts"];
+            };
+        };
+        /** OrgErrorRow */
+        OrgErrorRow: {
+            /** Id */
+            id: string;
+            /** Short Id */
+            short_id?: string | null;
+            /** Title */
+            title: string;
+            /** Location */
+            location?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unresolved" | "resolved" | "muted";
+            /** Substatus */
+            substatus?: string | null;
+            /** Severity */
+            severity?: ("low" | "medium" | "high" | "critical") | null;
+            /** Environment */
+            environment?: string | null;
+            /**
+             * Events
+             * @default 0
+             */
+            events: number;
+            /** Users */
+            users?: number | null;
+            /** Sessions */
+            sessions?: number | null;
+            /** First Seen */
+            first_seen?: string | null;
+            /** Last Seen */
+            last_seen?: string | null;
+            /** First Release */
+            first_release?: string | null;
+            /**
+             * Trend
+             * @default []
+             */
+            trend: number[];
+            /** Assignee */
+            assignee?: string | null;
+            /** Url */
+            url: string;
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Project Slug */
+            project_slug: string;
+            /** Team Name */
+            team_name: string;
+            /**
+             * Started After Deploy
+             * @default false
+             */
+            started_after_deploy: boolean;
+        };
+        /** OrgErrorsResponse */
+        OrgErrorsResponse: {
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["ErrorSource"][];
+            /** Source */
+            source?: string | null;
+            /**
+             * Rows
+             * @default []
+             */
+            rows: components["schemas"]["OrgErrorRow"][];
+            /**
+             * Projects
+             * @default []
+             */
+            projects: components["schemas"]["OrgErrorProject"][];
+            /**
+             * Failed
+             * @default []
+             */
+            failed: components["schemas"]["FailedProject"][];
+            /**
+             * Without Provider
+             * @default 0
+             */
+            without_provider: number;
+        };
         /**
          * OrgMembership
          * @description Organization membership with role for API responses.
@@ -26034,6 +26542,129 @@ export interface components {
              * @default false
              */
             terminal: boolean;
+        };
+        /** ProjectErrorDetail */
+        ProjectErrorDetail: {
+            /** Id */
+            id: string;
+            /** Short Id */
+            short_id?: string | null;
+            /** Title */
+            title: string;
+            /** Location */
+            location?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unresolved" | "resolved" | "muted";
+            /** Substatus */
+            substatus?: string | null;
+            /** Severity */
+            severity?: ("low" | "medium" | "high" | "critical") | null;
+            /** Environment */
+            environment?: string | null;
+            /**
+             * Events
+             * @default 0
+             */
+            events: number;
+            /** Users */
+            users?: number | null;
+            /** Sessions */
+            sessions?: number | null;
+            /** First Seen */
+            first_seen?: string | null;
+            /** Last Seen */
+            last_seen?: string | null;
+            /** First Release */
+            first_release?: string | null;
+            /**
+             * Trend
+             * @default []
+             */
+            trend: number[];
+            /** Assignee */
+            assignee?: string | null;
+            /** Url */
+            url: string;
+            /** Message */
+            message?: string | null;
+            /** Level */
+            level?: string | null;
+            /** Handled */
+            handled?: boolean | null;
+            /** Latest Release */
+            latest_release?: string | null;
+            /** Commit */
+            commit?: string | null;
+            /** Repository Url */
+            repository_url?: string | null;
+            /**
+             * Buckets
+             * @default []
+             */
+            buckets: components["schemas"]["ErrorTrendBucket"][];
+            /**
+             * Breakdowns
+             * @default []
+             */
+            breakdowns: components["schemas"]["ErrorBreakdown"][];
+            summary?: components["schemas"]["ErrorSummary"] | null;
+            /** Analysis Url */
+            analysis_url?: string | null;
+            /**
+             * Linked Issues
+             * @default []
+             */
+            linked_issues: components["schemas"]["ErrorLink"][];
+            /**
+             * Activity
+             * @default []
+             */
+            activity: components["schemas"]["ErrorActivity"][];
+            /**
+             * Notes
+             * @default []
+             */
+            notes: string[];
+        };
+        /** ProjectErrorResponse */
+        ProjectErrorResponse: {
+            /** Source */
+            source: string;
+            /** Provider */
+            provider: string;
+            detail: components["schemas"]["ProjectErrorDetail"];
+            /** Deployments */
+            deployments: components["schemas"]["ErrorDeployment"][];
+            ticket: components["schemas"]["ErrorTicket"] | null;
+            /** Can See Private */
+            can_see_private: boolean;
+        };
+        /** ProjectErrorsResponse */
+        ProjectErrorsResponse: {
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["ErrorRow"][];
+            /** Total */
+            total?: number | null;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /** Source */
+            source: string;
+            /** Provider */
+            provider: string;
+            /**
+             * Read At
+             * Format: date-time
+             */
+            read_at: string;
         };
         /**
          * ProjectGraphEdge
@@ -42870,6 +43501,159 @@ export interface operations {
             };
         };
     };
+    list_project_errors_api_organizations__org_slug__projects__project_id__errors__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                range?: "24h" | "7d" | "14d" | "30d";
+                status?: "unresolved" | "resolved" | "muted" | "all";
+                environment?: string | null;
+                q?: string | null;
+                sort?: "last_seen" | "first_seen" | "events" | "users";
+                direction?: "asc" | "desc";
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectErrorsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_project_error_api_organizations__org_slug__projects__project_id__errors__source___environment___error_id__get: {
+        parameters: {
+            query?: {
+                range?: "24h" | "7d" | "14d" | "30d";
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                source: string;
+                environment: string;
+                error_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_project_error_event_api_organizations__org_slug__projects__project_id__errors__source___environment___error_id__event_get: {
+        parameters: {
+            query?: {
+                selector?: string;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                source: string;
+                environment: string;
+                error_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    link_project_error_ticket_api_organizations__org_slug__projects__project_id__errors__source___environment___error_id__ticket_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                source: string;
+                environment: string;
+                error_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrorTicketSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorTicket"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     sync_project_lifecycle_api_organizations__org_slug__projects__project_id__lifecycle_sync_post: {
         parameters: {
             query?: never;
@@ -44468,6 +45252,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScoreTrend"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_org_errors_api_organizations__org_slug__errors__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                range?: "24h" | "7d" | "14d" | "30d";
+                status?: "unresolved" | "resolved" | "muted" | "all";
+                environment?: string | null;
+                q?: string | null;
+                sort?: "last_seen" | "first_seen" | "events" | "users";
+                direction?: "asc" | "desc";
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgErrorsResponse"];
                 };
             };
             /** @description Validation Error */

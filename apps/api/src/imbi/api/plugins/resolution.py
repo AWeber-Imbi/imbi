@@ -20,6 +20,7 @@ from imbi.api.plugins.assignments import (
     effective_bindings,
     org_bindings,
     plugin_declares,
+    projects_bindings,
 )
 from imbi.api.plugins.lifecycle import get_enabled_map
 from imbi.common import graph
@@ -243,6 +244,29 @@ async def resolve_all_capabilities(
                 kind,
             )
     return resolved
+
+
+async def resolve_projects_capabilities(
+    db: graph.Graph, org_slug: str, project_ids: list[str], kind: str
+) -> dict[str, list[ResolvedCapability]]:
+    """:func:`resolve_all_capabilities` for many projects of one
+    organization, keyed by project id."""
+    bindings, enabled = await asyncio.gather(
+        projects_bindings(db, org_slug, project_ids, kind),
+        get_enabled_map(db),
+    )
+
+    async def is_enabled(slug: str) -> bool:
+        return bool(enabled.get(slug))
+
+    return {
+        project_id: [
+            _resolved(b, kind)
+            for b in found
+            if await _eligible(b, kind, is_enabled)
+        ]
+        for project_id, found in bindings.items()
+    }
 
 
 def _adhoc_hint_met(binding: CapabilityBinding, kind: str) -> bool:

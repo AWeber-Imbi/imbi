@@ -1119,6 +1119,33 @@ added_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 [tables.primary_key]
 columns = ["organization_id", "ticket_id", "url"]
 
+# The ticket of an error of an error tracking system (the Errors tab).
+# No error data is stored. `source` is the integration slug,
+# `environment` an environment slug or `all`.
+[[tables]]
+name = "ticket_errors"
+constraints = [
+  "CONSTRAINT ticket_errors_ticket_fkey FOREIGN KEY (organization_id, ticket_id) REFERENCES tickets.tickets (organization_id, id) ON DELETE CASCADE",
+]
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+ticket_id = "UUID NOT NULL"
+project_id = "TEXT NOT NULL"
+source = "TEXT NOT NULL"
+environment = "TEXT NOT NULL"
+error_id = "TEXT NOT NULL"
+added_by_kind = "TEXT NOT NULL"
+added_by = "TEXT NOT NULL"
+added_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["organization_id", "project_id", "source", "environment", "error_id"]
+
+[[tables.indexes]]
+name = "ticket_errors_ticket_idx"
+columns = ["organization_id", "ticket_id"]
+
 # One row per project of a task (F13). The project is a graph node; `project_slug` is its slug
 # when the row was added, so the UI can name a project that was deleted.
 [[tables]]
