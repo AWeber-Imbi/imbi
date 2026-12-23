@@ -18,6 +18,7 @@ from imbi.common.plugins.base import (
 from imbi.common.plugins.errors import (
     PluginAuthenticationFailed,
     PluginPermissionMissing,
+    PluginRateLimited,
 )
 from imbi.plugins.github.deployment import (
     GitHubDeployment,
@@ -2791,6 +2792,34 @@ class CheckStatusTestCase(unittest.IsolatedAsyncioTestCase):
 
             respx.get(url__startswith=url).mock(side_effect=pages)
             with self.subTest(conclusion=conclusion, error_page=error_page):
+                status = await GitHubDeployment().get_check_status(
+                    _ctx(), _CREDS, 'abc'
+                )
+                self.assertEqual(status, expected)
+
+    @respx.mock
+    async def test_check_status_stopped_read(self) -> None:
+        url = 'https://api.github.com/repos/octo/demo/commits/abc/check-runs'
+
+        def run(name: str, status: str, conclusion: str | None) -> dict:
+            return {'name': name, 'status': status, 'conclusion': conclusion}
+
+        failed = run('a', 'completed', 'failure')
+        passed = run('a', 'completed', 'success')
+        pending = run('b', 'in_progress', None)
+        limited = PluginRateLimited(retry_at=0, message='limited')
+        for runs, stop, expected in (
+            ([failed, pending], httpx.Response(500), 'fail'),
+            ([failed], limited, 'fail'),
+            ([passed], limited, 'unknown'),
+        ):
+            first = httpx.Response(
+                200,
+                json={'check_runs': runs},
+                headers={'link': f'<{url}?page=2>; rel="next"'},
+            )
+            respx.get(url__startswith=url).mock(side_effect=[first, stop])
+            with self.subTest(expected=expected, stop=stop):
                 status = await GitHubDeployment().get_check_status(
                     _ctx(), _CREDS, 'abc'
                 )

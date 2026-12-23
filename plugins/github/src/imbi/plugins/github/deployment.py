@@ -70,6 +70,7 @@ from imbi.common.plugins.base import (
 from imbi.common.plugins.errors import (
     PluginAuthenticationFailed,
     PluginPermissionMissing,
+    PluginRateLimited,
 )
 from imbi.plugins.github import public
 from imbi.plugins.github._hosts import flavor_host, host_to_api_base
@@ -680,7 +681,7 @@ async def _read_check_status(
     runs: list[dict[str, typing.Any]] = []
     params: dict[str, str] = {'per_page': '100'}
     complete = False
-    with contextlib.suppress(httpx.HTTPError, ValueError):
+    with contextlib.suppress(httpx.HTTPError, ValueError, PluginRateLimited):
         for _ in range(_MAX_CHECK_RUN_PAGES):
             resp = await get(params)
             if resp.status_code == 403:
@@ -704,8 +705,12 @@ async def _read_check_status(
                 len(runs),
                 _short_sha(sha),
             )
-    status = _check_runs_to_status({'check_runs': runs})
-    return status if complete or status == 'fail' else 'unknown'
+    if complete:
+        return _check_runs_to_status({'check_runs': runs})
+    # A pending run must not hide a failure that was read.
+    done = [r for r in _latest_runs(runs) if r.get('status') == 'completed']
+    failed = _check_runs_to_status({'check_runs': done}) == 'fail'
+    return 'fail' if failed else 'unknown'
 
 
 def _permission_missing(exc: httpx.HTTPStatusError) -> bool:
