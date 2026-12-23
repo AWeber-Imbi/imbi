@@ -164,7 +164,16 @@ def _slug(ctx: PluginContext) -> str:
         raise PluginProjectNotMapped(
             f'Project {ctx.project_slug!r} has no Sentry project link'
         )
-    return conn.identifier
+    # Sentry reads an id in ``project`` too, and -1 means all projects.
+    slug = conn.identifier
+    try:
+        client._q(slug)  # pyright: ignore[reportPrivateUsage]
+        valid = not slug.removeprefix('-').isdigit()
+    except client.SentryClientError:
+        valid = False
+    if not valid:
+        raise PluginProjectNotMapped(f'{slug!r} is not a Sentry project slug')
+    return slug
 
 
 def _environment(ctx: PluginContext, slug: str | None) -> str | None:
@@ -447,7 +456,11 @@ class SentryErrors(ErrorsCapability):
             raise
         hits = response.headers.get('X-Hits', '')
         return ErrorList(
-            errors=[_row(_dict(i)) for i in _list(_payload(response))],
+            errors=[
+                _row(i)
+                for i in map(_dict, _list(_payload(response)))
+                if _dict(i.get('project')).get('slug') == slug
+            ],
             total=int(hits) if hits.isdigit() else None,
             truncated=_next_cursor(response) is not None,
         )

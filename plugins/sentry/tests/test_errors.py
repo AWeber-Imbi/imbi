@@ -122,6 +122,23 @@ class ListTests(_Case):
         self.assertEqual(1, row.first_seen.month)
         self.assertEqual((40, True), (result.total, result.truncated))
 
+    async def test_identifier_that_is_not_a_slug(self) -> None:
+        for identifier in ('-1', '42', '', 'a/b'):
+            ctx = _ctx()
+            ctx.service_connections = [
+                ServiceConnection(
+                    integration_slug='sentry', identifier=identifier
+                )
+            ]
+            with self.assertRaises(PluginProjectNotMapped):
+                await self.errors.list_errors(ctx, _CREDS, ErrorQuery())
+        self.assertEqual(0, len(respx.calls))
+
+    async def test_list_drops_rows_of_other_projects(self) -> None:
+        respx.get(_ISSUES).respond(200, json=[_issue('other'), _issue()])
+        result = await self.errors.list_errors(_ctx(), _CREDS, ErrorQuery())
+        self.assertEqual(1, len(result.errors))
+
     async def test_every_status_sends_an_empty_query(self) -> None:
         route = respx.get(_ISSUES).respond(200, json=[])
         await self.errors.list_errors(_ctx(), _CREDS, ErrorQuery(status=None))
