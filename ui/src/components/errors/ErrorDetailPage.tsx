@@ -264,7 +264,7 @@ export function ErrorDetailPage({
     refetchOnWindowFocus: false,
     retry: false,
   })
-  const event = useQuery({
+  const event = useQuery<Awaited<ReturnType<typeof getProjectErrorEvent>>>({
     enabled: canRead && !!orgSlug,
     // The URL takes the id of the shown event. That changes the query key,
     // and the blocks must not reload and lose what the person opened.
