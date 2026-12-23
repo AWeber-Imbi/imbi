@@ -269,6 +269,11 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         self.subject.api.swarm_external_write.side_effect = write
         self.subject.api.swarm_branch_head.side_effect = head
 
+    async def test_the_start_reads_no_ticket_history(self) -> None:
+        self.subject.api.history.return_value = {'entries': []}
+        self.assertEqual(self.subject.session, {})
+        self.assertEqual(await self.subject.read_history(), '')
+
     async def test_events_of_the_engine(self) -> None:
         recorded: list[str] = []
         self.subject.recorder.event = lambda kind, payload: recorded.append(  # type: ignore[method-assign]
