@@ -503,6 +503,34 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
 
         self.assertEqual(response.status_code, 400)
 
+    def test_patch_team_rejects_bare_hash_channel(self) -> None:
+        """``#`` is rejected when the team has no stored channel."""
+        from imbi.common import models as common_models
+
+        self.mock_db.execute.return_value = [
+            {
+                't': {'name': 'Backend', 'slug': 'backend'},
+                'o': {'name': 'Engineering', 'slug': 'engineering'},
+            }
+        ]
+
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+            mock.patch(
+                'imbi.common.blueprints.get_model',
+                return_value=common_models.Team,
+            ),
+        ):
+            response = self.client.patch(
+                '/organizations/engineering/teams/backend',
+                json=[{'op': 'add', 'path': '/slack_channel', 'value': '#'}],
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('slack_channel', response.json()['detail'])
+
     def test_patch_team_slug_conflict(self) -> None:
         """Renaming team slug to a conflicting value returns 409."""
         from imbi.common import models as common_models

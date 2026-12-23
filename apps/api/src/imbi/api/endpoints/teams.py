@@ -511,9 +511,10 @@ async def patch_team(
     # Only a change is checked: a stored value must not block other edits.
     # The form removes a leading ``#``, which is not a change.
     channel = patched.get('slack_channel')
-    if str(channel or '').removeprefix('#') != str(
-        existing.get('slack_channel') or ''
-    ).removeprefix('#'):
+    stored = str(existing.get('slack_channel') or '')
+    if not stored or str(channel or '').removeprefix('#') != (
+        stored.removeprefix('#')
+    ):
         _check_slack_channel(channel)
     async with deploy_approvals.team_lock(
         db, org_slug, slug if renamed else None
