@@ -25898,6 +25898,8 @@ export interface components {
             label: string;
             /** Plugin Type */
             plugin_type: string;
+            /** Integration Slug */
+            integration_slug?: string | null;
             /**
              * Default
              * @default false

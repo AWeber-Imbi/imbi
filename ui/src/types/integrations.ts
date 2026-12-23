@@ -47,6 +47,7 @@ export type CapabilityKind =
   | 'commit-sync'
   | 'configuration'
   | 'deployment'
+  | 'errors'
   | 'identity'
   | 'incidents'
   | 'lifecycle'

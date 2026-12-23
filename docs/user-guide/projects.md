@@ -180,6 +180,7 @@ that the tab needs.
 | **Deployments** | The project is deployable (see [Delivery](#delivery)), has a deployment plugin, and at least one environment | Environments, promotion, and history. See [Releases and deployments](releases-and-deployments.md) |
 | **Releases** | The project is releasable (see [Delivery](#delivery)) and has a deployment plugin | Releases. See [Releases and deployments](releases-and-deployments.md) |
 | **Documents (N)** | Always | Project documents. See [Documents and reports](documents-and-reports.md) |
+| **Errors** | Always; disabled without permission to read errors | The errors from Sentry or PostHog. See [Errors](#errors) |
 | **Incidents** | The project has an incidents plugin | Incidents, for example from PagerDuty |
 | **Logs** | The project has a logs plugin | Logs, for example from Logz.io |
 | **Operations Log** | Always | The operations log of this project. See [Operations log](operations-log-and-scoring.md#operations-log) |
@@ -334,6 +335,25 @@ depend on itself. A change can change the score when a scoring policy reads
 dependencies.
 
 To see the dependencies of all projects, open **Reports > Projects Graph**.
+
+## Errors
+
+The **Errors** tab (under **Operations**) reads the errors of the project
+from Sentry or PostHog. Imbi stores no error data.
+
+- With two providers, select one. Imbi does not add their counts.
+- Filter by range, status, environment, and search text. Each column
+  sorts, and columns with few values have a filter.
+- Select an error to see its trend, stack trace, sample event, and
+  breakdowns. **Create a ticket** fills a ticket from the error. It does
+  not copy variables, user data, breadcrumbs, or recordings.
+- **Work > Errors** shows the errors of all projects.
+- The URL keeps the view, so you can share a link to it.
+
+You need the `error:read` permission. Private data in an event (user,
+request, breadcrumbs, variables) also needs `error:sensitive:read`.
+**Resolve**, **Mute**, **Assign**, and **Set priority** are not available
+yet.
 
 ## Integrations and plugins
 

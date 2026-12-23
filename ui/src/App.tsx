@@ -92,6 +92,9 @@ const UserProfilePage = lazy(() =>
     default: m.UserProfilePage,
   })),
 )
+const ErrorsPage = lazy(() =>
+  import('./pages/ErrorsPage').then((m) => ({ default: m.ErrorsPage })),
+)
 const GraphPage = lazy(() =>
   import('./pages/GraphPage').then((m) => ({ default: m.GraphPage })),
 )
@@ -152,6 +155,7 @@ function App() {
                       element={<DocumentsIndexPage />}
                       path="/documents/:subId?/:subAction?"
                     />
+                    <Route element={<ErrorsPage />} path="/errors" />
                     <Route element={<GraphPage />} path="/graph/:tab?" />
                     <Route element={<InitiativesPage />} path="/initiatives" />
                     <Route

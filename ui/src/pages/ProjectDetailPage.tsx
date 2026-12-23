@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
 import { getProject } from '@/api/endpoints'
+import { ErrorDetailPage } from '@/components/errors/ErrorDetailPage'
 import { ProjectDetail } from '@/components/ProjectDetail'
 import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
@@ -16,7 +17,9 @@ export function ProjectDetailPage() {
   const { hash, pathname, search } = useLocation()
   const navigate = useNavigate()
   const { projectId, rest, slug } = parseProjectPath(pathname)
-  const [tab, subId, subAction] = rest
+  const [tab, subId, subAction, errorId] = rest
+  // An error is a full page: errors/{source}/{environment}/{errorId}.
+  const isError = tab === 'errors' && !!errorId
   const { selectedOrganization } = useOrganization()
 
   const orgSlug = selectedOrganization?.slug || ''
@@ -72,7 +75,16 @@ export function ProjectDetailPage() {
           </div>
         </div>
       )}
-      {project && (
+      {project && isError && (
+        <ErrorDetailPage
+          environment={subAction}
+          errorId={errorId}
+          key={`${project.id}/${errorId}`}
+          project={project}
+          source={subId}
+        />
+      )}
+      {project && !isError && (
         // Key by ID, so another cached project does not reuse the
         // per-project state (for example the resync watchers). A slug
         // edit keeps the ID, so it keeps the state.

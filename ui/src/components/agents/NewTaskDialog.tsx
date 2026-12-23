@@ -32,6 +32,7 @@ import {
   setTicketParent,
   suggestTicketSubject,
 } from '@/api/endpoints'
+import type { TicketPrefill } from '@/components/errors/errorTicket'
 import { useInitiatives } from '@/components/initiatives/initiativeData'
 import { InitiativePicker } from '@/components/initiatives/parts'
 import { Button } from '@/components/ui/button'
@@ -85,7 +86,7 @@ import { apiErrorDetail } from '@/lib/apiError'
 import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
-import type { Agent, TicketListItem, TicketType } from '@/types'
+import type { Agent, Ticket, TicketListItem, TicketType } from '@/types'
 
 import { useAgentList } from './agentQueries'
 import { useTicketHref } from './agentsNav'
@@ -129,6 +130,8 @@ export function NewTaskDialog({
   initiativeKey,
   isOpen,
   onClose,
+  onCreated,
+  prefill,
   projectId,
 }: {
   agent?: Agent
@@ -136,6 +139,10 @@ export function NewTaskDialog({
   initiativeKey?: string
   isOpen: boolean
   onClose: () => void
+  /** Run after the create, instead of opening the ticket. */
+  onCreated?: (ticket: Ticket) => Promise<void>
+  /** Fields to start from, for example those of an error. */
+  prefill?: TicketPrefill
   /** A project to associate the ticket with. */
   projectId?: string
 }) {
@@ -177,24 +184,26 @@ export function NewTaskDialog({
 
   useEffect(() => {
     if (!isOpen) return
-    setDescription('')
-    setSubject(null)
-    setKind('agent')
+    setDescription(prefill?.description ?? '')
+    setSubject(prefill?.title ?? null)
+    setKind(prefill ? 'person' : 'agent')
     setAgentSlug(agent?.slug ?? '')
     setAssignee('')
-    setType('task')
-    setPriority('normal')
+    setType(prefill?.type ?? 'task')
+    setPriority(prefill?.priority ?? 'normal')
     setDue('')
     setProjectIds(projectId ? [projectId] : [])
-    setLabels([])
+    setLabels(prefill?.labels ?? [])
     setOwner('')
-    setTeam('')
+    setTeam(prefill?.team ?? '')
     setInitiative(initiativeKey ?? '')
     setFieldValues({})
     setFieldErrors({})
     setRoles([])
     setParent(null)
     setRequires([])
+    // A new prefill object must not reset what the person typed.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [agent, initiativeKey, isOpen, projectId])
 
   // The Run button of an agent keeps its agent.
@@ -290,6 +299,7 @@ export function NewTaskDialog({
         )
       if (owner && owner !== me)
         await reassignTicket(orgSlug, task.short_id, owner).catch(warn)
+      await onCreated?.(task).catch(warn)
       return task
     },
     onSuccess: (task) => {
@@ -308,7 +318,7 @@ export function NewTaskDialog({
         queryKey: queryKeys.initiatives(orgSlug),
       })
       onClose()
-      navigate(ticketHref(orgSlug, task.short_id))
+      if (!onCreated) navigate(ticketHref(orgSlug, task.short_id))
     },
   })
   const { reset } = create
@@ -626,6 +636,7 @@ export function NewTaskDialog({
               {errorMessage(create.error)}
             </p>
           )}
+          {prefill && <p className="text-tertiary text-xs">{prefill.note}</p>}
         </form>
         <div className="border-tertiary bg-secondary flex shrink-0 items-center gap-2.5 border-t px-5 py-3">
           <FooterHint

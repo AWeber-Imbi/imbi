@@ -1,0 +1,105 @@
+import { fireEvent, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import * as errorsApi from '@/api/errors'
+import { render, screen } from '@/test/utils'
+
+import { ErrorsPage } from '../ErrorsPage'
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/api/errors', () => ({ listOrgErrors: vi.fn() }))
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/components/ZonePage', () => ({
+  ZonePage: ({ children }: { children: React.ReactNode }) => children,
+}))
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useOrgResources', () => ({
+  useEnvironments: () => ({
+    data: [{ name: 'Production', slug: 'production' }],
+    isPending: false,
+  }),
+}))
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/contexts/OrganizationContext', () => ({
+  useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
+}))
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({
+    user: {
+      is_admin: true,
+      organizations: [{ organization_slug: 'acme', permissions: [] }],
+    },
+  }),
+}))
+
+const row = (name: string, events: number) => ({
+  events,
+  id: name,
+  project_id: name,
+  project_name: name,
+  project_slug: name,
+  started_after_deploy: false,
+  status: 'unresolved' as const,
+  team_name: `${name} team`,
+  title: `Boom in ${name}`,
+  trend: [],
+  url: 'https://sentry.example.com/1',
+})
+
+const project = (name: string, errors: number) => ({
+  counts: { posthog: { errors: 7, events: 7 }, sentry: { errors, events: 1 } },
+  name,
+  project_id: name,
+  slug: name,
+  team_name: `${name} team`,
+})
+
+beforeEach(() => {
+  window.history.replaceState({}, '', '/errors')
+  vi.mocked(errorsApi.listOrgErrors).mockResolvedValue({
+    failed: [{ name: 'Web', project_id: 'w', reason: 'timeout' }],
+    projects: [project('alpha', 2), project('beta', 3)],
+    rows: [row('alpha', 9), row('beta', 4)],
+    source: 'sentry',
+    sources: [
+      { name: 'Sentry', provider: 'sentry', slug: 'sentry' },
+      { name: 'PostHog', provider: 'posthog', slug: 'posthog' },
+    ],
+    without_provider: 0,
+  })
+})
+
+describe('ErrorsPage', () => {
+  it('sorts, filters and opens a row from the URL', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/errors?sort=events&dir=asc&row=beta:all:beta',
+    )
+    render(<ErrorsPage />)
+    await screen.findByText('Boom in alpha')
+    expect(screen.getAllByText(/^Boom in/).map((e) => e.textContent)).toEqual([
+      'Boom in beta',
+      'Boom in alpha',
+    ])
+    expect(screen.getByRole('link', { name: 'Open error' })).toHaveAttribute(
+      'href',
+      '/projects/beta/beta/errors/sentry/all/beta',
+    )
+    screen.getByText(/Web did not answer/)
+    // The counts of one provider only: 2 + 3, without the 14 of PostHog.
+    screen.getByText('5')
+    fireEvent.click(screen.getByRole('button', { name: /alpha/ }))
+    await waitFor(() => expect(window.location.search).toContain('row=alpha'))
+  })
+
+  it('shows the projects view with the team filter of the URL', async () => {
+    window.history.replaceState({}, '', '/errors?view=projects&team=beta+team')
+    render(<ErrorsPage />)
+    await screen.findByRole('link', { name: 'beta' })
+    expect(screen.queryByRole('link', { name: 'alpha' })).toBeNull()
+    screen.getByRole('button', { name: 'Sentry errors' })
+    screen.getByRole('button', { name: 'PostHog errors' })
+  })
+})

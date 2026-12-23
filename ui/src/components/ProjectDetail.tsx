@@ -53,6 +53,7 @@ import {
 import { useAdoptInFlightPromote } from '@/components/deploy/useAdoptInFlightPromote'
 import { DeploymentsTab } from '@/components/deployments/DeploymentsTab'
 import { ProjectDocumentsTab } from '@/components/documents/ProjectDocumentsTab'
+import { ProjectErrorsTab } from '@/components/errors/ProjectErrorsTab'
 import { MemoryPanel } from '@/components/memory/MemoryPanel'
 import { OperationsLog } from '@/components/OperationsLog'
 import { CardBar, CardBarLink } from '@/components/project/CardBar'
@@ -90,7 +91,6 @@ import { ReleasesTab } from '@/components/releases/ReleasesTab'
 import { useReleaseBlockMutation } from '@/components/releases/useReleaseBlockMutation'
 import { RelocatePreviewDialog } from '@/components/RelocatePreviewDialog'
 import { ScoreHistoryTab } from '@/components/ScoreHistoryTab'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { InlineMultiSelect } from '@/components/ui/inline-edit/InlineMultiSelect'
@@ -147,6 +147,7 @@ const VALID_TABS = [
   'logs',
   'incidents',
   'documents',
+  'errors',
   'memory',
   'operations-log',
   'pull-requests',
@@ -168,7 +169,14 @@ const TAB_GROUPS: { label?: string; tabs: TabType[] }[] = [
   { tabs: ['pull-requests'] },
   {
     label: 'Operations',
-    tabs: ['configuration', 'logs', 'incidents', 'operations-log', 'tickets'],
+    tabs: [
+      'configuration',
+      'errors',
+      'logs',
+      'incidents',
+      'operations-log',
+      'tickets',
+    ],
   },
   { tabs: ['documents'] },
   { tabs: ['memory'] },
@@ -396,6 +404,7 @@ export function ProjectDetail({
   // Only some roles can read them; the card works without them.
   const canReadPolicies = useHasPermission('scoring_policy:read', orgSlug)
   const canReadTickets = useHasPermission('ticket:read', orgSlug)
+  const canReadErrors = useHasPermission('error:read', orgSlug)
   const canReadMemory = useHasPermission('memory:read', orgSlug)
   const { data: scoringPolicies } = useQuery({
     enabled: canReadPolicies && activeTab === 'overview',
@@ -881,6 +890,7 @@ export function ProjectDetail({
   const tabDisabled: Partial<Record<TabType, boolean>> = {
     configuration: !hasConfigurationPlugin,
     deployments: !hasShipTab,
+    errors: !canReadErrors,
     incidents: !hasIncidentsPlugin,
     logs: !hasLogsPlugin,
     memory: !canReadMemory,
@@ -1148,6 +1158,7 @@ export function ProjectDetail({
           ? `Documents (${projectDocuments.length})`
           : 'Documents',
     },
+    { id: 'errors', label: 'Errors' },
     { id: 'incidents', label: 'Incidents' },
     { id: 'logs', label: 'Logs' },
     { id: 'memory', label: 'Memory' },
@@ -1451,17 +1462,6 @@ export function ProjectDetail({
                 {tab.label}
               </Button>
             ))}
-            {/* Errors is coming: shown disabled to signal it. */}
-            {activeGroup.some((t) => t.id === 'operations-log') && (
-              <Button
-                className="h-auto gap-1.5 px-2.5 py-1 font-normal"
-                disabled
-                variant="ghost"
-              >
-                Errors
-                <Badge variant="secondary">Soon</Badge>
-              </Button>
-            )}
           </nav>
         )}
 
@@ -1640,6 +1640,17 @@ export function ProjectDetail({
               environments={sortedEnvironments}
               orgSlug={orgSlug}
               projectId={project.id}
+            />
+          </TabsContent>
+        )}
+        {canReadErrors && (
+          <TabsContent value="errors">
+            <ProjectErrorsTab
+              environments={sortedEnvironments}
+              orgSlug={orgSlug}
+              projectBase={projectBase}
+              projectId={project.id}
+              projectName={project.name}
             />
           </TabsContent>
         )}

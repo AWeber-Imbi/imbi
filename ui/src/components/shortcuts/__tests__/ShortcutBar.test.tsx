@@ -221,7 +221,7 @@ describe('Customize shortcut bar', () => {
     )
   })
 
-  it('offers no coming page in the catalog', async () => {
+  it('offers Errors in the catalog', async () => {
     stored({ items: [item('a')] })
     renderBar()
     fireEvent.click(
@@ -235,6 +235,8 @@ describe('Customize shortcut bar', () => {
       screen.getByRole('button', { name: 'Pin Deployments' }),
     ).toBeInTheDocument()
     fireEvent.change(search, { target: { value: 'Errors' } })
-    expect(screen.queryByRole('button', { name: 'Pin Errors' })).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Pin Errors' }),
+    ).toBeInTheDocument()
   })
 })

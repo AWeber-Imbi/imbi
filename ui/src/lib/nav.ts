@@ -260,12 +260,12 @@ const ALL_PAGES: NavPage[] = [
     zone: 'work',
   },
   {
+    gate: { anyPermission: ['error:read'] },
     icon: Bug,
     id: 'errors',
     label: 'Errors',
     note: 'The errors of every project',
     path: '/errors',
-    soon: true,
     zone: 'work',
   },
   {
