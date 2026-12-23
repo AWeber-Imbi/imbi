@@ -4,20 +4,32 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
 import * as errorsApi from '@/api/errors'
+import * as releasesApi from '@/api/releases'
 import { render, screen } from '@/test/utils'
 import type { Project } from '@/types'
 
 import { ErrorDetailPage, firstSeenAfterDeploy } from '../ErrorDetailPage'
+import { releaseLinks, trendSentence } from '../errorLinks'
 import { ticketPrefill } from '../errorTicket'
 import { ProjectErrorsTab } from '../ProjectErrorsTab'
 
 // fallow-ignore-next-line unresolved-import
-vi.mock('@/api/endpoints', () => ({ listProjectPlugins: vi.fn() }))
+vi.mock('@/api/endpoints', () => ({
+  createProjectService: vi.fn(),
+  createTicket: vi.fn(),
+  getTicketSchema: vi.fn(() => Promise.resolve({ sections: [] })),
+  listInitiatives: vi.fn(() => Promise.resolve([])),
+  listProjectPlugins: vi.fn(),
+  listTeams: vi.fn(() => Promise.resolve([])),
+}))
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/api/releases', () => ({ getReleaseHistory: vi.fn() }))
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/errors', () => ({
   getProjectError: vi.fn(),
   getProjectErrorEvent: vi.fn(),
   linkProjectErrorTicket: vi.fn(),
+  listErrorProviderProjects: vi.fn(),
   listProjectErrors: vi.fn(),
 }))
 // fallow-ignore-next-line unresolved-import
@@ -66,6 +78,12 @@ const list = (errors: ReturnType<typeof row>[]) => ({
   truncated: false,
 })
 
+const release = (tag: string) =>
+  ({
+    release_url: `https://github.com/o/r/releases/tag/${tag}`,
+    tag,
+  }) as never
+
 const apiError = (code: string, extra = {}) =>
   new ApiError(502, 'Bad Gateway', { detail: { error: code, ...extra } })
 
@@ -77,7 +95,9 @@ const tab = () => (
     orgSlug="acme"
     projectBase="/projects/ingest/p1"
     projectId="p1"
+    projectLinks={{ sentry: 'https://sentry.example.com/ingest' }}
     projectName="Ingest"
+    projectSlug="ingest"
   />
 )
 
@@ -144,6 +164,37 @@ describe('ProjectErrorsTab', () => {
     vi.mocked(errorsApi.listProjectErrors).mockRejectedValue(apiError(code))
     render(tab())
     await screen.findByText(text)
+  })
+
+  it('links an unmapped project with the picker', async () => {
+    vi.mocked(errorsApi.listProjectErrors).mockRejectedValue(
+      apiError('not_mapped'),
+    )
+    vi.mocked(errorsApi.listErrorProviderProjects).mockResolvedValue([
+      { id: 'ingest', name: 'ingest' },
+    ])
+    vi.mocked(endpoints.createProjectService).mockResolvedValue({} as never)
+    render(tab())
+    const link = await screen.findByRole('button', { name: 'Link project' })
+    await waitFor(() => expect(link).toBeEnabled())
+    fireEvent.click(link)
+    await waitFor(() =>
+      expect(endpoints.createProjectService).toHaveBeenCalledWith(
+        'acme',
+        'p1',
+        { identifier: 'ingest', integration_slug: 'sentry' },
+      ),
+    )
+  })
+
+  it('offers the provider page on a timeout', async () => {
+    vi.mocked(errorsApi.listProjectErrors).mockRejectedValue(
+      apiError('timeout'),
+    )
+    render(tab())
+    expect(
+      await screen.findByRole('link', { name: 'Open in Sentry' }),
+    ).toHaveAttribute('href', 'https://sentry.example.com/ingest')
   })
 
   it('holds the retry until the rate limit ends', async () => {
@@ -306,9 +357,48 @@ describe('ErrorDetailPage', () => {
   it('opens the ticket dialog from the URL', async () => {
     at('/x?ticket=new')
     renderDetail()
-    expect(await screen.findByRole('dialog')).toHaveTextContent(
-      'are not copied',
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('are not copied')
+    expect(dialog).toHaveTextContent('Filled in from the error')
+    expect(screen.queryByLabelText('Subject')).not.toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Subject')).toHaveValue('Boom a in handle')
+  })
+
+  it('links the release, its comparison and the deployment', async () => {
+    vi.mocked(errorsApi.getProjectError).mockResolvedValue({
+      can_see_private: true,
+      deployments: [
+        {
+          environment: 'production',
+          time: '2026-12-01T00:00:00Z',
+          version: '2.1.0',
+        },
+      ],
+      detail: {
+        ...detail,
+        buckets: [{ count: 1, time: '2026-12-01T00:00:00Z' }],
+        first_release: 'ingest@2.1.0',
+      },
+      provider: 'sentry',
+      source: 'sentry',
+      ticket: null,
+    })
+    vi.mocked(releasesApi.getReleaseHistory).mockResolvedValue([
+      release('2.1.0'),
+      release('2.0.0'),
+    ])
+    renderDetail()
+    expect(
+      await screen.findByRole('link', { name: 'Compare 2.0.0 and 2.1.0' }),
+    ).toHaveAttribute('href', 'https://github.com/o/r/compare/2.0.0...2.1.0')
+    expect(screen.getByRole('link', { name: 'ingest@2.1.0' })).toHaveAttribute(
+      'href',
+      'https://github.com/o/r/releases/tag/2.1.0',
     )
+    expect(
+      screen.getByRole('link', { name: '2.1.0 to production' }),
+    ).toHaveAttribute('href', '/projects/ingest/p1/deployments?env=production')
   })
 })
 
@@ -328,6 +418,24 @@ describe('ticketPrefill', () => {
     expect(prefill.priority).toBe('high')
     expect(prefill.labels).toEqual(['error', 'regression'])
     expect(prefill.description).toContain('app.py:88 in handle')
+  })
+})
+
+describe('trendSentence', () => {
+  it('compares the second half of the range with the first', () => {
+    expect(trendSentence([50, 50, 87, 87])).toBe(
+      'Up 74%, second half of the range against the first',
+    )
+    expect(trendSentence([0, 0, 1, 2])).toBe(
+      'Rising. No events in the first half of the range',
+    )
+    expect(trendSentence([0, 0])).toBeNull()
+    expect(trendSentence([3])).toBeNull()
+  })
+
+  it('has no release links for a release Imbi does not have', () => {
+    expect(releaseLinks([release('2.0.0')], '9.9.9')).toEqual({})
+    expect(releaseLinks([release('2.0.0')], 'v2.0.0').compare).toBeUndefined()
   })
 })
 

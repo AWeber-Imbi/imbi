@@ -2,7 +2,14 @@ import { type ReactNode, useEffect, useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
-import { AlertTriangle, Bug, Plug, RefreshCw, Unplug } from 'lucide-react'
+import {
+  AlertTriangle,
+  Bug,
+  ExternalLink,
+  Plug,
+  RefreshCw,
+  Unplug,
+} from 'lucide-react'
 
 import type { ErrorRange, ErrorRow } from '@/api/errors'
 import { Badge } from '@/components/ui/badge'
@@ -172,7 +179,7 @@ export function Banner({
   return (
     <div
       className={cn(
-        'border-tertiary bg-warning text-primary flex flex-wrap items-center gap-3 rounded-md border px-4 py-3 text-sm',
+        'flex flex-wrap items-center gap-3 rounded-md border border-tertiary bg-warning px-4 py-3 text-sm text-primary',
         className,
       )}
       role="status"
@@ -202,12 +209,18 @@ export function NotConnected() {
 /** The state for a failed call to the provider, by its `error` code. */
 export function ProviderError({
   error,
+  externalUrl,
+  linkPicker,
   onRetry,
   projectName,
   projectSettings,
   provider,
 }: {
   error: unknown
+  /** The project's page at the provider, when Imbi has its URL. */
+  externalUrl?: string
+  /** Replaces the settings button of the "not linked" state. */
+  linkPicker?: ReactNode
   onRetry: () => void
   projectName: string
   /** Where the project is linked to the provider. */
@@ -227,15 +240,17 @@ export function ProviderError({
     return (
       <StateCard
         actions={
-          <Button asChild>
-            <Link to={projectSettings}>Link project</Link>
-          </Button>
+          linkPicker ?? (
+            <Button asChild>
+              <Link to={projectSettings}>Open project settings</Link>
+            </Button>
+          )
         }
         icon={Plug}
         title={`${projectName} is not linked to a ${provider} project`}
       >
-        {provider} is connected to this organization. Set the link in the
-        project settings, or the mapping of the integration.
+        {provider} is connected to this organization. Link the project that
+        receives the errors of {projectName}.
       </StateCard>
     )
   const [title, body] = errorText(code, error, provider, wait)
@@ -244,6 +259,14 @@ export function ProviderError({
       actions={
         <>
           {retry}
+          {externalUrl && (code === 'timeout' || code === 'rate_limited') && (
+            <Button asChild variant="ghost">
+              <a href={externalUrl} rel="noreferrer" target="_blank">
+                Open in {provider}
+                <ExternalLink className="size-4" />
+              </a>
+            </Button>
+          )}
           {code === 'credentials' && (
             <Button asChild>
               <Link to={settingsPath('integrations')}>Update credentials</Link>

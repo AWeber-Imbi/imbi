@@ -44,6 +44,7 @@ import {
   useRange,
   useStatus,
 } from './errorParts'
+import { LinkProject } from './LinkProject'
 
 const time = (value?: null | string) => (value ? Date.parse(value) : null)
 
@@ -75,7 +76,10 @@ interface Props {
   orgSlug: string
   projectBase: string
   projectId: string
+  /** The dashboard URL of the project at each integration, by slug. */
+  projectLinks?: Record<string, string>
   projectName: string
+  projectSlug: string
 }
 
 export function facetValues(
@@ -102,7 +106,9 @@ export function ProjectErrorsTab({
   orgSlug,
   projectBase,
   projectId,
+  projectLinks,
   projectName,
+  projectSlug,
 }: Props) {
   const plugins = useQuery({
     queryFn: ({ signal }) => listProjectPlugins(orgSlug, projectId, signal),
@@ -365,6 +371,16 @@ export function ProjectErrorsTab({
       {query?.isError ? (
         <ProviderError
           error={query.error}
+          externalUrl={projectLinks?.[shown?.slug ?? '']}
+          linkPicker={
+            <LinkProject
+              orgSlug={orgSlug}
+              projectId={projectId}
+              projectSettings={`${projectBase}/settings`}
+              projectSlug={projectSlug}
+              source={shown?.slug ?? ''}
+            />
+          }
           onRetry={() => void query.refetch()}
           projectName={projectName}
           projectSettings={`${projectBase}/settings`}

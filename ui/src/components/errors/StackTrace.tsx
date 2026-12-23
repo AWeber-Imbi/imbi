@@ -87,82 +87,113 @@ export function StackTrace({
           <div className="text-primary mb-1 font-mono text-sm wrap-break-word">
             {exception.type}: {exception.value}
           </div>
-          <ul className="border-tertiary divide-tertiary divide-y rounded-md border">
-            {exception.frames.map((frame, j) => {
-              if (!showAll && !frame.in_app) return null
-              const key = `${i}.${j}`
-              const isOpen = open.has(key)
-              const url = sourceUrl(frame, repository, commit)
-              const variables = Object.entries(frame.variables ?? {})
-              return (
-                <li key={key}>
-                  <button
-                    aria-expanded={isOpen}
-                    className="hover:bg-tertiary flex w-full items-center gap-2 px-3 py-2 text-left"
-                    onClick={() => toggle(key)}
-                    type="button"
-                  >
-                    <ChevronRight
-                      aria-hidden
-                      className={cn('size-3.5 shrink-0', isOpen && 'rotate-90')}
-                    />
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                      {frameText(frame)}
-                    </span>
-                    <Badge variant={frame.in_app ? 'warning' : 'neutral'}>
-                      {frame.in_app ? 'App' : 'Library'}
-                    </Badge>
-                  </button>
-                  {isOpen && (
-                    <div className="bg-secondary space-y-2 px-4 py-3 font-mono text-xs">
-                      {frame.source_lines?.length ? (
-                        <pre className="overflow-x-auto">
-                          {frame.source_lines.map(([n, text]) => (
-                            <div
-                              className={cn(
-                                n === frame.line && 'bg-warning font-medium',
-                              )}
-                              key={n}
-                            >
-                              <span className="text-tertiary mr-3">{n}</span>
-                              {text}
-                            </div>
-                          ))}
-                        </pre>
-                      ) : (
-                        <div className="text-secondary font-sans">
-                          There are no source lines for this frame.
-                        </div>
-                      )}
-                      {variables.length > 0 && (
-                        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1">
-                          {variables.map(([name, value]) => (
-                            <div className="contents" key={name}>
-                              <dt className="text-secondary">{name}</dt>
-                              <dd className="wrap-break-word">{value}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      )}
-                      {url && (
-                        <a
-                          className="text-info inline-flex items-center gap-1 font-sans hover:underline"
-                          href={url}
-                          rel="noreferrer"
-                          target="_blank"
-                        >
-                          Open line {frame.line} at this commit
-                          <ExternalLink className="size-3" />
-                        </a>
-                      )}
-                    </div>
-                  )}
-                </li>
-              )
-            })}
+          <ul className="divide-tertiary border-tertiary divide-y rounded-md border">
+            {exception.frames.map((frame, j) =>
+              showAll || frame.in_app ? (
+                <Frame
+                  commit={commit}
+                  frame={frame}
+                  isOpen={open.has(`${i}.${j}`)}
+                  key={`${i}.${j}`}
+                  onToggle={() => toggle(`${i}.${j}`)}
+                  repository={repository}
+                />
+              ) : null,
+            )}
           </ul>
         </div>
       ))}
+    </div>
+  )
+}
+
+function Frame({
+  commit,
+  frame,
+  isOpen,
+  onToggle,
+  repository,
+}: {
+  commit?: null | string
+  frame: ErrorFrame
+  isOpen: boolean
+  onToggle: () => void
+  repository?: null | string
+}) {
+  return (
+    <li>
+      <button
+        aria-expanded={isOpen}
+        className="hover:bg-tertiary flex w-full items-center gap-2 px-3 py-2 text-left"
+        onClick={onToggle}
+        type="button"
+      >
+        <ChevronRight
+          aria-hidden
+          className={cn('size-3.5 shrink-0', isOpen && 'rotate-90')}
+        />
+        <span className="min-w-0 flex-1 truncate font-mono text-xs">
+          {frameText(frame)}
+        </span>
+        <Badge variant={frame.in_app ? 'warning' : 'neutral'}>
+          {frame.in_app ? 'App' : 'Library'}
+        </Badge>
+      </button>
+      {isOpen && (
+        <FrameSource frame={frame} url={sourceUrl(frame, repository, commit)} />
+      )}
+    </li>
+  )
+}
+
+function FrameSource({
+  frame,
+  url,
+}: {
+  frame: ErrorFrame
+  url: null | string
+}) {
+  const variables = Object.entries(frame.variables ?? {})
+  return (
+    <div className="bg-secondary space-y-2 px-4 py-3 font-mono text-xs">
+      {frame.source_lines?.length ? (
+        <pre className="overflow-x-auto">
+          {frame.source_lines.map(([n, text]) => (
+            <div
+              className={cn(n === frame.line && 'bg-warning font-medium')}
+              key={n}
+            >
+              <span className="text-tertiary mr-3">{n}</span>
+              {text}
+            </div>
+          ))}
+        </pre>
+      ) : (
+        <div className="text-secondary font-sans">
+          There are no source lines for this frame.
+        </div>
+      )}
+      {variables.length > 0 && (
+        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1">
+          {variables.map(([name, value]) => (
+            <div className="contents" key={name}>
+              <dt className="text-secondary">{name}</dt>
+              <dd className="wrap-break-word">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {url && (
+        <a
+          className="text-info inline-flex items-center gap-1 font-sans hover:underline"
+          href={url}
+          rel="noreferrer"
+          target="_blank"
+        >
+          Open line {frame.line} at this commit
+          <ExternalLink className="size-3" />
+        </a>
+      )}
     </div>
   )
 }

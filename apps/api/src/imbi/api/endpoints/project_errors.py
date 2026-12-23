@@ -44,6 +44,7 @@ from imbi.common.plugins.base import (
     ErrorsCapability,
     ErrorSort,
     PluginContext,
+    ProviderProject,
     ServiceConnection,
 )
 
@@ -145,6 +146,8 @@ class FailedProject(pydantic.BaseModel):
     name: str
     #: An error code, as in the ``detail.error`` of the project routes.
     reason: str
+    #: Slug of the source that failed.
+    source: str
 
 
 class OrgErrorsResponse(pydantic.BaseModel):
@@ -155,6 +158,8 @@ class OrgErrorsResponse(pydantic.BaseModel):
     projects: list[OrgErrorProject] = []
     failed: list[FailedProject] = []
     without_provider: int = 0
+    #: The projects that ``without_provider`` counts; no ``counts``.
+    unconnected: list[OrgErrorProject] = []
 
 
 class _Project(typing.NamedTuple):
@@ -456,6 +461,36 @@ async def list_project_errors(
         total=result.total,
         truncated=result.truncated,
     )
+
+
+@project_errors_router.get('/provider-projects')
+async def list_error_provider_projects(
+    org_slug: str,
+    project_id: str,
+    org_id: organizations.MemberOrgId,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('project:write')),
+    ],
+    source: str | None = None,
+) -> list[ProviderProject]:
+    """The provider's projects that the project can be linked to. It
+    works before the project has a link. The list is empty when the
+    provider does not link projects one to one. Save the link with the
+    project services routes.
+    """
+    del auth
+    resolved = await _resolve(db, project_id, source)
+    project = (await _projects(db, org_slug, project_id))[0]
+    ctx = _context(resolved, project, org_slug, org_id)
+    with _provider_errors():
+        return await asyncio.wait_for(
+            _handler(resolved).list_provider_projects(
+                ctx, _credentials(resolved)
+            ),
+            plugins.PLUGIN_TIMEOUT_SECONDS,
+        )
 
 
 async def _error_context(
@@ -820,7 +855,7 @@ async def list_org_errors(
 
     rows: list[OrgErrorRow] = []
     counts: dict[str, dict[str, ErrorCounts]] = {}
-    failed: dict[str, FailedProject] = {}
+    failed: list[FailedProject] = []
     mapped: set[str] = set()
     for item, results in zip(sources, lists, strict=True):
         for project_id, result in results.items():
@@ -829,10 +864,13 @@ async def list_org_errors(
             project = projects[project_id]
             mapped.add(project_id)
             if isinstance(result, Exception):
-                failed[project_id] = FailedProject(
-                    project_id=project_id,
-                    name=project.name,
-                    reason=_reason(result),
+                failed.append(
+                    FailedProject(
+                        project_id=project_id,
+                        name=project.name,
+                        reason=_reason(result),
+                        source=item.slug,
+                    )
                 )
                 continue
             counts.setdefault(project_id, {})[item.slug] = ErrorCounts(
@@ -869,6 +907,16 @@ async def list_org_errors(
             for p in sorted(projects.values(), key=lambda p: p.name.lower())
             if p.id in mapped
         ],
-        failed=list(failed.values()),
+        failed=failed,
         without_provider=len(projects) - len(mapped),
+        unconnected=[
+            OrgErrorProject(
+                project_id=p.id,
+                name=p.name,
+                slug=p.slug,
+                team_name=p.team_name,
+            )
+            for p in sorted(projects.values(), key=lambda p: p.name.lower())
+            if p.id not in mapped
+        ],
     )

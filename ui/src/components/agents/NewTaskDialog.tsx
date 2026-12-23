@@ -32,6 +32,7 @@ import {
   setTicketParent,
   suggestTicketSubject,
 } from '@/api/endpoints'
+import { titleCase } from '@/components/errors/errorParts'
 import type { TicketPrefill } from '@/components/errors/errorTicket'
 import { useInitiatives } from '@/components/initiatives/initiativeData'
 import { InitiativePicker } from '@/components/initiatives/parts'
@@ -133,6 +134,7 @@ export function NewTaskDialog({
   onCreated,
   prefill,
   projectId,
+  projectName,
 }: {
   agent?: Agent
   /** The initiative to select first. */
@@ -145,6 +147,8 @@ export function NewTaskDialog({
   prefill?: TicketPrefill
   /** A project to associate the ticket with. */
   projectId?: string
+  /** The name of that project, for the prefill summary. */
+  projectName?: string
 }) {
   const navigate = useNavigate()
   const ticketHref = useTicketHref()
@@ -156,6 +160,8 @@ export function NewTaskDialog({
   const canManage = useHasPermission('ticket:manage', orgSlug)
   const { isError: peopleError, nameOf, people } = usePeople(orgSlug)
   const [description, setDescription] = useState('')
+  // A prefilled ticket shows its fields as a summary until "Edit".
+  const [editing, setEditing] = useState(false)
   const [subject, setSubject] = useState<null | string>(null)
   const [kind, setKind] = useState<'agent' | 'person'>('agent')
   const [agentSlug, setAgentSlug] = useState('')
@@ -185,6 +191,7 @@ export function NewTaskDialog({
   useEffect(() => {
     if (!isOpen) return
     setDescription(prefill?.description ?? '')
+    setEditing(false)
     setSubject(prefill?.title ?? null)
     setKind(prefill ? 'person' : 'agent')
     setAgentSlug(agent?.slug ?? '')
@@ -249,6 +256,7 @@ export function NewTaskDialog({
       : undefined
   const source = detectSource(description)
   const person = kind === 'person'
+  const summary = !!prefill && !editing
   const chosenAgent = agents.find((a) => a.slug === agentSlug)
   const assigneeName = person ? assignee && nameOf(assignee) : chosenAgent?.name
   const heldOn = requires.filter((r) => r.gates && r.status !== 'closed')
@@ -396,44 +404,56 @@ export function NewTaskDialog({
             submit()
           }}
         >
-          <Field
-            hint="Written from the description. Type to override."
-            htmlFor="nt-subject"
-            label="Subject"
-            tag={subjectTag}
-          >
-            <Input
-              className="h-9"
-              id="nt-subject"
-              onChange={(e) => setSubject(e.target.value)}
-              placeholder="Fills in as you describe the work"
-              value={title}
-            />
-          </Field>
-
-          <Field htmlFor="nt-description" label="Describe the work" required>
-            <Textarea
-              className="h-23 resize-none"
-              id="nt-description"
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="The outcome you want. Paste a Sentry issue, pull request, or Slack thread link to use it as the source."
-              value={description}
-            />
-            {source && (
-              <a
-                className="text-tertiary flex min-w-0 items-center gap-1.5 text-[12.5px]"
-                href={source.url}
-                rel="noreferrer"
-                target="_blank"
+          {!summary && (
+            <>
+              <Field
+                hint="Written from the description. Type to override."
+                htmlFor="nt-subject"
+                label="Subject"
+                tag={subjectTag}
               >
-                <LinkIcon aria-hidden className="size-3.25 shrink-0" />
-                Source
-                <span className="text-info truncate">{source.label}</span>
-              </a>
-            )}
-          </Field>
+                <Input
+                  className="h-9"
+                  id="nt-subject"
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="Fills in as you describe the work"
+                  value={title}
+                />
+              </Field>
 
-          <Field label="Assign to" labelId="nt-assign" required>
+              <Field
+                htmlFor="nt-description"
+                label="Describe the work"
+                required
+              >
+                <Textarea
+                  className="h-23 resize-none"
+                  id="nt-description"
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="The outcome you want. Paste a Sentry issue, pull request, or Slack thread link to use it as the source."
+                  value={description}
+                />
+                {source && (
+                  <a
+                    className="text-tertiary flex min-w-0 items-center gap-1.5 text-[12.5px]"
+                    href={source.url}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    <LinkIcon aria-hidden className="size-3.25 shrink-0" />
+                    Source
+                    <span className="text-info truncate">{source.label}</span>
+                  </a>
+                )}
+              </Field>
+            </>
+          )}
+
+          <Field
+            label={summary ? 'Assign to (optional)' : 'Assign to'}
+            labelId="nt-assign"
+            required={!summary}
+          >
             <div className="flex items-center gap-2">
               {!agent && (
                 <SegmentedControl
@@ -489,45 +509,49 @@ export function NewTaskDialog({
             )}
           </Field>
 
-          <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-3 max-sm:grid-cols-1">
-            <Field label="Type">
-              <TypePicker onChange={setType} value={type} />
-            </Field>
-            <Field label="Priority">
-              <PriorityPicker onChange={setPriority} value={priority} />
-            </Field>
-            <Field htmlFor="nt-due" label="Due">
-              <DatePicker
-                className="h-8.5"
-                disablePast
-                id="nt-due"
-                keepInvalid
-                modal
-                onChange={setDue}
-                value={due}
-              />
-            </Field>
-          </div>
+          {!summary && (
+            <>
+              <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-3 max-sm:grid-cols-1">
+                <Field label="Type">
+                  <TypePicker onChange={setType} value={type} />
+                </Field>
+                <Field label="Priority">
+                  <PriorityPicker onChange={setPriority} value={priority} />
+                </Field>
+                <Field htmlFor="nt-due" label="Due">
+                  <DatePicker
+                    className="h-8.5"
+                    disablePast
+                    id="nt-due"
+                    keepInvalid
+                    modal
+                    onChange={setDue}
+                    value={due}
+                  />
+                </Field>
+              </div>
 
-          <div className="grid grid-cols-2 items-start gap-3 max-sm:grid-cols-1">
-            <Field htmlFor="nt-projects" label="Projects">
-              <ProjectPicker
-                id="nt-projects"
-                isOpen={isOpen}
-                onChange={setProjectIds}
-                orgSlug={orgSlug}
-                value={projectIds}
-              />
-            </Field>
-            <Field htmlFor="nt-labels" label="Labels">
-              <LabelInput
-                id="nt-labels"
-                onChange={setLabels}
-                orgSlug={orgSlug}
-                value={labels}
-              />
-            </Field>
-          </div>
+              <div className="grid grid-cols-2 items-start gap-3 max-sm:grid-cols-1">
+                <Field htmlFor="nt-projects" label="Projects">
+                  <ProjectPicker
+                    id="nt-projects"
+                    isOpen={isOpen}
+                    onChange={setProjectIds}
+                    orgSlug={orgSlug}
+                    value={projectIds}
+                  />
+                </Field>
+                <Field htmlFor="nt-labels" label="Labels">
+                  <LabelInput
+                    id="nt-labels"
+                    onChange={setLabels}
+                    orgSlug={orgSlug}
+                    value={labels}
+                  />
+                </Field>
+              </div>
+            </>
+          )}
 
           <DynamicFormFields
             data={fieldValues}
@@ -544,92 +568,132 @@ export function NewTaskDialog({
             schema={fieldSchema}
           />
 
-          <div className="border-tertiary rounded-md border">
-            <Disclosure
-              label="Owner"
-              summary={
-                ownerEmail === me
-                  ? `You${user?.display_name ? ` (${user.display_name})` : ''}`
-                  : nameOf(ownerEmail)
-              }
-            >
-              <PersonPicker
-                ariaLabel="Owner"
-                disabled={!canManage}
-                loadError={peopleError}
-                onChange={setOwner}
-                people={people}
-                value={ownerEmail}
+          {!summary && (
+            <>
+              <div className="border-tertiary rounded-md border">
+                <Disclosure
+                  label="Owner"
+                  summary={
+                    ownerEmail === me
+                      ? `You${user?.display_name ? ` (${user.display_name})` : ''}`
+                      : nameOf(ownerEmail)
+                  }
+                >
+                  <PersonPicker
+                    ariaLabel="Owner"
+                    disabled={!canManage}
+                    loadError={peopleError}
+                    onChange={setOwner}
+                    people={people}
+                    value={ownerEmail}
+                  />
+                  <span className="text-tertiary text-[12.5px]">
+                    Accountable for the outcome. Defaults to you; can differ
+                    from the assignee.
+                    {!canManage && ' Another owner needs ticket:manage.'}
+                  </span>
+                </Disclosure>
+                <Disclosure
+                  label="Team"
+                  summary={teams.find((t) => t.slug === team)?.name ?? 'None'}
+                >
+                  <TeamPicker
+                    onChange={setTeam}
+                    orgSlug={orgSlug}
+                    value={team}
+                  />
+                  <span className="text-tertiary text-[12.5px]">
+                    The team that owns the work.
+                  </span>
+                </Disclosure>
+                {initiatives.length > 0 && (
+                  <Disclosure
+                    label="Initiative"
+                    summary={
+                      initiatives.find((i) => i.key === initiative)?.name ??
+                      'None'
+                    }
+                  >
+                    <InitiativePicker
+                      onChange={setInitiative}
+                      orgSlug={orgSlug}
+                      value={initiative}
+                    />
+                    <span className="text-tertiary text-[12.5px]">
+                      The ticket then takes its turn in the order of work with
+                      the level of the initiative. With a parent, it has the
+                      initiative of its parent.
+                    </span>
+                  </Disclosure>
+                )}
+                <Disclosure
+                  label="Roles"
+                  summary={
+                    roleNames.length
+                      ? roleNames.join(', ')
+                      : 'Reviewer, QA, approver…'
+                  }
+                >
+                  <RolesEditor
+                    loadError={peopleError}
+                    onChange={setRoles}
+                    people={people}
+                    rows={roles}
+                  />
+                  <span className="text-tertiary text-[12.5px]">
+                    Workflows read roles and can hand the ticket to the person
+                    in a role.
+                  </span>
+                </Disclosure>
+                <Disclosure label="Relations" summary={relationsSummary}>
+                  <ParentField
+                    onChange={setParent}
+                    orgSlug={orgSlug}
+                    parent={parent}
+                    taken={requires.map((r) => r.short_id)}
+                  />
+                  <PrerequisitesField
+                    heldOn={heldOn.map((r) => r.short_id)}
+                    onChange={setRequires}
+                    orgSlug={orgSlug}
+                    taken={parent ? [parent.short_id] : []}
+                    value={requires}
+                  />
+                </Disclosure>
+              </div>
+            </>
+          )}
+
+          {summary && (
+            <>
+              {initiatives.length > 0 && (
+                <Field label="Initiative (optional)">
+                  <InitiativePicker
+                    onChange={setInitiative}
+                    orgSlug={orgSlug}
+                    value={initiative}
+                  />
+                </Field>
+              )}
+              <PrefillSummary
+                description={description}
+                onEdit={() => setEditing(true)}
+                rows={[
+                  ['Subject', title],
+                  ['Type', titleCase(type)],
+                  ['Priority', titleCase(priority)],
+                  ['Project', projectName ?? 'This project'],
+                  [
+                    'Team',
+                    teams.find((t) => t.slug === team)?.name ??
+                      (team || 'None'),
+                  ],
+                  ['Labels', labels.join(', ') || 'None'],
+                ]}
+                source={prefill.source}
               />
-              <span className="text-tertiary text-[12.5px]">
-                Accountable for the outcome. Defaults to you; can differ from
-                the assignee.
-                {!canManage && ' Another owner needs ticket:manage.'}
-              </span>
-            </Disclosure>
-            <Disclosure
-              label="Team"
-              summary={teams.find((t) => t.slug === team)?.name ?? 'None'}
-            >
-              <TeamPicker onChange={setTeam} orgSlug={orgSlug} value={team} />
-              <span className="text-tertiary text-[12.5px]">
-                The team that owns the work.
-              </span>
-            </Disclosure>
-            {initiatives.length > 0 && (
-              <Disclosure
-                label="Initiative"
-                summary={
-                  initiatives.find((i) => i.key === initiative)?.name ?? 'None'
-                }
-              >
-                <InitiativePicker
-                  onChange={setInitiative}
-                  orgSlug={orgSlug}
-                  value={initiative}
-                />
-                <span className="text-tertiary text-[12.5px]">
-                  The ticket then takes its turn in the order of work with the
-                  level of the initiative. With a parent, it has the initiative
-                  of its parent.
-                </span>
-              </Disclosure>
-            )}
-            <Disclosure
-              label="Roles"
-              summary={
-                roleNames.length
-                  ? roleNames.join(', ')
-                  : 'Reviewer, QA, approver…'
-              }
-            >
-              <RolesEditor
-                loadError={peopleError}
-                onChange={setRoles}
-                people={people}
-                rows={roles}
-              />
-              <span className="text-tertiary text-[12.5px]">
-                Workflows read roles and can hand the ticket to the person in a
-                role.
-              </span>
-            </Disclosure>
-            <Disclosure label="Relations" summary={relationsSummary}>
-              <ParentField
-                onChange={setParent}
-                orgSlug={orgSlug}
-                parent={parent}
-                taken={requires.map((r) => r.short_id)}
-              />
-              <PrerequisitesField
-                heldOn={heldOn.map((r) => r.short_id)}
-                onChange={setRequires}
-                orgSlug={orgSlug}
-                taken={parent ? [parent.short_id] : []}
-                value={requires}
-              />
-            </Disclosure>
-          </div>
+            </>
+          )}
 
           {create.error && (
             <p className="text-danger text-sm" role="alert">
@@ -957,6 +1021,60 @@ function ParentField({
         />
       )}
     </Field>
+  )
+}
+
+/** What a prefilled ticket holds, before the person edits it. */
+function PrefillSummary({
+  description,
+  onEdit,
+  rows,
+  source,
+}: {
+  description: string
+  onEdit: () => void
+  rows: [string, string][]
+  source: { label: string; url: string }
+}) {
+  return (
+    <div className="border-tertiary rounded-md border">
+      <div className="border-tertiary flex items-center gap-2 border-b px-3 py-2">
+        <span className="text-secondary text-[13px] font-medium">
+          Filled in from the error
+        </span>
+        <Button
+          className="ml-auto h-7"
+          onClick={onEdit}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          Edit
+        </Button>
+      </div>
+      <dl className="grid grid-cols-[90px_minmax(0,1fr)] gap-x-3 gap-y-1 p-3 text-sm">
+        {rows.map(([name, value]) => (
+          <div className="contents" key={name}>
+            <dt className="text-tertiary">{name}</dt>
+            <dd className="wrap-break-word">{value}</dd>
+          </div>
+        ))}
+        <dt className="text-tertiary">Source</dt>
+        <dd>
+          <a
+            className="text-info hover:underline"
+            href={source.url}
+            rel="noreferrer"
+            target="_blank"
+          >
+            {source.label}
+          </a>
+        </dd>
+      </dl>
+      <p className="border-tertiary text-secondary max-h-40 overflow-y-auto border-t p-3 text-[13px] wrap-break-word whitespace-pre-wrap">
+        {description}
+      </p>
+    </div>
   )
 }
 

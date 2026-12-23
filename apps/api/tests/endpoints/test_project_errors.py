@@ -32,6 +32,7 @@ from imbi.common.plugins.base import (
     ErrorRow,
     ErrorsCapability,
     ErrorSection,
+    ProviderProject,
 )
 
 _MODULE = 'imbi.api.endpoints.project_errors'
@@ -60,6 +61,11 @@ class _Handler(ErrorsCapability):
             raise plugin_errors.PluginProjectNotMapped()
         self.calls.append(ctx.project_id)
         return ErrorList(errors=[self._row('a', 1), self._row('b', 5)])
+
+    async def list_provider_projects(self, ctx, credentials):  # type: ignore[no-untyped-def,override]
+        if self.error:
+            raise self.error
+        return [ProviderProject(id=ctx.project_slug, name='Linked')]
 
     async def get_error(self, ctx, credentials, error_id, range='7d'):  # type: ignore[no-untyped-def,override]
         return ErrorDetail(
@@ -216,6 +222,17 @@ class ProjectErrorsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()['detail']['error'], 'not_connected')
 
+    def test_provider_projects_need_project_write(self) -> None:
+        url = self.url('provider-projects?source=sentry')
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.auth.permissions = {'project:write'}
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), [{'id': 'p1', 'name': 'Linked'}])
+        _Handler.error = plugin_errors.PluginTimeoutError()
+        response = self.client.get(url)
+        self.assertEqual(response.json()['detail']['error'], 'timeout')
+
     def test_needs_error_read(self) -> None:
         self.auth.permissions = {'project:read'}
         self.assertEqual(self.client.get(self.url()).status_code, 403)
@@ -305,6 +322,9 @@ class ProjectErrorsTestCase(support.SharedAppTestCase):
         self.assertEqual([r['id'] for r in data['rows']], ['b', 'a'])
         self.assertTrue(data['rows'][0]['started_after_deploy'])
         self.assertEqual(data['without_provider'], 2)
+        self.assertEqual(
+            [p['name'] for p in data['unconnected']], ['none', 'unmapped']
+        )
         self.assertEqual(data['failed'], [])
         (project,) = data['projects']
         self.assertEqual(
@@ -319,6 +339,7 @@ class ProjectErrorsTestCase(support.SharedAppTestCase):
         )
         data = self.client.get('/organizations/o/errors/').json()
         self.assertEqual(data['failed'][0]['reason'], 'credentials')
+        self.assertEqual(data['failed'][0]['source'], 'sentry')
 
 
 class ErrorStorageTests(test_agent_task_harness.HarnessTestCase):

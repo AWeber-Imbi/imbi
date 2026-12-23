@@ -27,9 +27,11 @@ export interface ErrorRef {
   source: string
 }
 export type ErrorRow = Schemas['ErrorRow']
+export type FailedProject = Schemas['FailedProject']
 export type OrgErrorProject = Schemas['OrgErrorProject']
 
 export type OrgErrorRow = Schemas['OrgErrorRow']
+export type OrgErrorsData = Schemas['OrgErrorsResponse']
 
 type Schemas = components['schemas']
 
@@ -81,5 +83,17 @@ export const listOrgErrors = (
   apiClient.get<Schemas['OrgErrorsResponse']>(
     `/organizations/${encodeURIComponent(orgSlug)}/errors/`,
     { ...params },
+    signal,
+  )
+
+export const listErrorProviderProjects = (
+  orgSlug: string,
+  projectId: string,
+  source: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<Schemas['ProviderProject'][]>(
+    `${projectErrors(orgSlug, projectId)}/provider-projects`,
+    { source },
     signal,
   )

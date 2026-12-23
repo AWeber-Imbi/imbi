@@ -1650,7 +1650,9 @@ export function ProjectDetail({
               orgSlug={orgSlug}
               projectBase={projectBase}
               projectId={project.id}
+              projectLinks={project.links}
               projectName={project.name}
+              projectSlug={project.slug}
             />
           </TabsContent>
         )}

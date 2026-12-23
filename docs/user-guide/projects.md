@@ -341,13 +341,18 @@ To see the dependencies of all projects, open **Reports > Projects Graph**.
 The **Errors** tab (under **Operations**) reads the errors of the project
 from Sentry or PostHog. Imbi stores no error data.
 
+- If the project has no link to a Sentry project, choose the project on
+  this tab and select **Link project**. You need the `project:write`
+  permission. For PostHog, set the link in the project settings.
 - With two providers, select one. Imbi does not add their counts.
 - Filter by range, status, environment, and search text. Each column
   sorts, and columns with few values have a filter.
 - Select an error to see its trend, stack trace, sample event, and
   breakdowns. **Create a ticket** fills a ticket from the error. It does
   not copy variables, user data, breadcrumbs, or recordings.
-- **Work > Errors** shows the errors of all projects.
+- **Work > Errors** shows the errors of all projects. Its **Projects**
+  view does not list the projects that have no errors. **Show them** adds
+  the projects that have no error provider.
 - The URL keeps the view, so you can share a link to it.
 
 You need the `error:read` permission. Private data in an event (user,

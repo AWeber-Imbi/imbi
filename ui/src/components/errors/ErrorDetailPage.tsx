@@ -15,6 +15,7 @@ import {
   getProjectErrorEvent,
   linkProjectErrorTicket,
 } from '@/api/errors'
+import { getReleaseHistory } from '@/api/releases'
 import { useTicketHref } from '@/components/agents/agentsNav'
 import { NewTaskDialog } from '@/components/agents/NewTaskDialog'
 import { Badge } from '@/components/ui/badge'
@@ -34,6 +35,7 @@ import { formatCount } from '@/lib/formatCount'
 import { projectPath } from '@/lib/project-path'
 import type { Project } from '@/types'
 
+import { releaseLinks, trendSentence } from './errorLinks'
 import {
   Banner,
   ProviderError,
@@ -46,6 +48,7 @@ import {
   useRange,
 } from './errorParts'
 import { ticketPrefill } from './errorTicket'
+import { LinkProject } from './LinkProject'
 import { SampleEvent } from './SampleEvent'
 import { StackTrace } from './StackTrace'
 
@@ -133,10 +136,14 @@ function Section({
 }
 
 function TrendChart({
+  compare,
   deployments,
+  deploymentsHref,
   detail,
 }: {
+  compare?: { label: string; url: string }
   deployments: ErrorDeployment[]
+  deploymentsHref: string
   detail: ErrorDetail
 }) {
   const buckets = detail.buckets
@@ -152,8 +159,10 @@ function TrendChart({
     buckets.length > 1 ? Date.parse(buckets[1].time) - start : HOUR * 24
   const span = buckets.length * step
   const first = firstSeenAfterDeploy(detail.first_seen, deployments)
+  const sentence = trendSentence(buckets.map((b) => b.count))
   return (
     <>
+      {sentence && <p className="text-secondary text-sm">{sentence}</p>}
       <div
         aria-label={`Events over time, at most ${max} in one interval`}
         className="relative flex h-32 items-end gap-px"
@@ -191,13 +200,23 @@ function TrendChart({
               key={`${d.environment}:${d.time}`}
             >
               <Rocket aria-hidden className="size-3" />
-              {d.version ?? 'Deployment'} to {d.environment},{' '}
-              <RelativeTime value={d.time} />
+              <Link
+                className="text-info hover:underline"
+                to={`${deploymentsHref}?env=${encodeURIComponent(d.environment)}`}
+              >
+                {d.version ?? 'Deployment'} to {d.environment}
+              </Link>
+              , <RelativeTime value={d.time} />
             </li>
           ))}
         </ul>
       )}
       {first && <p className="text-primary text-sm">{first}</p>}
+      {compare && (
+        <p className="text-sm">
+          <ExternalA href={compare.url}>{compare.label}</ExternalA>
+        </p>
+      )}
     </>
   )
 }
@@ -259,6 +278,22 @@ export function ErrorDetailPage({
   })
   const data = query.data
   const detail = data?.detail
+  // Without the permission to read releases, there are just no links.
+  const history = useQuery({
+    enabled: !!orgSlug && !!detail?.first_release,
+    queryFn: ({ signal }) => getReleaseHistory(orgSlug, project.id, signal),
+    queryKey: ['releaseHistory', orgSlug, project.id],
+    retry: false,
+  })
+  const firstRelease = releaseLinks(history.data ?? [], detail?.first_release)
+  const release = (name: string, url?: string) =>
+    url ? (
+      <>
+        in release <ExternalA href={url}>{name}</ExternalA>
+      </>
+    ) : (
+      `in release ${name}`
+    )
   usePageTitle(detail?.title ?? 'Error')
 
   // "Latest" changes, so the URL keeps the id of the event it shows.
@@ -333,6 +368,16 @@ export function ErrorDetailPage({
       {query.isError ? (
         <ProviderError
           error={query.error}
+          externalUrl={project.links?.[source]}
+          linkPicker={
+            <LinkProject
+              orgSlug={orgSlug}
+              projectId={project.id}
+              projectSettings={projectPath(project, 'settings')}
+              projectSlug={project.slug}
+              source={source}
+            />
+          }
           onRetry={() => void query.refetch()}
           projectName={project.name}
           projectSettings={projectPath(project, 'settings')}
@@ -420,7 +465,8 @@ export function ErrorDetailPage({
                 [
                   'First seen',
                   <RelativeTime key="f" value={detail.first_seen} />,
-                  detail.first_release && `in release ${detail.first_release}`,
+                  detail.first_release &&
+                    release(detail.first_release, firstRelease.url),
                 ],
                 [
                   'Last seen',
@@ -437,7 +483,7 @@ export function ErrorDetailPage({
                     className="border-tertiary bg-primary rounded-lg border p-3"
                     key={fact[0]}
                   >
-                    <dt className="text-tertiary text-overline uppercase">
+                    <dt className="text-overline text-tertiary uppercase">
                       {fact[0]}
                     </dt>
                     <dd className="text-primary text-lg">{fact[1]}</dd>
@@ -491,7 +537,12 @@ export function ErrorDetailPage({
               value={range}
             />
             {detail ? (
-              <TrendChart deployments={data.deployments} detail={detail} />
+              <TrendChart
+                compare={firstRelease.compare}
+                deployments={data.deployments}
+                deploymentsHref={projectPath(project, 'deployments')}
+                detail={detail}
+              />
             ) : (
               <Sk h={128} w="100%" />
             )}
@@ -609,6 +660,7 @@ export function ErrorDetailPage({
             team: project.team.slug,
           })}
           projectId={project.id}
+          projectName={project.name}
         />
       )}
     </div>

@@ -5224,6 +5224,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/{project_id}/errors/provider-projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Error Provider Projects
+         * @description The provider's projects that the project can be linked to. It
+         *     works before the project has a link. The list is empty when the
+         *     provider does not link projects one to one. Save the link with the
+         *     project services routes.
+         */
+        get: operations["list_error_provider_projects_api_organizations__org_slug__projects__project_id__errors_provider_projects_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/errors/{source}/{environment}/{error_id}": {
         parameters: {
             query?: never;
@@ -21794,6 +21817,8 @@ export interface components {
             name: string;
             /** Reason */
             reason: string;
+            /** Source */
+            source: string;
         };
         /** FeedPage[OperationLogFeedEntry] */
         FeedPage_OperationLogFeedEntry_: {
@@ -24966,6 +24991,11 @@ export interface components {
              * @default 0
              */
             without_provider: number;
+            /**
+             * Unconnected
+             * @default []
+             */
+            unconnected: components["schemas"]["OrgErrorProject"][];
         };
         /**
          * OrgMembership
@@ -27853,6 +27883,13 @@ export interface components {
              * @default []
              */
             consumers: string[];
+        };
+        /** ProviderProject */
+        ProviderProject: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * PullRequest
@@ -43530,6 +43567,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectErrorsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_error_provider_projects_api_organizations__org_slug__projects__project_id__errors_provider_projects_get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderProject"][];
                 };
             };
             /** @description Validation Error */

@@ -7,6 +7,8 @@ export interface TicketPrefill {
   labels: string[]
   note: string
   priority: Priority
+  /** Where the error came from, as the dialog summary shows it. */
+  source: { label: string; url: string }
   team: string
   title: string
   type: TicketType
@@ -78,6 +80,10 @@ export function ticketPrefill({
       detail.substatus === 'regressed' ? ['error', 'regression'] : ['error'],
     note: 'Variable values, user data and breadcrumbs are not copied. The ticket links to them, and Imbi checks permission there.',
     priority: PRIORITY[detail.severity ?? ''] ?? 'normal',
+    source: {
+      label: `${provider} ${detail.short_id ?? detail.id}`,
+      url: detail.url,
+    },
     team,
     title: (fn ? `${detail.title} in ${fn}` : detail.title).slice(0, 200),
     type: 'bug',

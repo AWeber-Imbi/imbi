@@ -58,7 +58,9 @@ const project = (name: string, errors: number) => ({
 beforeEach(() => {
   window.history.replaceState({}, '', '/errors')
   vi.mocked(errorsApi.listOrgErrors).mockResolvedValue({
-    failed: [{ name: 'Web', project_id: 'w', reason: 'timeout' }],
+    failed: [
+      { name: 'Web', project_id: 'w', reason: 'timeout', source: 'sentry' },
+    ],
     projects: [project('alpha', 2), project('beta', 3)],
     rows: [row('alpha', 9), row('beta', 4)],
     source: 'sentry',
@@ -66,7 +68,15 @@ beforeEach(() => {
       { name: 'Sentry', provider: 'sentry', slug: 'sentry' },
       { name: 'PostHog', provider: 'posthog', slug: 'posthog' },
     ],
-    without_provider: 0,
+    unconnected: [
+      {
+        name: 'gamma',
+        project_id: 'gamma',
+        slug: 'gamma',
+        team_name: 'gamma team',
+      },
+    ],
+    without_provider: 1,
   })
 })
 
@@ -87,10 +97,15 @@ describe('ErrorsPage', () => {
       'href',
       '/projects/beta/beta/errors/sentry/all/beta',
     )
-    screen.getByText(/Web did not answer/)
+    screen.getByText('2 of 3 Sentry projects answered.')
+    screen.getByRole('button', { name: 'Retry 1 project' })
+    // The row names no environment: the list's one shows.
+    screen.getByText('Production', { selector: 'div' })
     // The counts of one provider only: 2 + 3, without the 14 of PostHog.
     screen.getByText('5')
-    fireEvent.click(screen.getByRole('button', { name: /alpha/ }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Boom in alpha in alpha' }),
+    )
     await waitFor(() => expect(window.location.search).toContain('row=alpha'))
   })
 
@@ -101,5 +116,13 @@ describe('ErrorsPage', () => {
     expect(screen.queryByRole('link', { name: 'alpha' })).toBeNull()
     screen.getByRole('button', { name: 'Sentry errors' })
     screen.getByRole('button', { name: 'PostHog errors' })
+  })
+
+  it('shows the projects with no provider from the footer', async () => {
+    render(<ErrorsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show them' }))
+    await screen.findByRole('link', { name: 'gamma' })
+    expect(window.location.search).toContain('unconnected=1')
+    expect(screen.getAllByText('Not connected')).toHaveLength(4)
   })
 })
