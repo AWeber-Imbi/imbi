@@ -268,6 +268,10 @@ export function ErrorDetailPage({
     enabled: canRead && !!orgSlug,
     queryFn: ({ signal }) =>
       getProjectErrorEvent(ref, eventId ?? selector, signal),
+    // The URL takes the id of the shown event. That changes the query key,
+    // and the blocks must not reload and lose what the person opened.
+    placeholderData: (previous) =>
+      previous && previous.id === eventId ? previous : undefined,
     queryKey: ['projectErrorEvent', ref, eventId ?? selector],
     refetchOnWindowFocus: false,
     retry: false,

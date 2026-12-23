@@ -441,9 +441,11 @@ class ErrorStorageTests(test_agent_task_harness.HarnessTestCase):
             ['ok'],
         )
         for project_id in ('', pid):
-            (project,) = await project_errors._projects(
+            found = await project_errors._projects(
                 self.graph, self.org, project_id
             )
+            # The harness organization already has a project.
+            (project,) = [p for p in found if p.id == pid]
             self.assertEqual(
                 (project.name, project.team_name), ('API', 'Core')
             )
