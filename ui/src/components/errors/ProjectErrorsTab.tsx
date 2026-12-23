@@ -1,48 +1,38 @@
-import { Link, useSearchParams } from 'react-router-dom'
+import { useRef } from 'react'
+
+import { Link } from 'react-router-dom'
 
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 
 import { listProjectPlugins } from '@/api/endpoints'
-import {
-  type ErrorListParams,
-  type ErrorRow,
-  listProjectErrors,
-} from '@/api/errors'
+import { type ErrorRow, listProjectErrors } from '@/api/errors'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from '@/components/ui/segmented-control'
 import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
-import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
+import { useUrlParam } from '@/hooks/useUrlParam'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { apiErrorCode } from '@/lib/apiError'
 import { formatCount } from '@/lib/formatCount'
 
+import { ErrorToolbar, useErrorFilters } from './errorFilters'
+import { errorHref } from './errorLinks'
 import {
+  ascendingNote,
   Banner,
-  defaultEnvironment,
-  FilterSelect,
   NotConnected,
   ProviderError,
   providerName,
   RANGE_LABEL,
-  RangeControl,
   SEVERITY_CLASS,
   severityOf,
   severityRank,
   StateBadge,
   StateCard,
   stateOf,
-  StatusSelect,
   Trend,
-  useRange,
-  useStatus,
 } from './errorParts'
 import { LinkProject } from './LinkProject'
 
@@ -60,8 +50,6 @@ export const ERROR_SORT = {
   state: stateOf,
   users: (e: ErrorRow) => e.users,
 }
-
-const PROVIDER_SORTS = ['events', 'first_seen', 'last_seen', 'users'] as const
 
 export const FACETS = [
   'state',
@@ -132,22 +120,18 @@ export function ProjectErrorsTab({
     sources.find((s) => s.isDefault) ??
     sources[0]
 
-  const [range, setRange] = useRange()
-  const [status, setStatus] = useStatus()
-  const fallbackEnv = defaultEnvironment(environments.map((e) => e.slug))
-  const [env, setEnv] = useUrlParam('env', fallbackEnv)
-  const [search, setSearch] = useUrlSearch('q')
-  const [params] = useSearchParams()
+  const filters = useErrorFilters(environments)
+  const { request, setRange } = filters
+  const { range, status } = request
   const [, patch] = useUrlPatch()
-  const request = {
-    environment: env === 'all' ? undefined : env,
-    q: params.get('q') || undefined,
-    range,
-    status,
-    ...providerSort(params),
-  }
+  // A new key in ``useQueries`` starts with no data, so keep the last of
+  // each source to show while the next one loads.
+  const last = useRef(
+    new Map<string, Awaited<ReturnType<typeof listProjectErrors>>>(),
+  )
   const lists = useQueries({
     queries: sources.map((s) => ({
+      placeholderData: () => last.current.get(s.slug),
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         listProjectErrors(
           orgSlug,
@@ -159,6 +143,10 @@ export function ProjectErrorsTab({
       refetchOnWindowFocus: false,
       retry: false,
     })),
+  })
+  sources.forEach((s, i) => {
+    const { data, isPlaceholderData } = lists[i]
+    if (data && !isPlaceholderData) last.current.set(s.slug, data)
   })
   const bySource = new Map(sources.map((s, i) => [s.slug, lists[i]]))
   const own = selected && bySource.get(selected.slug)
@@ -196,7 +184,7 @@ export function ProjectErrorsTab({
   const provider = providerName(shown?.provider)
   const posthog = shown?.provider === 'posthog'
   const href = (row: ErrorRow) =>
-    `${projectBase}/errors/${shown?.slug}/${row.environment ?? 'all'}/${encodeURIComponent(row.id)}${range === '7d' ? '' : `?range=${range}`}`
+    errorHref(projectBase, shown?.slug ?? '', row, range)
   const header = (
     key: keyof typeof ERROR_SORT,
     label: string,
@@ -294,43 +282,17 @@ export function ProjectErrorsTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        {sources.length > 1 && (
-          <SegmentedControl
-            aria-label="Source"
-            onValueChange={(v) => {
-              // The columns change with the source.
-              patch({ dir: null, sort: null })
-              setSource(v)
-            }}
-            value={selected?.slug ?? ''}
-          >
-            {sources.map((s) => (
-              <SegmentedControlItem key={s.slug} value={s.slug}>
-                {providerName(s.provider)}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        )}
-        <RangeControl onChange={setRange} value={range} />
-        <StatusSelect onChange={setStatus} value={status} />
-        <FilterSelect
-          label="Environment"
-          onChange={setEnv}
-          options={[
-            ...environments.map((e) => [e.slug, e.name] as const),
-            ['all', 'All environments'] as const,
-          ]}
-          value={env}
-        />
-        <Input
-          aria-label="Search errors"
-          className="h-9 w-64"
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search title or location"
-          type="search"
-          value={search}
-        />
+      <ErrorToolbar
+        environments={environments}
+        filters={filters}
+        onSource={(v) => {
+          // The columns change with the source.
+          patch({ dir: null, sort: null })
+          setSource(v)
+        }}
+        source={selected?.slug ?? ''}
+        sources={sources}
+      >
         <div className="text-secondary ml-auto flex items-center gap-1 text-xs">
           {data && (
             <span>
@@ -349,7 +311,7 @@ export function ProjectErrorsTab({
             />
           </Button>
         </div>
-      </div>
+      </ErrorToolbar>
 
       {failed.map((s) => (
         <Banner key={s.slug}>
@@ -417,19 +379,10 @@ export function ProjectErrorsTab({
                   ? `First ${rows.length} of ${formatCount(data.total)} errors`
                   : `First ${rows.length} errors. There are more.`
                 : `${sort.sorted.length} of ${rows.length} shown, last ${RANGE_LABEL[range]}`}
+            {ascendingNote(shown?.provider, request.direction, data?.truncated)}
           </div>
         </>
       )}
     </div>
   )
-}
-
-/** The sort that the provider applies, from the `sort` and `dir` params. */
-export function providerSort(
-  params: URLSearchParams,
-): Pick<ErrorListParams, 'direction' | 'sort'> {
-  const sort = PROVIDER_SORTS.find((s) => s === params.get('sort'))
-  return sort
-    ? { direction: params.get('dir') === 'asc' ? 'asc' : 'desc', sort }
-    : {}
 }

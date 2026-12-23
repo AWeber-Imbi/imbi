@@ -1,5 +1,16 @@
 import type { ReleaseHistoryEntry } from '@/types'
 
+/** The page of one error; `base` is the path of its project. */
+export function errorHref(
+  base: string,
+  source: string,
+  row: { environment?: null | string; id: string },
+  range: string,
+): string {
+  const query = range === '7d' ? '' : `?range=${range}`
+  return `${base}/errors/${source}/${row.environment ?? 'all'}/${encodeURIComponent(row.id)}${query}`
+}
+
 /** The sentence over the trend: the second half against the first. */
 export function trendSentence(counts: number[]): null | string {
   const half = Math.floor(counts.length / 2)

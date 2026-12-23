@@ -11,7 +11,9 @@ import { sortHeader, useSort } from '@/components/ui/sortable'
 import { useTableFacets } from '@/components/ui/table-controls'
 import { useClipboard } from '@/hooks/useClipboard'
 import { useUrlSearch } from '@/hooks/useUrlParam'
-import { clockTime } from '@/lib/formatDate'
+import { clockTime, formatDateTime } from '@/lib/formatDate'
+
+import { ExternalA } from './errorParts'
 
 const CRUMB_SORT = {
   category: (c: ErrorBreadcrumb) => c.category,
@@ -130,7 +132,7 @@ export function SampleEvent({ event }: { event: ErrorEvent }) {
     <div className="space-y-5">
       <div className="text-secondary flex flex-wrap items-center gap-3 text-xs">
         <span className="font-mono break-all">{event.id}</span>
-        {event.time && <span>{new Date(event.time).toLocaleString()}</span>}
+        {event.time && <span>{formatDateTime(event.time)}</span>}
         <Button
           onClick={() => {
             const url = new URL(window.location.href)
@@ -190,15 +192,10 @@ export function SampleEvent({ event }: { event: ErrorEvent }) {
           <ul className="space-y-1 text-sm">
             {event.replays.map((r) => (
               <li key={r.id}>
-                <a
-                  className="text-info inline-flex items-center gap-1.5 hover:underline"
-                  href={r.url}
-                  rel="noreferrer"
-                  target="_blank"
-                >
+                <ExternalA href={r.url}>
                   <Play className="size-3.5" />
                   Open recording {r.id}
-                </a>
+                </ExternalA>
               </li>
             ))}
           </ul>

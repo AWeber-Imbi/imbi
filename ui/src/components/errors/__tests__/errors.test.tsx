@@ -8,7 +8,7 @@ import * as releasesApi from '@/api/releases'
 import { render, screen } from '@/test/utils'
 import type { Project } from '@/types'
 
-import { ErrorDetailPage, firstSeenAfterDeploy } from '../ErrorDetailPage'
+import { ErrorDetailPage, firstSeenText } from '../ErrorDetailPage'
 import { releaseLinks, trendSentence } from '../errorLinks'
 import { ticketPrefill } from '../errorTicket'
 import { ProjectErrorsTab } from '../ProjectErrorsTab'
@@ -140,6 +140,20 @@ describe('ProjectErrorsTab', () => {
     ).toHaveValue('boom')
     fireEvent.click(screen.getByRole('button', { name: 'Events' }))
     await waitFor(() => expect(window.location.search).toContain('dir=desc'))
+  })
+
+  it('does not read again for a sort that only the browser does', async () => {
+    at('/x?sort=events&dir=asc')
+    vi.mocked(errorsApi.listProjectErrors).mockResolvedValue({
+      ...list([row('a', 5, 'new'), row('b', 9, 'regressed')]),
+      truncated: true,
+    })
+    render(tab())
+    await screen.findByText('Boom a')
+    screen.getByText(/Sentry cannot sort ascending/)
+    fireEvent.click(screen.getByRole('button', { name: 'Error' }))
+    await waitFor(() => expect(window.location.search).toContain('sort=error'))
+    expect(errorsApi.listProjectErrors).toHaveBeenCalledTimes(1)
   })
 
   it('applies a column filter from the URL', async () => {
@@ -284,7 +298,6 @@ function renderDetail() {
 describe('ErrorDetailPage', () => {
   beforeEach(() => {
     vi.mocked(errorsApi.getProjectError).mockResolvedValue({
-      can_see_private: true,
       deployments: [],
       detail,
       provider: 'sentry',
@@ -367,7 +380,6 @@ describe('ErrorDetailPage', () => {
 
   it('links the release, its comparison and the deployment', async () => {
     vi.mocked(errorsApi.getProjectError).mockResolvedValue({
-      can_see_private: true,
       deployments: [
         {
           environment: 'production',
@@ -439,17 +451,16 @@ describe('trendSentence', () => {
   })
 })
 
-describe('firstSeenAfterDeploy', () => {
-  const deploy = {
-    environment: 'production',
-    time: '2026-12-01T00:00:00Z',
-    version: '2.14.0',
-  }
-
-  it('names a deployment less than 1 hour before', () => {
-    expect(firstSeenAfterDeploy('2026-12-01T00:04:00Z', [deploy])).toBe(
+describe('firstSeenText', () => {
+  it('names the deployment that the server found', () => {
+    const deploy = {
+      environment: 'production',
+      time: '2026-12-01T00:00:00Z',
+      version: '2.14.0',
+    }
+    expect(firstSeenText('2026-12-01T00:04:00Z', deploy)).toBe(
       'First seen 4 min after 2.14.0 reached production.',
     )
-    expect(firstSeenAfterDeploy('2026-12-01T02:00:00Z', [deploy])).toBeNull()
+    expect(firstSeenText('2026-12-01T00:04:00Z', null)).toBeNull()
   })
 })

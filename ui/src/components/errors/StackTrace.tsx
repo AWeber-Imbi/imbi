@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, ExternalLink } from 'lucide-react'
+import { Check, ChevronRight, Copy } from 'lucide-react'
 
 import type { ErrorEvent, ErrorFrame } from '@/api/errors'
 import { Badge } from '@/components/ui/badge'
@@ -13,6 +13,7 @@ import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
 
+import { ExternalA } from './errorParts'
 import { frameText } from './errorTicket'
 
 export function StackTrace({
@@ -184,15 +185,9 @@ function FrameSource({
         </dl>
       )}
       {url && (
-        <a
-          className="text-info inline-flex items-center gap-1 font-sans hover:underline"
-          href={url}
-          rel="noreferrer"
-          target="_blank"
-        >
+        <ExternalA className="font-sans" href={url}>
           Open line {frame.line} at this commit
-          <ExternalLink className="size-3" />
-        </a>
+        </ExternalA>
       )}
     </div>
   )

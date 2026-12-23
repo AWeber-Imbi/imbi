@@ -32,12 +32,14 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { formatCount } from '@/lib/formatCount'
+import { absTime, formatDate } from '@/lib/formatDate'
 import { projectPath } from '@/lib/project-path'
 import type { Project } from '@/types'
 
 import { releaseLinks, trendSentence } from './errorLinks'
 import {
   Banner,
+  ExternalA,
   ProviderError,
   providerName,
   RANGE_LABEL,
@@ -65,21 +67,14 @@ const SELECTORS = ['recommended', 'latest', 'oldest']
 const HOUR = 60 * 60 * 1000
 
 /** The text for an error that started less than 1 hour after a deploy. */
-export function firstSeenAfterDeploy(
+export function firstSeenText(
   firstSeen: null | string | undefined,
-  deployments: ErrorDeployment[],
+  deployment: ErrorDeployment | null | undefined,
 ): null | string {
-  if (!firstSeen) return null
-  const seen = Date.parse(firstSeen)
-  const last = deployments
-    .filter((d) => {
-      const gap = seen - Date.parse(d.time)
-      return gap >= 0 && gap < HOUR
-    })
-    .pop()
-  if (!last) return null
-  const minutes = Math.round((seen - Date.parse(last.time)) / 60_000)
-  return `First seen ${minutes} min after ${last.version ?? 'a deployment'} reached ${last.environment}.`
+  if (!firstSeen || !deployment) return null
+  const gap = Date.parse(firstSeen) - Date.parse(deployment.time)
+  const minutes = Math.round(gap / 60_000)
+  return `First seen ${minutes} min after ${deployment.version ?? 'a deployment'} reached ${deployment.environment}.`
 }
 
 function Breakdowns({ detail }: { detail: ErrorDetail }) {
@@ -140,11 +135,13 @@ function TrendChart({
   deployments,
   deploymentsHref,
   detail,
+  firstSeenAfter,
 }: {
   compare?: { label: string; url: string }
   deployments: ErrorDeployment[]
   deploymentsHref: string
   detail: ErrorDetail
+  firstSeenAfter?: ErrorDeployment | null
 }) {
   const buckets = detail.buckets
   if (!buckets.length)
@@ -158,7 +155,7 @@ function TrendChart({
   const step =
     buckets.length > 1 ? Date.parse(buckets[1].time) - start : HOUR * 24
   const span = buckets.length * step
-  const first = firstSeenAfterDeploy(detail.first_seen, deployments)
+  const first = firstSeenText(detail.first_seen, firstSeenAfter)
   const sentence = trendSentence(buckets.map((b) => b.count))
   return (
     <>
@@ -173,7 +170,7 @@ function TrendChart({
             className="bg-action flex-1 rounded-t-[1px]"
             key={b.time}
             style={{ height: b.count ? `${(b.count / max) * 100}%` : 1 }}
-            title={`${b.count} events, ${new Date(b.time).toLocaleString()}`}
+            title={`${b.count} events, ${absTime(b.time)}`}
           />
         ))}
         {deployments.map((d) => {
@@ -189,8 +186,8 @@ function TrendChart({
         })}
       </div>
       <div className="text-tertiary flex justify-between text-xs">
-        <span>{new Date(start).toLocaleDateString()}</span>
-        <span>{new Date(start + span - step).toLocaleDateString()}</span>
+        <span>{formatDate(buckets[0].time)}</span>
+        <span>{formatDate(buckets[buckets.length - 1].time)}</span>
       </div>
       {deployments.length > 0 && (
         <ul className="flex flex-wrap gap-2 text-xs">
@@ -542,6 +539,7 @@ export function ErrorDetailPage({
                 deployments={data.deployments}
                 deploymentsHref={projectPath(project, 'deployments')}
                 detail={detail}
+                firstSeenAfter={data.first_seen_after}
               />
             ) : (
               <Sk h={128} w="100%" />
@@ -674,10 +672,10 @@ function Analysis({
   detail: ErrorDetail
   provider: string
 }) {
-  const { activity, analysis_url, linked_issues, summary } = detail
+  const { activity, linked_issues, summary } = detail
   return (
     <div className="space-y-4 text-sm">
-      {summary ? (
+      {summary && (
         <div>
           <h3 className="text-primary font-medium">AI summary</h3>
           <p className="text-secondary text-xs">
@@ -694,14 +692,6 @@ function Analysis({
             )}
           </dl>
         </div>
-      ) : (
-        analysis_url && (
-          <p>
-            <ExternalA href={analysis_url}>
-              Open the analysis in {provider}
-            </ExternalA>
-          </p>
-        )
       )}
       {linked_issues.length > 0 && (
         <div>
@@ -712,9 +702,6 @@ function Analysis({
             {linked_issues.map((l) => (
               <li key={l.url}>
                 <ExternalA href={l.url}>{l.title}</ExternalA>
-                {l.state && (
-                  <span className="text-secondary ml-2">{l.state}</span>
-                )}
               </li>
             ))}
           </ul>
@@ -733,28 +720,11 @@ function Analysis({
           </ul>
         </div>
       )}
-      {!summary &&
-        !analysis_url &&
-        !linked_issues.length &&
-        !activity.length && (
-          <p className="text-secondary">
-            {provider} sent no analysis or activity.
-          </p>
-        )}
+      {!summary && !linked_issues.length && !activity.length && (
+        <p className="text-secondary">
+          {provider} sent no analysis or activity.
+        </p>
+      )}
     </div>
-  )
-}
-
-function ExternalA({ children, href }: { children: ReactNode; href: string }) {
-  return (
-    <a
-      className="text-info inline-flex items-center gap-1 hover:underline"
-      href={href}
-      rel="noreferrer"
-      target="_blank"
-    >
-      {children}
-      <ExternalLink className="size-3" />
-    </a>
   )
 }

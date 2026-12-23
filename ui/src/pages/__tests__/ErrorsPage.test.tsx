@@ -76,7 +76,6 @@ beforeEach(() => {
         team_name: 'gamma team',
       },
     ],
-    without_provider: 1,
   })
 })
 

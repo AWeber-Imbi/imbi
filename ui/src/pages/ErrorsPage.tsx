@@ -1,6 +1,6 @@
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Bug,
   ChevronDown,
@@ -16,34 +16,30 @@ import {
   type OrgErrorRow,
   type OrgErrorsData,
 } from '@/api/errors'
+import { ErrorToolbar, useErrorFilters } from '@/components/errors/errorFilters'
+import { errorHref } from '@/components/errors/errorLinks'
 import {
+  ascendingNote,
   Banner,
-  defaultEnvironment,
-  FilterSelect,
   NotConnected,
   ProviderError,
   providerName,
   RANGE_LABEL,
-  RangeControl,
   SEVERITY_CLASS,
   severityOf,
   StateBadge,
   StateCard,
-  StatusSelect,
   Trend,
   useRange,
-  useStatus,
 } from '@/components/errors/errorParts'
 import {
   ERROR_SORT,
   FACETS,
   facetValues,
-  providerSort,
 } from '@/components/errors/ProjectErrorsTab'
 import { AdminTable, type AdminTableColumn } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
   SegmentedControl,
@@ -64,7 +60,7 @@ import { ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useEnvironments } from '@/hooks/useOrgResources'
-import { useUrlFlag, useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
+import { useUrlFlag, useUrlParam } from '@/hooks/useUrlParam'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { formatCount } from '@/lib/formatCount'
 import { formatRelativeDate } from '@/lib/formatDate'
@@ -91,10 +87,7 @@ function rowFacets(
 }
 
 /** "a", "a and b", "a, b and c". */
-const sentenceList = (words: string[]) =>
-  words.length < 2
-    ? words.join('')
-    : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
+const LIST = new Intl.ListFormat('en-GB')
 
 type CountField = 'errors' | 'events'
 
@@ -357,7 +350,7 @@ function ErrorRows({
                   <ErrorRowItem
                     environment={environment}
                     error={e}
-                    href={`${projectPath(project, 'errors', source, e.environment ?? 'all', encodeURIComponent(e.id))}${range === '7d' ? '' : `?range=${range}`}`}
+                    href={errorHref(projectPath(project), source, e, range)}
                     isOpen={open === key}
                     key={key}
                     onToggle={() => setOpen(open === key ? '' : key)}
@@ -389,7 +382,7 @@ function FailedBanners({
     const lost = failed.filter((f) => f.source === s.slug)
     if (lost.length === 0) return null
     const answered = projects.filter((p) => p.counts?.[s.slug]).length
-    const names = sentenceList(lost.map((f) => f.name))
+    const names = LIST.format(lost.map((f) => f.name))
     return (
       <Banner key={s.slug}>
         <span>
@@ -570,10 +563,9 @@ const quietLast = (projects: OrgErrorProject[], failed: FailedProject[]) =>
 function OrgErrors({ orgSlug }: { orgSlug: string }) {
   const environments = useEnvironments(orgSlug)
   const envs = environments.data ?? []
-  const [env, setEnv] = useUrlParam(
-    'env',
-    defaultEnvironment(envs.map((e) => e.slug)),
-  )
+  const filters = useErrorFilters(envs)
+  const { env } = filters
+  const { range, status } = filters.request
   const [source, setSource] = useUrlParam('source', '')
   const [view, setView] = useUrlParam<string>('view', 'errors', [
     'errors',
@@ -581,21 +573,11 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
   ])
   const [unconnected, showUnconnected] = useUrlFlag('unconnected')
   const [, patch] = useUrlPatch()
-  const [range, setRange] = useRange()
-  const [status, setStatus] = useStatus()
-  const [search, setSearch] = useUrlSearch('q')
-  const [params] = useSearchParams()
-  const request = {
-    environment: env === 'all' ? undefined : env,
-    q: params.get('q') || undefined,
-    range,
-    source: source || undefined,
-    status,
-    ...providerSort(params),
-  }
+  const request = { ...filters.request, source: source || undefined }
   const query = useQuery({
     // The default environment is known only when they are loaded.
     enabled: !environments.isPending,
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) => listOrgErrors(orgSlug, request, signal),
     queryKey: ['orgErrors', orgSlug, request],
     refetchOnWindowFocus: false,
@@ -661,39 +643,13 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        {data && data.sources.length > 1 && (
-          <SegmentedControl
-            aria-label="Source"
-            onValueChange={setSource}
-            value={slug}
-          >
-            {data.sources.map((s) => (
-              <SegmentedControlItem key={s.slug} value={s.slug}>
-                {providerName(s.provider)}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        )}
-        <RangeControl onChange={setRange} value={range} />
-        <StatusSelect onChange={setStatus} value={status} />
-        <FilterSelect
-          label="Environment"
-          onChange={setEnv}
-          options={[
-            ...envs.map((e) => [e.slug, e.name] as const),
-            ['all', 'All environments'] as const,
-          ]}
-          value={env}
-        />
-        <Input
-          aria-label="Search errors"
-          className="h-9 w-64"
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search title or location"
-          type="search"
-          value={search}
-        />
+      <ErrorToolbar
+        environments={envs}
+        filters={filters}
+        onSource={setSource}
+        source={slug}
+        sources={data?.sources ?? []}
+      >
         <Button
           aria-label="Refresh errors"
           disabled={query.isFetching}
@@ -714,7 +670,7 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
           <SegmentedControlItem value="errors">Errors</SegmentedControlItem>
           <SegmentedControlItem value="projects">Projects</SegmentedControlItem>
         </SegmentedControl>
-      </div>
+      </ErrorToolbar>
 
       {data && (
         <FailedBanners
@@ -743,6 +699,12 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
             {total > rows.length
               ? `First ${formatCount(rows.length)} of ${formatCount(total)} errors, last ${RANGE_LABEL[range]}`
               : `${formatCount(rows.length)} errors, last ${RANGE_LABEL[range]}`}
+            {ascendingNote(
+              shown?.provider,
+              filters.request.direction,
+              data.truncated,
+              ' of each project',
+            )}
           </p>
         </>
       ) : (
@@ -759,9 +721,9 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
       {data && (
         <p className="text-secondary text-center text-xs">
           {view === 'projects' && quietText(data, failed)}
-          {!!data.without_provider && (
+          {!!data.unconnected?.length && (
             <>
-              {plural(data.without_provider, {
+              {plural(data.unconnected.length, {
                 one: '# project has no error provider.',
                 other: '# projects have no error provider.',
               })}{' '}
@@ -802,6 +764,6 @@ function quietText(data: OrgErrorsData, failed: FailedProject[]): string {
       : []
   })
   return parts.length
-    ? `${sentenceList(parts)} with no errors are not listed. `
+    ? `${LIST.format(parts)} with no errors are not listed. `
     : ''
 }

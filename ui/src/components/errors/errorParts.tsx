@@ -19,13 +19,6 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { useUrlParam } from '@/hooks/useUrlParam'
 import { apiErrorCode, extractApiErrorDetail } from '@/lib/apiError'
 import { settingsPath } from '@/lib/nav'
@@ -40,7 +33,7 @@ export const RANGE_LABEL: Record<ErrorRange, string> = {
   '30d': '30 days',
 }
 
-const STATUSES = [
+export const STATUSES = [
   ['unresolved', 'Unresolved'],
   ['resolved', 'Resolved'],
   ['muted', 'Muted'],
@@ -54,6 +47,20 @@ const PROVIDERS: Record<string, string> = {
 
 export const providerName = (slug?: null | string) =>
   (slug && (PROVIDERS[slug] ?? slug)) || 'The provider'
+
+/**
+ * Sentry sorts high to low only, so an ascending sort of a list that is
+ * cut short covers only what Imbi read.
+ */
+export const ascendingNote = (
+  provider: null | string | undefined,
+  direction: string | undefined,
+  truncated: boolean | undefined,
+  scope = '',
+) =>
+  truncated && direction === 'asc' && provider === 'sentry'
+    ? ` Sentry cannot sort ascending: this order covers only the first 100 errors${scope}.`
+    : ''
 
 /** The environment that a list shows when the URL names none. */
 export const defaultEnvironment = (slugs: string[]) =>
@@ -135,33 +142,6 @@ export function Trend({ values }: { values: number[] }) {
 /** The `range` of the URL, 7 days when it names none. */
 export const useRange = () => useUrlParam<ErrorRange>('range', '7d', RANGES)
 
-export function FilterSelect({
-  label,
-  onChange,
-  options,
-  value,
-}: {
-  label: string
-  onChange: (value: string) => void
-  options: readonly (readonly [string, string])[]
-  value: string
-}) {
-  return (
-    <Select onValueChange={onChange} value={value}>
-      <SelectTrigger aria-label={label} className="h-9 w-44">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map(([slug, text]) => (
-          <SelectItem key={slug} value={slug}>
-            {text}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
-
 export const useStatus = () =>
   useUrlParam<string>(
     'status',
@@ -187,6 +167,32 @@ export function Banner({
       <AlertTriangle aria-hidden className="text-warning size-4 shrink-0" />
       {children}
     </div>
+  )
+}
+
+/** A link to a page outside Imbi. */
+export function ExternalA({
+  children,
+  className,
+  href,
+}: {
+  children: ReactNode
+  className?: string
+  href: string
+}) {
+  return (
+    <a
+      className={cn(
+        'text-info inline-flex items-center gap-1 hover:underline',
+        className,
+      )}
+      href={href}
+      rel="noreferrer"
+      target="_blank"
+    >
+      {children}
+      <ExternalLink className="size-3" />
+    </a>
   )
 }
 
@@ -310,13 +316,6 @@ export function StateCard({
       </CardContent>
     </Card>
   )
-}
-
-export function StatusSelect(props: {
-  onChange: (value: string) => void
-  value: string
-}) {
-  return <FilterSelect label="Status" options={STATUSES} {...props} />
 }
 
 function errorText(

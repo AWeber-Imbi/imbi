@@ -21436,6 +21436,11 @@ export interface components {
             total?: number | null;
             /** Values */
             values: components["schemas"]["ErrorBreakdownValue"][];
+            /**
+             * Private
+             * @default false
+             */
+            private: boolean;
         };
         /** ErrorBreakdownValue */
         ErrorBreakdownValue: {
@@ -21537,6 +21542,11 @@ export interface components {
             name: string;
             /** Value */
             value: string;
+            /**
+             * Private
+             * @default false
+             */
+            private: boolean;
         };
         /** ErrorFrame */
         ErrorFrame: {
@@ -21575,8 +21585,6 @@ export interface components {
             title: string;
             /** Url */
             url: string;
-            /** State */
-            state?: string | null;
         };
         /** ErrorReplay */
         ErrorReplay: {
@@ -24990,10 +24998,10 @@ export interface components {
              */
             failed: components["schemas"]["FailedProject"][];
             /**
-             * Without Provider
-             * @default 0
+             * Truncated
+             * @default false
              */
-            without_provider: number;
+            truncated: boolean;
             /**
              * Unconnected
              * @default []
@@ -26646,8 +26654,6 @@ export interface components {
              */
             breakdowns: components["schemas"]["ErrorBreakdown"][];
             summary?: components["schemas"]["ErrorSummary"] | null;
-            /** Analysis Url */
-            analysis_url?: string | null;
             /**
              * Linked Issues
              * @default []
@@ -26674,8 +26680,7 @@ export interface components {
             /** Deployments */
             deployments: components["schemas"]["ErrorDeployment"][];
             ticket: components["schemas"]["ErrorTicket"] | null;
-            /** Can See Private */
-            can_see_private: boolean;
+            first_seen_after?: components["schemas"]["ErrorDeployment"] | null;
         };
         /** ProjectErrorsResponse */
         ProjectErrorsResponse: {
