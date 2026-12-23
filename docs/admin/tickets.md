@@ -530,6 +530,8 @@ See [Ticket ids](#ticket-ids).
 
 To put a ticket in an initiative:
 
+- On the **Tickets** tab of an active initiative, click **New ticket**
+  (needs `ticket:create`). The dialog opens with the initiative selected.
 - In the **New ticket** dialog, expand **Initiative**.
 - On the **Overview** tab of a ticket, select the **Initiative**.
 - To add many tickets, filter the ticket list, then click **Add these

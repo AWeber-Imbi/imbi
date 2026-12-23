@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   addTicketsToInitiative,
+  createTicket,
   getInitiativeNumbers,
   listInitiatives,
   listPoolShares,
@@ -15,6 +16,7 @@ import type { Initiative } from '@/types'
 import { AddToInitiativeDialog } from '../AddToInitiativeDialog'
 import { InitiativeNumbers } from '../InitiativeNumbers'
 import { InitiativeSettings } from '../InitiativeSettings'
+import { InitiativeTickets } from '../InitiativeTickets'
 import { StatusActions } from '../StatusActions'
 import { TeamShares } from '../TeamShares'
 
@@ -24,12 +26,16 @@ const held = vi.hoisted(() => ({ permissions: new Set<string>() }))
 vi.mock('@/api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/endpoints')>()),
   addTicketsToInitiative: vi.fn(),
+  createTicket: vi.fn(),
   getInitiativeNumbers: vi.fn(),
+  getTicketSchema: vi.fn(async () => ({ sections: [] })),
   listAgents: vi.fn(async () => []),
   listInitiatives: vi.fn(),
   listOrganizationMembers: vi.fn(async () => []),
   listPoolShares: vi.fn(),
   listTeams: vi.fn(async () => []),
+  listTicketLabels: vi.fn(async () => []),
+  listTickets: vi.fn(async () => []),
   patchInitiative: vi.fn(),
   setInitiativeStatus: vi.fn(),
 }))
@@ -369,6 +375,55 @@ describe('StatusActions', () => {
     held.permissions.delete('initiative:cancel')
     render(<StatusActions initiative={initiative()} orgSlug="acme" />)
     expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('InitiativeTickets', () => {
+  const newTicket = () => screen.queryByRole('button', { name: 'New ticket' })
+
+  it('makes a ticket in the initiative, and refreshes its counts', async () => {
+    held.permissions.add('ticket:create')
+    vi.mocked(createTicket).mockResolvedValue({
+      short_id: 'LEADS-5',
+    } as Awaited<ReturnType<typeof createTicket>>)
+    render(<InitiativeTickets initiative={initiative()} orgSlug="acme" />)
+    fireEvent.click(newTicket()!)
+    expect(
+      await screen.findByRole('button', { name: /^Initiative\s*Sales leads/ }),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Person' }))
+    fireEvent.change(screen.getByLabelText(/Describe the work/), {
+      target: { value: 'Sync leads' },
+    })
+    const lists = vi.mocked(listInitiatives).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }))
+    await waitFor(() =>
+      expect(createTicket).toHaveBeenCalledWith(
+        'acme',
+        expect.objectContaining({ initiative: 'LEADS' }),
+      ),
+    )
+    await waitFor(() =>
+      expect(vi.mocked(listInitiatives).mock.calls.length).toBeGreaterThan(
+        lists,
+      ),
+    )
+  })
+
+  it('offers no new ticket without ticket:create', () => {
+    render(<InitiativeTickets initiative={initiative()} orgSlug="acme" />)
+    expect(newTicket()).toBeNull()
+  })
+
+  it('offers no new ticket when the initiative has ended', () => {
+    held.permissions.add('ticket:create')
+    render(
+      <InitiativeTickets
+        initiative={initiative({ status: 'done' })}
+        orgSlug="acme"
+      />,
+    )
+    expect(newTicket()).toBeNull()
   })
 })
 

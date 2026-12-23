@@ -126,11 +126,14 @@ type Prerequisite = TicketListItem & { gates: boolean }
  */
 export function NewTaskDialog({
   agent,
+  initiativeKey,
   isOpen,
   onClose,
   projectId,
 }: {
   agent?: Agent
+  /** The initiative to select first. */
+  initiativeKey?: string
   isOpen: boolean
   onClose: () => void
   /** A project to associate the ticket with. */
@@ -186,13 +189,13 @@ export function NewTaskDialog({
     setLabels([])
     setOwner('')
     setTeam('')
-    setInitiative('')
+    setInitiative(initiativeKey ?? '')
     setFieldValues({})
     setFieldErrors({})
     setRoles([])
     setParent(null)
     setRequires([])
-  }, [agent, isOpen, projectId])
+  }, [agent, initiativeKey, isOpen, projectId])
 
   // The Run button of an agent keeps its agent.
   const { data: agentList = [] } = useAgentList(
@@ -299,6 +302,10 @@ export function NewTaskDialog({
         )
       void queryClient.invalidateQueries({
         queryKey: queryKeys.tickets(orgSlug),
+      })
+      // An initiative shows the number of its tickets.
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.initiatives(orgSlug),
       })
       onClose()
       navigate(ticketHref(orgSlug, task.short_id))
