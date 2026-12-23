@@ -65,7 +65,8 @@ Exception messages stay visible.
 ### Limits
 
 - PostHog cannot filter the counts of one error. The counts and breakdowns
-  of an error include each application that shares it.
+  of an error include each application that shares it. An error with no
+  event that matches the filters is "not found".
 - The list reads up to 100 errors for each environment.
 - "Recommended" event means the latest event.
 - Breakdowns cover 30 days at most. Imbi does not show the path and URL

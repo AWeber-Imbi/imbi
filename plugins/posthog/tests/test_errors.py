@@ -178,6 +178,7 @@ class ErrorsTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_status_codes(self) -> None:
+        self.match_events()
         route = self.router.post(url('1', 'issue'))
         ctx = context(environment='production')
         for status, expected in (
@@ -200,7 +201,29 @@ class ErrorsTestCase(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(errors.PluginTimeoutError):
             await self.capability.get_error(ctx, CREDENTIALS, ISSUE)
 
+    def match_events(self, *results: dict[str, str]) -> respx.Route:
+        return self.router.post(url('1', 'issue_events')).respond(
+            json={'results': list(results) or [{'uuid': EVENT}]}
+        )
+
+    async def test_get_error_of_another_project(self) -> None:
+        events = self.router.post(url('1', 'issue_events')).respond(
+            json={'results': []}
+        )
+        detail = self.router.post(url('1', 'issue'))
+        with self.assertRaises(errors.PluginResourceNotFound):
+            await self.capability.get_error(
+                context(environment='production'), CREDENTIALS, ISSUE
+            )
+        sent = body(events)
+        self.assertEqual(
+            ([FILTER], {'date_from': 'all'}, 1),
+            (sent['filterGroup'], sent['dateRange'], sent['limit']),
+        )
+        self.assertFalse(detail.called)
+
     async def test_get_error(self) -> None:
+        self.match_events()
         route = self.router.post(url('1', 'issue')).respond(
             json=issue(
                 '2026-01-02T00:00:00Z',

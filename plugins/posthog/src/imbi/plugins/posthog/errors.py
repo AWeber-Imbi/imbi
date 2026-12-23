@@ -555,12 +555,27 @@ class PostHogErrors(base.ErrorsCapability):
         error_id: str,
         range: base.ErrorRange = '7d',
     ) -> base.ErrorDetail:
-        # The ``issue`` query takes no filter, but an unmapped project
-        # must not read errors.
-        filter_group(ctx)
+        filters = filter_group(ctx)
         project = _project_for(ctx, ctx.environment)
         now = datetime.datetime.now(datetime.UTC)
         async with _client(ctx, credentials) as client:
+            # The ``issue`` query takes no filter. Without this check an
+            # ID gives the details of another application's error.
+            match = await _query(
+                client,
+                project,
+                'issue_events',
+                {
+                    'issueId': _uuid(error_id),
+                    'dateRange': {'date_from': 'all'},
+                    'filterGroup': filters,
+                    'limit': 1,
+                },
+            )
+            if not _records(match.get('results')):
+                raise PluginResourceNotFound(
+                    'This project has no events for that error'
+                )
             issue = await _query(
                 client,
                 project,
