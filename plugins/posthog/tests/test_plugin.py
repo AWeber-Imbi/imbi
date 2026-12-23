@@ -10,15 +10,25 @@ class ManifestTestCase(unittest.TestCase):
     def test_manifest(self) -> None:
         manifest = imbi.plugins.posthog.PLUGIN.manifest
         self.assertEqual('posthog', manifest.slug)
-        self.assertEqual('none', manifest.auth_type)
-        self.assertEqual([], manifest.credentials)
-        self.assertEqual([], manifest.options)
+        self.assertEqual('api_token', manifest.auth_type)
+        self.assertEqual(
+            [('api_key', False)],
+            [(c.name, c.required) for c in manifest.credentials],
+        )
+        self.assertEqual(['host'], [o.name for o in manifest.options])
         capability = manifest.get_capability('webhook-actions')
         self.assertIsNotNone(capability)
         assert capability is not None
         self.assertIs(capability.handler, plugin.PostHogWebhookActions)
         self.assertEqual(
-            ['webhook-actions'], [c.kind for c in manifest.capabilities]
+            ['webhook-actions', 'errors'],
+            [c.kind for c in manifest.capabilities],
+        )
+        errors = manifest.get_capability('errors')
+        assert errors is not None
+        self.assertFalse(errors.default_enabled)
+        self.assertEqual(
+            {'application': '{project_name}'}, errors.options[1].default
         )
 
     def test_version(self) -> None:

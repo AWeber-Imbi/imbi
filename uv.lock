@@ -1987,12 +1987,14 @@ name = "imbi-plugin-posthog"
 version = "2.88.1"
 source = { editable = "plugins/posthog" }
 dependencies = [
+    { name = "httpx" },
     { name = "imbi-common" },
     { name = "pydantic" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = ">=0.28.1,<1" },
     { name = "imbi-common", editable = "libraries/common" },
     { name = "pydantic", specifier = ">=2" },
 ]

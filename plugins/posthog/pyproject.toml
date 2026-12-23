@@ -1,7 +1,7 @@
 [project]
 name = "imbi-plugin-posthog"
 version = "2.88.1"
-description = "PostHog webhook plugin for Imbi"
+description = "PostHog webhook and error tracking plugin for Imbi"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "BSD-3-Clause"
@@ -17,6 +17,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
+  "httpx>=0.28.1,<1",
   "imbi-common==2.88.1",
   "pydantic>=2",
 ]
