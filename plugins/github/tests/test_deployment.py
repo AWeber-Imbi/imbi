@@ -18,6 +18,7 @@ from imbi.common.plugins.base import (
 from imbi.common.plugins.errors import (
     PluginAuthenticationFailed,
     PluginPermissionMissing,
+    PluginRateLimited,
 )
 from imbi.plugins.github.deployment import (
     GitHubDeployment,
@@ -2743,6 +2744,86 @@ class CheckStatusTestCase(unittest.IsolatedAsyncioTestCase):
         plugin = GitHubDeployment()
         status = await plugin.get_check_status(_ctx(), _CREDS, 'v1.0.0')
         self.assertEqual(status, 'pass')
+
+    @respx.mock
+    async def test_check_status_reads_each_page(self) -> None:
+        url = 'https://api.github.com/repos/octo/demo/commits/abc/check-runs'
+
+        def pages(request: httpx.Request) -> httpx.Response:
+            first = 'page' not in request.url.params
+            conclusion = 'success' if first else 'failure'
+            headers = {'link': f'<{url}?page=2>; rel="next"'} if first else {}
+            run = {'status': 'completed', 'conclusion': conclusion}
+            return httpx.Response(
+                200, json={'check_runs': [run]}, headers=headers
+            )
+
+        respx.get(url__startswith=url).mock(side_effect=pages)
+        status = await GitHubDeployment().get_check_status(
+            _ctx(), _CREDS, 'abc'
+        )
+        self.assertEqual(status, 'fail')
+
+    @respx.mock
+    async def test_check_status_incomplete_read(self) -> None:
+        url = 'https://api.github.com/repos/octo/demo/commits/abc/check-runs'
+
+        # ``error_page`` answers 500; None means the pages never end.
+        for conclusion, error_page, expected in (
+            ('success', '2', 'unknown'),
+            ('failure', '2', 'fail'),
+            ('success', None, 'unknown'),
+            ('failure', None, 'fail'),
+        ):
+
+            def pages(
+                request: httpx.Request,
+                conclusion: str = conclusion,
+                error_page: str | None = error_page,
+            ) -> httpx.Response:
+                page = request.url.params.get('page', '1')
+                if page == error_page:
+                    return httpx.Response(500)
+                run = {'status': 'completed', 'conclusion': conclusion}
+                link = f'<{url}?page={int(page) + 1}>; rel="next"'
+                return httpx.Response(
+                    200, json={'check_runs': [run]}, headers={'link': link}
+                )
+
+            respx.get(url__startswith=url).mock(side_effect=pages)
+            with self.subTest(conclusion=conclusion, error_page=error_page):
+                status = await GitHubDeployment().get_check_status(
+                    _ctx(), _CREDS, 'abc'
+                )
+                self.assertEqual(status, expected)
+
+    @respx.mock
+    async def test_check_status_stopped_read(self) -> None:
+        url = 'https://api.github.com/repos/octo/demo/commits/abc/check-runs'
+
+        def run(name: str, status: str, conclusion: str | None) -> dict:
+            return {'name': name, 'status': status, 'conclusion': conclusion}
+
+        failed = run('a', 'completed', 'failure')
+        passed = run('a', 'completed', 'success')
+        pending = run('b', 'in_progress', None)
+        limited = PluginRateLimited(retry_at=0, message='limited')
+        for runs, stop, expected in (
+            ([failed, pending], httpx.Response(500), 'fail'),
+            ([failed], limited, 'fail'),
+            ([passed], limited, 'unknown'),
+        ):
+            first = httpx.Response(
+                200,
+                json={'check_runs': runs},
+                headers={'link': f'<{url}?page=2>; rel="next"'},
+            )
+            respx.get(url__startswith=url).mock(side_effect=[first, stop])
+            with self.subTest(expected=expected, stop=stop):
+                status = await GitHubDeployment().get_check_status(
+                    _ctx(), _CREDS, 'abc'
+                )
+                self.assertEqual(status, expected)
 
     @respx.mock
     async def test_check_status_fail(self) -> None:
