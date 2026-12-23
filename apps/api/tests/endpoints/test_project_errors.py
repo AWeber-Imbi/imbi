@@ -71,7 +71,7 @@ class _Handler(ErrorsCapability):
         return ErrorDetail(
             **self._row(error_id, 3).model_dump(),
             breakdowns=[
-                ErrorBreakdown(title='URL', values=[]),
+                ErrorBreakdown(title='URL', values=[], private=True),
                 ErrorBreakdown(title='browser', values=[]),
             ],
         )
@@ -92,7 +92,7 @@ class _Handler(ErrorsCapability):
                 ErrorSection(title='Runtime', fields=[]),
             ],
             tags=[
-                ErrorField(name='url', value='/a?token=x'),
+                ErrorField(name='page', value='/a?token=x', private=True),
                 ErrorField(name='os', value='linux'),
             ],
             breadcrumbs=[ErrorBreadcrumb(message='secret')],
@@ -187,9 +187,9 @@ class ProjectErrorsTestCase(support.SharedAppTestCase):
 
     def test_list_is_sorted_and_cached(self) -> None:
         url = self.url('?sort=events&direction=asc')
-        for _ in range(2):
-            response = self.client.get(url)
-            self.assertEqual(response.status_code, 200, response.text)
+        first, response = self.client.get(url), self.client.get(url)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(response.status_code, 200, response.text)
         data = response.json()
         self.assertEqual([e['id'] for e in data['errors']], ['a', 'b'])
         self.assertEqual(data['provider'], 'sentry')
@@ -275,10 +275,58 @@ class ProjectErrorsTestCase(support.SharedAppTestCase):
         self.assertEqual(data['detail']['id'], '1')
         self.assertEqual(data['deployments'][0]['version'], '1.0')
         self.assertEqual(data['ticket'], {'id': str(ticket_id), 'key': 'T-7'})
-        self.assertFalse(data['can_see_private'])
+        self.assertEqual(data['first_seen_after']['version'], '1.0')
         self.assertEqual(
             [b['title'] for b in data['detail']['breakdowns']], ['browser']
         )
+        self.auth.permissions = {'error:read', 'error:sensitive:read'}
+        data = self.client.get(self.url('sentry/all/1')).json()
+        self.assertEqual(len(data['detail']['breakdowns']), 2)
+
+    def test_detail_names_the_deployment_and_the_repository(self) -> None:
+        project = _project()._replace(
+            links={'github-repository': 'https://github.com/o/r'}
+        )
+        self._patch('_projects', mock.AsyncMock(return_value=[project]))
+        self.query.return_value = [
+            {
+                'occurred_at': _NOW - datetime.timedelta(minutes=minutes),
+                'version': version,
+                'environment_slug': 'production',
+            }
+            for minutes, version in ((90, '1.0'), (30, '1.1'))
+        ]
+        data = self.client.get(self.url('sentry/all/1')).json()
+        self.assertEqual(data['first_seen_after']['version'], '1.1')
+        self.assertEqual(
+            data['detail']['repository_url'], 'https://github.com/o/r'
+        )
+
+    def test_slow_project_does_not_fail_the_others(self) -> None:
+        class Slow(_Handler):
+            async def list_errors(self, ctx, credentials, query):  # type: ignore[no-untyped-def,override]
+                if ctx.project_id == 'slow':
+                    await asyncio.sleep(60)
+                return await super().list_errors(ctx, credentials, query)
+
+        resolved = _resolved()._replace(capability_cls=Slow)
+        self._patch(
+            '_projects',
+            mock.AsyncMock(return_value=[_project(i) for i in ('p1', 'slow')]),
+        )
+        self._patch(
+            'resolve_projects_capabilities',
+            mock.AsyncMock(
+                return_value={'p1': [resolved], 'slow': [resolved]}
+            ),
+        )
+        with mock.patch(f'{_MODULE}.plugins.PLUGIN_TIMEOUT_SECONDS', 0.2):
+            data = self.client.get('/organizations/o/errors/').json()
+        self.assertEqual(
+            [(f['project_id'], f['reason']) for f in data['failed']],
+            [('slow', 'timeout')],
+        )
+        self.assertEqual({r['project_id'] for r in data['rows']}, {'p1'})
 
     def test_link_needs_ticket_create_and_a_ticket(self) -> None:
         url = self.url('sentry/all/1/ticket')
@@ -321,7 +369,7 @@ class ProjectErrorsTestCase(support.SharedAppTestCase):
         self.assertEqual(data['source'], 'sentry')
         self.assertEqual([r['id'] for r in data['rows']], ['b', 'a'])
         self.assertTrue(data['rows'][0]['started_after_deploy'])
-        self.assertEqual(data['without_provider'], 2)
+        self.assertFalse(data['truncated'])
         self.assertEqual(
             [p['name'] for p in data['unconnected']], ['none', 'unmapped']
         )

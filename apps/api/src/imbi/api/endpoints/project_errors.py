@@ -6,7 +6,6 @@ that Imbi stores is the link from an error to its ticket.
 
 import asyncio
 import collections.abc
-import contextlib
 import datetime
 import hashlib
 import json
@@ -23,6 +22,7 @@ from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints._helpers import (
     DEPLOYED_TO_ENVIRONMENT,
     require_org_environments,
+    service_connection,
 )
 from imbi.api.endpoints.tickets import holds, request_actor
 from imbi.api.plugins.resolution import (
@@ -35,7 +35,9 @@ from imbi.common import clickhouse, graph, valkey
 from imbi.common.plugins import decrypt_integration_credentials
 from imbi.common.plugins import errors as plugin_errors
 from imbi.common.plugins.base import (
+    ERROR_RANGES,
     ErrorDetail,
+    ErrorDirection,
     ErrorEvent,
     ErrorList,
     ErrorQuery,
@@ -59,10 +61,8 @@ CACHE_SECONDS = 60
 #: known by its slug; use a flag when Environment gets one.
 _PRODUCTION = ['production', 'prod']
 _AFTER_DEPLOY = datetime.timedelta(hours=1)
-_RANGE_DAYS: dict[ErrorRange, int] = {'24h': 1, '7d': 7, '14d': 14, '30d': 30}
 
 Status = typing.Literal['unresolved', 'resolved', 'muted', 'all']
-Direction = typing.Literal['asc', 'desc']
 # Plugins put these into provider URLs: no dots or slashes.
 _PATH_ID = r'^[A-Za-z0-9_-]{1,128}$'
 ErrorId = typing.Annotated[str, fastapi.Path(pattern=_PATH_ID)]
@@ -103,7 +103,9 @@ class ProjectErrorResponse(pydantic.BaseModel):
     detail: ProjectErrorDetail
     deployments: list[ErrorDeployment]
     ticket: ErrorTicket | None
-    can_see_private: bool
+    #: The deployment that the error was first seen less than 1 hour
+    #: after.
+    first_seen_after: ErrorDeployment | None = None
 
 
 class ErrorTicketSet(pydantic.BaseModel):
@@ -157,8 +159,9 @@ class OrgErrorsResponse(pydantic.BaseModel):
     rows: list[OrgErrorRow] = []
     projects: list[OrgErrorProject] = []
     failed: list[FailedProject] = []
-    without_provider: int = 0
-    #: The projects that ``without_provider`` counts; no ``counts``.
+    #: A provider has more errors of ``source`` than ``rows`` holds.
+    truncated: bool = False
+    #: The projects with no error provider; no ``counts``.
     unconnected: list[OrgErrorProject] = []
 
 
@@ -207,14 +210,7 @@ async def _projects(
     for record in records:
         row = {k: graph.parse_agtype(v) for k, v in record.items()}
         connections = [
-            ServiceConnection(
-                integration_slug=str(c['integration_slug']),
-                identifier=str(c.get('identifier') or ''),
-                canonical_url=c.get('canonical_url'),
-                verified_identifier=None
-                if c.get('verified_identifier') is None
-                else str(c['verified_identifier']),
-            )
+            service_connection(c)
             for c in typing.cast(
                 'list[dict[str, typing.Any]]', row.get('connections') or []
             )
@@ -307,16 +303,6 @@ def _failure(exc: BaseException) -> fastapi.HTTPException:
     )
 
 
-@contextlib.contextmanager
-def _provider_errors() -> collections.abc.Generator[None]:
-    try:
-        yield
-    except fastapi.HTTPException:
-        raise
-    except Exception as exc:
-        raise _failure(exc) from exc
-
-
 async def _resolve(
     db: graph.Graph, project_id: str, source: str | None
 ) -> ResolvedCapability:
@@ -341,6 +327,32 @@ def _credentials(resolved: ResolvedCapability) -> dict[str, str]:
 
 def _handler(resolved: ResolvedCapability) -> ErrorsCapability:
     return typing.cast('ErrorsCapability', resolved.capability_cls())
+
+
+async def _call[T](
+    resolved: ResolvedCapability,
+    method: collections.abc.Callable[
+        [ErrorsCapability, dict[str, str]], collections.abc.Awaitable[T]
+    ],
+) -> T:
+    """One provider call, with its time limit and error response."""
+    try:
+        return await asyncio.wait_for(
+            method(_handler(resolved), _credentials(resolved)),
+            plugins.PLUGIN_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:
+        raise _failure(exc) from exc
+
+
+async def _binding(
+    db: graph.Graph, org_slug: str, project_id: str, source: str | None
+) -> tuple[ResolvedCapability, _Project]:
+    resolved, projects = await asyncio.gather(
+        _resolve(db, project_id, source),
+        _projects(db, org_slug, project_id),
+    )
+    return resolved, projects[0]
 
 
 # -- List cache ---------------------------------------------------------
@@ -394,6 +406,7 @@ def _query(
     environment: str | None,
     q: str | None,
     sort: ErrorSort,
+    direction: ErrorDirection,
 ) -> ErrorQuery:
     return ErrorQuery(
         range=range_,
@@ -401,11 +414,12 @@ def _query(
         environment=environment or None,
         text=q or None,
         sort=sort,
+        direction=direction,
     )
 
 
 def _sorted[T: ErrorRow](
-    rows: list[T], sort: ErrorSort, direction: Direction
+    rows: list[T], sort: ErrorSort, direction: ErrorDirection
 ) -> list[T]:
     """Sort the rows; a row with no value goes last."""
     have = [r for r in rows if getattr(r, sort) is not None]
@@ -429,7 +443,7 @@ async def list_project_errors(
     environment: str | None = None,
     q: typing.Annotated[str | None, fastapi.Query(max_length=500)] = None,
     sort: ErrorSort = 'last_seen',
-    direction: Direction = 'desc',
+    direction: ErrorDirection = 'desc',
 ) -> ProjectErrorsResponse:
     """List the errors of the project from its error tracking system
     (Sentry, PostHog). ``status`` is ``unresolved`` when not given;
@@ -437,20 +451,15 @@ async def list_project_errors(
     """
     del auth
     await require_org_environments(db, org_slug, [environment])
-    resolved = await _resolve(db, project_id, source)
-    project = (await _projects(db, org_slug, project_id))[0]
+    resolved, project = await _binding(db, org_slug, project_id, source)
     ctx = _context(resolved, project, org_slug, org_id)
-    query = _query(range, status, environment, q, sort)
+    query = _query(range, status, environment, q, sort, direction)
     key = _cache_key(ctx, query)
     cached = await _cache_get(key)
     if cached is None:
-        with _provider_errors():
-            result = await asyncio.wait_for(
-                _handler(resolved).list_errors(
-                    ctx, _credentials(resolved), query
-                ),
-                plugins.PLUGIN_TIMEOUT_SECONDS,
-            )
+        result = await _call(
+            resolved, lambda h, creds: h.list_errors(ctx, creds, query)
+        )
         cached = await _cache_put(key, result)
     read_at, result = cached
     return ProjectErrorsResponse(
@@ -481,16 +490,11 @@ async def list_error_provider_projects(
     project services routes.
     """
     del auth
-    resolved = await _resolve(db, project_id, source)
-    project = (await _projects(db, org_slug, project_id))[0]
+    resolved, project = await _binding(db, org_slug, project_id, source)
     ctx = _context(resolved, project, org_slug, org_id)
-    with _provider_errors():
-        return await asyncio.wait_for(
-            _handler(resolved).list_provider_projects(
-                ctx, _credentials(resolved)
-            ),
-            plugins.PLUGIN_TIMEOUT_SECONDS,
-        )
+    return await _call(
+        resolved, lambda h, creds: h.list_provider_projects(ctx, creds)
+    )
 
 
 async def _error_context(
@@ -503,8 +507,7 @@ async def _error_context(
 ) -> tuple[ResolvedCapability, PluginContext]:
     env = None if environment == 'all' else environment
     await require_org_environments(db, org_slug, [env])
-    resolved = await _resolve(db, project_id, source)
-    project = (await _projects(db, org_slug, project_id))[0]
+    resolved, project = await _binding(db, org_slug, project_id, source)
     return resolved, _context(resolved, project, org_slug, org_id, env)
 
 
@@ -521,8 +524,22 @@ _DEPLOYMENTS_SQL: typing.LiteralString = (
 )
 
 
-def _utc(value: datetime.datetime) -> datetime.datetime:
-    return value if value.tzinfo else value.replace(tzinfo=datetime.UTC)
+def _latest_before(
+    first_seen: datetime.datetime | None,
+    deploys: collections.abc.Iterable[datetime.datetime],
+) -> datetime.datetime | None:
+    """The last deployment less than 1 hour before ``first_seen``."""
+    if first_seen is None:
+        return None
+    seen = clickhouse.as_utc(first_seen)
+    return max(
+        (
+            at
+            for at in deploys
+            if datetime.timedelta() <= seen - at < _AFTER_DEPLOY
+        ),
+        default=None,
+    )
 
 
 @project_errors_router.get('/{source}/{environment}/{error_id}')
@@ -544,17 +561,12 @@ async def get_project_error(
     resolved, ctx = await _error_context(
         db, org_slug, org_id, project_id, source, environment
     )
-    with _provider_errors():
-        detail = await asyncio.wait_for(
-            _handler(resolved).get_error(
-                ctx, _credentials(resolved), error_id, range
-            ),
-            plugins.PLUGIN_TIMEOUT_SECONDS,
-        )
-    since = datetime.datetime.now(datetime.UTC) - datetime.timedelta(
-        days=_RANGE_DAYS[range]
-    )
-    deployments, link = await asyncio.gather(
+    since = datetime.datetime.now(datetime.UTC) - ERROR_RANGES[range]
+    detail, rows, link = await asyncio.gather(
+        _call(
+            resolved,
+            lambda h, creds: h.get_error(ctx, creds, error_id, range),
+        ),
         clickhouse.query(
             _DEPLOYMENTS_SQL,
             {
@@ -572,33 +584,28 @@ async def get_project_error(
             error_id,
         ),
     )
-    private = holds(auth, 'error:sensitive:read')
-    if not private:
-        detail.breakdowns = [
-            b for b in detail.breakdowns if not _is_url(b.title)
-        ]
+    if not holds(auth, 'error:sensitive:read'):
+        detail.breakdowns = [b for b in detail.breakdowns if not b.private]
+    detail.repository_url = ctx.project_links.get('github-repository')
+    deployments = [
+        ErrorDeployment(
+            time=clickhouse.as_utc(row['occurred_at']),
+            version=row.get('version') or None,
+            environment=str(row['environment_slug']),
+        )
+        for row in rows
+    ]
+    at = _latest_before(detail.first_seen, [d.time for d in deployments])
     return ProjectErrorResponse(
         source=resolved.integration_slug,
         provider=resolved.plugin_slug,
         detail=ProjectErrorDetail.model_validate(detail.model_dump()),
-        deployments=[
-            ErrorDeployment(
-                time=_utc(row['occurred_at']),
-                version=row.get('version') or None,
-                environment=str(row['environment_slug']),
-            )
-            for row in deployments
-        ],
+        deployments=deployments,
         ticket=ErrorTicket(id=str(link['id']), key=link['short_id'])
         if link
         else None,
-        can_see_private=private,
+        first_seen_after=next((d for d in deployments if d.time == at), None),
     )
-
-
-def _is_url(name: str) -> bool:
-    # A query string can hold secrets.
-    return name.lower() == 'url'
 
 
 def redact(event: ErrorEvent) -> ErrorEvent:
@@ -606,7 +613,7 @@ def redact(event: ErrorEvent) -> ErrorEvent:
     return event.model_copy(
         update={
             'redacted': True,
-            'tags': [t for t in event.tags if not _is_url(t.name)],
+            'tags': [t for t in event.tags if not t.private],
             'sections': [s for s in event.sections if not s.private],
             'breadcrumbs': [],
             'replays': [],
@@ -646,13 +653,10 @@ async def get_project_error_event(
     resolved, ctx = await _error_context(
         db, org_slug, org_id, project_id, source, environment
     )
-    with _provider_errors():
-        event = await asyncio.wait_for(
-            _handler(resolved).get_event(
-                ctx, _credentials(resolved), error_id, selector
-            ),
-            plugins.PLUGIN_TIMEOUT_SECONDS,
-        )
+    event = await _call(
+        resolved,
+        lambda h, creds: h.get_event(ctx, creds, error_id, selector),
+    )
     return event if holds(auth, 'error:sensitive:read') else redact(event)
 
 
@@ -709,36 +713,43 @@ async def _bulk(
 ) -> dict[str, ErrorList | Exception]:
     """The lists of the projects of one integration, by project id."""
     out: dict[str, ErrorList | Exception] = {}
-    misses: list[tuple[PluginContext, str]] = []
+    misses: list[PluginContext] = []
+    keys: dict[str, str] = {}
     resolved = group[0][1]
     for project, binding in group:
         ctx = _context(binding, project, org_slug, org_id)
         key = _cache_key(ctx, query)
         cached = await _cache_get(key)
         if cached is None:
-            misses.append((ctx, key))
+            misses.append(ctx)
+            keys[project.id] = key
         else:
             out[project.id] = cached[1]
     if not misses:
         return out
+
+    async def arrived(project_id: str, result: ErrorList | Exception) -> None:
+        out[project_id] = result
+        if isinstance(result, ErrorList):
+            await _cache_put(keys[project_id], result)
+
     try:
-        # shortcut: one time limit for all projects of an integration; a
-        # timeout loses all of them. Limit each call if that happens.
         results = await asyncio.wait_for(
             _handler(resolved).list_errors_bulk(
-                [ctx for ctx, _ in misses], _credentials(resolved), query
+                misses,
+                _credentials(resolved),
+                query,
+                call_timeout=plugins.PLUGIN_TIMEOUT_SECONDS,
+                on_result=arrived,
             ),
             plugins.PLUGIN_TIMEOUT_SECONDS * 3,
         )
     except Exception as exc:  # noqa: BLE001
-        results = {ctx.project_id: exc for ctx, _ in misses}
-    for ctx, key in misses:
-        result = results.get(ctx.project_id)
-        if result is None:
-            continue
-        out[ctx.project_id] = result
-        if isinstance(result, ErrorList):
-            await _cache_put(key, result)
+        # The results that arrived in time stay.
+        results = {ctx.project_id: exc for ctx in misses}
+    for project_id, result in results.items():
+        if project_id not in out:
+            await arrived(project_id, result)
     return out
 
 
@@ -768,33 +779,39 @@ async def _production_deploys(
         'production': _PRODUCTION,
     }
     ids = [(i,) for i in project_ids]
-    last = await clickhouse.query(
-        'SELECT project_id, max(occurred_at) AS at'
-        + _DEPLOYS_WHERE
-        + ' GROUP BY project_id',
-        params,
-        project_ids=ids,
-    )
-    seen = [_utc(r.first_seen) for r in rows if r.first_seen]
-    if seen:
-        deploys: dict[str, list[datetime.datetime]] = {}
-        for row in await clickhouse.query(
+    seen = [clickhouse.as_utc(r.first_seen) for r in rows if r.first_seen]
+
+    async def recent() -> list[dict[str, typing.Any]]:
+        if not seen:
+            return []
+        return await clickhouse.query(
             'SELECT project_id, occurred_at'
             + _DEPLOYS_WHERE
             + ' AND occurred_at >= {since:DateTime64(3)}',
             {**params, 'since': min(seen) - _AFTER_DEPLOY},
             project_ids=ids,
-        ):
-            deploys.setdefault(str(row['project_id']), []).append(
-                _utc(row['occurred_at'])
-            )
-        for error in rows:
-            if first := error.first_seen:
-                error.started_after_deploy = any(
-                    datetime.timedelta() <= _utc(first) - at < _AFTER_DEPLOY
-                    for at in deploys.get(error.project_id, [])
-                )
-    return {str(r['project_id']): _utc(r['at']) for r in last}
+        )
+
+    last, since_first = await asyncio.gather(
+        clickhouse.query(
+            'SELECT project_id, max(occurred_at) AS at'
+            + _DEPLOYS_WHERE
+            + ' GROUP BY project_id',
+            params,
+            project_ids=ids,
+        ),
+        recent(),
+    )
+    deploys: dict[str, list[datetime.datetime]] = {}
+    for row in since_first:
+        deploys.setdefault(str(row['project_id']), []).append(
+            clickhouse.as_utc(row['occurred_at'])
+        )
+    for error in rows:
+        error.started_after_deploy = bool(
+            _latest_before(error.first_seen, deploys.get(error.project_id, []))
+        )
+    return {str(r['project_id']): clickhouse.as_utc(r['at']) for r in last}
 
 
 @org_errors_router.get('/')
@@ -813,7 +830,7 @@ async def list_org_errors(
     environment: str | None = None,
     q: typing.Annotated[str | None, fastapi.Query(max_length=500)] = None,
     sort: ErrorSort = 'last_seen',
-    direction: Direction = 'desc',
+    direction: ErrorDirection = 'desc',
 ) -> OrgErrorsResponse:
     """The errors of all projects of the organization. ``rows`` are of
     one ``source`` (the first when not given); ``projects`` has the
@@ -848,7 +865,7 @@ async def list_org_errors(
             },
         )
     selected = source or (sources[0].slug if sources else None)
-    query = _query(range, status, environment, q, sort)
+    query = _query(range, status, environment, q, sort, direction)
     lists = await asyncio.gather(
         *(_bulk(org_slug, org_id, query, groups[s.slug]) for s in sources)
     )
@@ -857,6 +874,7 @@ async def list_org_errors(
     counts: dict[str, dict[str, ErrorCounts]] = {}
     failed: list[FailedProject] = []
     mapped: set[str] = set()
+    truncated = False
     for item, results in zip(sources, lists, strict=True):
         for project_id, result in results.items():
             if isinstance(result, plugin_errors.PluginProjectNotMapped):
@@ -880,6 +898,7 @@ async def list_org_errors(
                 events=sum(e.events for e in result.errors),
             )
             if item.slug == selected:
+                truncated = truncated or result.truncated
                 rows.extend(
                     OrgErrorRow(
                         **error.model_dump(),
@@ -908,7 +927,7 @@ async def list_org_errors(
             if p.id in mapped
         ],
         failed=failed,
-        without_provider=len(projects) - len(mapped),
+        truncated=truncated,
         unconnected=[
             OrgErrorProject(
                 project_id=p.id,
