@@ -44,6 +44,8 @@ export interface NavAccess {
 export interface NavGate {
   /** Platform administrators (`is_admin`) only. */
   admin?: boolean
+  /** All of these organization permissions (or `is_admin`). */
+  allPermissions?: string[]
   /** One of these organization permissions (or `is_admin`). */
   anyPermission?: string[]
   /** The organization has a log source that supports org-wide search. */
@@ -260,12 +262,12 @@ const ALL_PAGES: NavPage[] = [
     zone: 'work',
   },
   {
+    gate: { allPermissions: ['error:read', 'project:read'] },
     icon: Bug,
     id: 'errors',
     label: 'Errors',
     note: 'The errors of every project',
     path: '/errors',
-    soon: true,
     zone: 'work',
   },
   {
@@ -452,6 +454,9 @@ export function canSee(gate: NavGate | undefined, access: NavAccess): boolean {
   if (!gate) return true
   if (gate.admin && !access.isAdmin) return false
   if (gate.logSources && !access.hasLogSources) return false
+  if (gate.allPermissions && !access.isAdmin) {
+    return gate.allPermissions.every((p) => access.can(p))
+  }
   if (gate.anyPermission) {
     return access.isAdmin || gate.anyPermission.some((p) => access.can(p))
   }

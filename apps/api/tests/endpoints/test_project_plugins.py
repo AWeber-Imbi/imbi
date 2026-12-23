@@ -45,6 +45,11 @@ class ToResponseTestCase(unittest.TestCase):
         self.assertEqual(resp.plugin_slug, 'github')
         self.assertEqual(resp.label, 'GHEC')
         self.assertEqual(resp.service_icon, 'si-github')
+        self.assertIsNone(resp.integration_slug)
+        slugged = pp._to_response(
+            _binding(integration={**_GHEC, 'slug': 'ghec'}), 'logs', _cap()
+        )
+        self.assertEqual(slugged.integration_slug, 'ghec')
         # No explicit binding -> defaults to the serving integration.
         self.assertEqual(resp.identity_plugin_id, 'int-1')
         self.assertTrue(resp.supports_deployment_sync)

@@ -2,12 +2,14 @@
 
 The PostHog plugin for the [Imbi](https://github.com/AWeber-Imbi)
 platform, distributed as a single Python package (`imbi.plugins.posthog`)
-exposing one Integration (`posthog`) with one capability:
+exposing one Integration (`posthog`) with two capabilities:
 
 - **`webhook-actions`** — receives deliveries from a PostHog webhook
   destination. imbi-gateway verifies the signature, finds the project,
   and records each delivery as an event. The capability advertises no
   custom actions.
+- **`errors`** — live queries of PostHog error tracking. See
+  [the PostHog plugin documentation](../../docs/plugins/posthog.md).
 
 The Imbi host discovers the package by scanning `imbi.plugins.*` and
 reads the module-level `PLUGIN` attribute; there are no entry points.
@@ -78,7 +80,8 @@ moon run posthog:test   # coverage (fails under 85%)
 moon run posthog:lint posthog:typecheck posthog:format   # ruff + basedpyright + format check
 ```
 
-The plugin needs no credentials (`auth_type='none'`): it only receives.
+Webhooks need no credentials. The `errors` capability needs a personal
+API key.
 
 ## License
 

@@ -11,6 +11,7 @@ connection.
 """
 
 import abc
+import asyncio
 import collections.abc
 import datetime
 import typing
@@ -161,6 +162,7 @@ CapabilityKind = typing.Literal[
     'webhook-actions',  # gateway action catalog      → webhook
     'analysis',  # project doctor findings     → ui, api
     'incidents',  # incidents tab               → ui, api
+    'errors',  # errors tab                  → ui, api
     'commit-sync',  # commit history ingestion    → api, webhook
     'pr-sync',  # pull-request ingestion      → api, webhook
     'release-tracking',  # record releases remotely → api
@@ -177,6 +179,7 @@ CAPABILITY_SURFACES: dict[str, frozenset[str]] = {
     'webhook-actions': frozenset({'webhook'}),
     'analysis': frozenset({'ui', 'api'}),
     'incidents': frozenset({'ui', 'api'}),
+    'errors': frozenset({'ui', 'api'}),
     'commit-sync': frozenset({'api', 'webhook'}),
     'pr-sync': frozenset({'api', 'webhook'}),
     'release-tracking': frozenset({'api'}),
@@ -203,6 +206,7 @@ HINT_ALLOWLIST: dict[str, frozenset[str]] = {
     'webhook-actions': _COMMON_HINTS,
     'analysis': _COMMON_HINTS,
     'incidents': _COMMON_HINTS,
+    'errors': _COMMON_HINTS,
     'commit-sync': _COMMON_HINTS,
     'pr-sync': _COMMON_HINTS,
     'release-tracking': _COMMON_HINTS,
@@ -861,6 +865,202 @@ class IncidentResult(pydantic.BaseModel):
     # ``None`` when the source does not report a total without a full
     # scan (live-query sources typically cannot).
     total: int | None = None
+
+
+# ---------------------------------------------------------------------------
+# Error tracking data models
+# ---------------------------------------------------------------------------
+
+ErrorStatus = typing.Literal['unresolved', 'resolved', 'muted']
+ErrorSeverity = typing.Literal['low', 'medium', 'high', 'critical']
+ErrorRange = typing.Literal['24h', '7d', '14d', '30d']
+ErrorSort = typing.Literal['last_seen', 'first_seen', 'events', 'users']
+ErrorDirection = typing.Literal['asc', 'desc']
+ERROR_RANGES: dict[ErrorRange, datetime.timedelta] = {
+    '24h': datetime.timedelta(hours=24),
+    '7d': datetime.timedelta(days=7),
+    '14d': datetime.timedelta(days=14),
+    '30d': datetime.timedelta(days=30),
+}
+
+
+class ErrorQuery(pydantic.BaseModel):
+    """The list filters that a provider applies itself."""
+
+    range: ErrorRange = '7d'
+    #: ``None`` means every status.
+    status: ErrorStatus | None = 'unresolved'
+    #: Imbi environment slug. ``None`` means every environment.
+    environment: str | None = None
+    text: str | None = None
+    sort: ErrorSort = 'last_seen'
+    #: A provider that cannot sort ascending ignores this.
+    direction: ErrorDirection = 'desc'
+    limit: int = 100
+
+
+class ErrorRow(pydantic.BaseModel):
+    """One grouped error (a Sentry or PostHog issue)."""
+
+    id: str
+    short_id: str | None = None
+    title: str
+    location: str | None = None
+    status: ErrorStatus
+    substatus: str | None = None
+    severity: ErrorSeverity | None = None
+    #: The environment that the row was read from, when the provider
+    #: splits them (PostHog). ``None`` when the row covers all of them.
+    environment: str | None = None
+    events: int = 0
+    users: int | None = None
+    sessions: int | None = None
+    first_seen: datetime.datetime | None = None
+    last_seen: datetime.datetime | None = None
+    first_release: str | None = None
+    #: Event counts for equal intervals of the range, oldest first.
+    trend: list[int] = []
+    assignee: str | None = None
+    url: str
+
+
+class ErrorList(pydantic.BaseModel):
+    errors: list[ErrorRow] = []
+    #: Matching errors at the provider, when it reports the number.
+    total: int | None = None
+    #: The provider has more errors than ``errors`` holds.
+    truncated: bool = False
+
+
+class ErrorTrendBucket(pydantic.BaseModel):
+    time: datetime.datetime
+    count: int
+
+
+class ErrorBreakdownValue(pydantic.BaseModel):
+    value: str
+    count: int
+
+
+class ErrorBreakdown(pydantic.BaseModel):
+    title: str
+    #: Events that the counts are a share of.
+    total: int | None = None
+    values: list[ErrorBreakdownValue]
+    #: Can hold personal data or secrets. The host removes a private
+    #: breakdown without permission.
+    private: bool = False
+
+
+class ErrorSummary(pydantic.BaseModel):
+    """AI text from the provider. It is a guess, not a fact."""
+
+    what_happened: str | None = None
+    likely_cause: str | None = None
+    who_is_affected: str | None = None
+    next_step: str | None = None
+
+
+class ErrorLink(pydantic.BaseModel):
+    title: str
+    url: str
+
+
+class ErrorActivity(pydantic.BaseModel):
+    time: datetime.datetime
+    text: str
+    actor: str | None = None
+
+
+class ErrorDetail(ErrorRow):
+    """One error with its aggregates for a range."""
+
+    message: str | None = None
+    level: str | None = None
+    handled: bool | None = None
+    latest_release: str | None = None
+    commit: str | None = None
+    #: The host sets it from the links of the project.
+    repository_url: str | None = None
+    buckets: list[ErrorTrendBucket] = []
+    breakdowns: list[ErrorBreakdown] = []
+    summary: ErrorSummary | None = None
+    linked_issues: list[ErrorLink] = []
+    activity: list[ErrorActivity] = []
+    #: Facts that the reader needs to interpret the numbers.
+    notes: list[str] = []
+
+
+class ErrorFrame(pydantic.BaseModel):
+    function: str | None = None
+    file: str | None = None
+    line: int | None = None
+    column: int | None = None
+    in_app: bool = False
+    #: ``(line number, text)`` around ``line``.
+    source_lines: list[tuple[int, str]] = []
+    #: Private data. The host removes it without permission.
+    variables: dict[str, str] = {}
+
+
+class ErrorException(pydantic.BaseModel):
+    type: str
+    value: str = ''
+    #: ``frames[0]`` is where the exception was raised.
+    frames: list[ErrorFrame] = []
+
+
+class ErrorField(pydantic.BaseModel):
+    name: str
+    value: str
+    #: The host removes a private event tag without permission.
+    private: bool = False
+
+
+class ErrorSection(pydantic.BaseModel):
+    """A titled block of name and value pairs in an event."""
+
+    title: str
+    fields: list[ErrorField]
+    #: Can hold personal data or secrets. The host removes a private
+    #: section without permission.
+    private: bool = False
+
+
+class ErrorBreadcrumb(pydantic.BaseModel):
+    time: datetime.datetime | None = None
+    category: str | None = None
+    level: str | None = None
+    message: str = ''
+    data: str | None = None
+
+
+class ErrorReplay(pydantic.BaseModel):
+    id: str
+    url: str
+
+
+class ErrorEvent(pydantic.BaseModel):
+    """One occurrence of an error."""
+
+    id: str
+    time: datetime.datetime | None = None
+    #: ``exceptions[0]`` is the one that reached the handler; each later
+    #: one is the exception that was being handled.
+    exceptions: list[ErrorException] = []
+    sections: list[ErrorSection] = []
+    tags: list[ErrorField] = []
+    breadcrumbs: list[ErrorBreadcrumb] = []
+    replays: list[ErrorReplay] = []
+    #: Why frames are minified or have no source.
+    missing_symbols: str | None = None
+    #: The host removed private data.
+    redacted: bool = False
+
+
+class ProviderProject(pydantic.BaseModel):
+    id: str
+    name: str
 
 
 # ---------------------------------------------------------------------------
@@ -2419,6 +2619,99 @@ class IncidentsCapability(CapabilityHandler):
     ) -> IncidentResult: ...
 
 
+ErrorResultCallback = collections.abc.Callable[
+    [str, ErrorList | Exception], collections.abc.Awaitable[None]
+]
+
+
+class ErrorsCapability(CapabilityHandler):
+    """Live-query an error tracking system (Sentry, PostHog) for the
+    errors of a project. There is no local store and no write.
+
+    A method raises ``PluginProjectNotMapped`` when the project has no
+    mapping to the provider, ``PluginResourceNotFound`` when the error
+    or event does not exist, ``PluginAuthenticationFailed`` when the
+    credentials are rejected and ``PluginRateLimited`` on a rate limit.
+    """
+
+    @abc.abstractmethod
+    async def list_errors(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        query: ErrorQuery,
+    ) -> ErrorList: ...
+
+    async def list_errors_bulk(
+        self,
+        contexts: list[PluginContext],
+        credentials: dict[str, str],
+        query: ErrorQuery,
+        *,
+        concurrency: int = 4,
+        call_timeout: float | None = None,
+        on_result: ErrorResultCallback | None = None,
+    ) -> dict[str, ErrorList | Exception]:
+        """List the errors of many projects, keyed by project id.
+
+        A project that fails or takes more than ``call_timeout``
+        seconds gets its exception as the value, so that the others
+        still return. ``on_result`` gets each result as it arrives, so
+        that the host keeps it when a later one is too slow. Override
+        this when the provider can answer for many projects in one call.
+        """
+        limit = asyncio.Semaphore(concurrency)
+
+        async def one(ctx: PluginContext) -> ErrorList | Exception:
+            async with limit:
+                result: ErrorList | Exception
+                try:
+                    result = await asyncio.wait_for(
+                        self.list_errors(ctx, credentials, query),
+                        call_timeout,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    result = exc
+            if on_result:
+                await on_result(ctx.project_id, result)
+            return result
+
+        results = await asyncio.gather(*(one(ctx) for ctx in contexts))
+        return {
+            ctx.project_id: result
+            for ctx, result in zip(contexts, results, strict=True)
+        }
+
+    @abc.abstractmethod
+    async def get_error(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        error_id: str,
+        range: ErrorRange = '7d',
+    ) -> ErrorDetail: ...
+
+    @abc.abstractmethod
+    async def get_event(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        error_id: str,
+        selector: str = 'recommended',
+    ) -> ErrorEvent:
+        """``selector``: ``recommended``, ``latest``, ``oldest`` or an
+        event id."""
+
+    async def list_provider_projects(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+    ) -> list[ProviderProject]:
+        """Projects that an Imbi project can be linked to. Empty when
+        the provider does not link projects one to one."""
+        return []
+
+
 class CommitSyncCapability(CapabilityHandler):
     """Ingest a project's commit (and tag) history into ClickHouse.
 
@@ -2733,6 +3026,7 @@ CAPABILITY_CONTRACTS: dict[str, type[CapabilityHandler]] = {
     'webhook-actions': WebhookActionsCapability,
     'analysis': AnalysisCapability,
     'incidents': IncidentsCapability,
+    'errors': ErrorsCapability,
     'commit-sync': CommitSyncCapability,
     'pr-sync': PullRequestSyncCapability,
     'release-tracking': ReleaseTrackingCapability,

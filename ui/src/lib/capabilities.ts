@@ -7,6 +7,7 @@
 // capabilities as icons without loading every manifest.
 
 import {
+  Bug,
   Gauge,
   GitBranch,
   GitCommitHorizontal,
@@ -57,6 +58,12 @@ const CAPABILITY_META: Record<CapabilityKind, CapabilityMeta> = {
   deployment: {
     icon: Rocket,
     label: 'Deployments',
+    projectScoped: true,
+    surfaces: ['ui', 'api'],
+  },
+  errors: {
+    icon: Bug,
+    label: 'Errors',
     projectScoped: true,
     surfaces: ['ui', 'api'],
   },
@@ -124,6 +131,7 @@ const CAPABILITY_KINDS: CapabilityKind[] = [
   'logs',
   'analysis',
   'incidents',
+  'errors',
   'commit-sync',
   'pr-sync',
   'release-tracking',

@@ -57,6 +57,8 @@ export function useTableFacets<K extends string, T>(
     labelOf: (slug: string) => string = (slug) => slug,
     // Options to list even when no row has them, with a zero count.
     always: readonly string[] = [],
+    // ``button`` is for a filter bar, ``icon`` for a column header.
+    variant: 'button' | 'icon' = 'icon',
   ) => {
     const counts = new Map<string, number>(always.map((v) => [v, 0]))
     for (const row of rows)
@@ -74,6 +76,7 @@ export function useTableFacets<K extends string, T>(
           patch({ [scope + key]: toggled(facets[key], slug) })
         }
         options={options}
+        variant={variant}
       />
     )
   }

@@ -4,17 +4,74 @@ The `posthog` plugin receives deliveries from a PostHog webhook
 destination. imbi-gateway verifies the signature of each delivery, finds
 the project that the event is about, and records the delivery as an
 event. You can then add webhook rules that act on the events, for example
-start a workflow.
+start a workflow. It also shows the errors of a project from PostHog
+error tracking.
 
 ## Capabilities
 
 | Capability | Label | Default | Scope |
 |---|---|---|---|
 | `webhook-actions` | Webhook actions | On | Project-scoped. Has no actions |
+| `errors` | Errors | Off | Project-scoped. Reads only |
 
 ## Configuration
 
-The plugin has no options and no credentials. It only receives.
+Webhooks need no configuration. The `errors` capability uses these
+settings:
+
+| Setting | Where | Name | Value |
+|---|---|---|---|
+| Host | Integration option | `host` | PostHog URL. Default `https://us.posthog.com` |
+| Personal API key | Integration credential | `api_key` | Needs the `error_tracking:read` scope |
+| Environment projects | `errors` option | `environment_projects` | Imbi environment slug to PostHog project ID |
+| Search filters | `errors` option | `filters` | Event property to value |
+
+## Errors
+
+A PostHog project is an Imbi **environment**. An Imbi project is a set of
+filters on event properties inside it.
+
+`environment_projects`, for example:
+
+```json
+{ "production": "1234", "staging": "5678" }
+```
+
+`filters` defaults to:
+
+```json
+{ "application": "{project_name}" }
+```
+
+- All filters must match. There is no OR.
+- A key can end in an operator, for example `application:icontains`. The
+  default is `exact`.
+- A value can use `{project_name}`, `{project_slug}` and `{team_slug}`.
+- A project type or a project can override both options.
+- Imbi never sends a list or event query without a filter. With empty
+  `filters` or empty `environment_projects`, the project is not mapped.
+- After you rename an Imbi project, older events no longer match the
+  default filter. Set an override.
+
+With no environment selected, Imbi queries each mapped PostHog project
+and labels each row with its environment. It does not add rows together.
+
+### Private data
+
+The user ID, the URLs, frame variables and session replay links are
+private. The path and URL breakdowns are also private. Imbi removes
+private data without the `error:sensitive:read` permission.
+Exception messages stay visible.
+
+### Limits
+
+- PostHog cannot filter the counts of one error. The counts and breakdowns
+  of an error include each application that shares it. An error with no
+  event that matches the filters is "not found".
+- The list reads up to 100 errors for each environment.
+- "Recommended" event means the latest event.
+- Breakdowns cover 30 days at most.
+- PostHog does not always send source lines or variables.
 
 ## The delivery
 

@@ -21,7 +21,7 @@ export function FilterSelect({
   any?: boolean
   label: string
   onChange: (value: string) => void
-  options: string[][]
+  options: readonly (readonly string[])[]
   value: string
 }) {
   return (

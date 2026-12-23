@@ -7,6 +7,7 @@ from imbi.common import plugins
 from imbi.common.plugins.base import WebhookSignature
 from imbi.plugins.sentry import client
 from imbi.plugins.sentry.doctor import SentryDoctor
+from imbi.plugins.sentry.errors import SentryErrors
 from imbi.plugins.sentry.lifecycle import SentryLifecycle
 from imbi.plugins.sentry.releases import (
     DEFAULT_VERSION_FORMAT,
@@ -73,8 +74,8 @@ class SentryPlugin(plugins.Plugin):
             'description': (
                 'Create and link a Sentry project for each project, keep '
                 'issue-count facts in sync from Sentry webhooks and the '
-                'Project Doctor, and create a Sentry release for each Imbi '
-                'release.'
+                'Project Doctor, show its errors, and create a Sentry '
+                'release for each Imbi release.'
             ),
             'auth_type': 'api_token',
             # A gateway delivery finds its project by Sentry slug.
@@ -167,6 +168,26 @@ class SentryPlugin(plugins.Plugin):
                         'facts against Sentry, with one-click repairs.'
                     ),
                     'handler': SentryDoctor,
+                },
+                {
+                    'kind': 'errors',
+                    'label': 'Errors',
+                    'description': (
+                        'Show the Sentry issues and events of a project.'
+                    ),
+                    'options': [
+                        {
+                            'name': 'environment_names',
+                            'label': 'Environment names',
+                            'description': (
+                                'Maps an Imbi environment slug to the Sentry '
+                                'environment name. An unmapped environment '
+                                'uses its slug.'
+                            ),
+                            'type': 'mapping',
+                        }
+                    ],
+                    'handler': SentryErrors,
                 },
                 {
                     'kind': 'release-tracking',

@@ -11,6 +11,8 @@ things:
 - In the project **Doctor**, it checks the link to the Sentry project and
   the issue-count facts, and offers fixes.
 - When Imbi records a release, it creates the release in Sentry.
+- On the project **Errors** tab, it shows the Sentry issues and events of
+  the project. It does not change anything in Sentry.
 
 ## Capabilities
 
@@ -20,6 +22,7 @@ things:
 | `webhook-actions` | Webhook actions | On | Project-scoped |
 | `analysis` | Project doctor | On | Project-scoped |
 | `release-tracking` | Release tracking | On | Project-scoped |
+| `errors` | Errors | On | Project-scoped |
 
 ## Configuration
 
@@ -54,7 +57,8 @@ Sentry. Give it these permissions:
 |---|---|
 | Project: Admin | The lifecycle and the Doctor fix that create Sentry projects |
 | Release: Admin | Release tracking |
-| Issue & Event: Read | The issue counts |
+| Issue & Event: Read | The issue counts and the Errors tab |
+| Project: Read | The Sentry project list of the Errors tab (Project: Admin includes it) |
 
 ## Project link
 
@@ -156,6 +160,33 @@ the release. If the format has `${tag}` and the release has no tag, the
 plugin skips the release.
 
 The plugin does not send commits or deploys to Sentry.
+
+## Errors
+
+The plugin reads the issues of the linked Sentry project each time. It
+needs the project link: without an `EXISTS_IN` edge, the project is "not
+mapped". The plugin does not use the Imbi project slug as a fallback.
+
+| Capability option | Default | Meaning |
+|---|---|---|
+| `environment_names` | Imbi slug | Maps an Imbi environment slug to the Sentry environment name |
+
+Private data is in the user, request, extra and custom context blocks,
+the breadcrumbs and the frame variables. Imbi removes it for a user who
+does not have permission. The `user` and `url` tags and breakdowns are
+also private. Exception messages and the other tags stay visible.
+
+Limits:
+
+- Sentry counts the affected users of one error over all time.
+- Sentry has error trends for 24 hours and 30 days only. The 7 and 14 day
+  trends of one error are a part of the 30 day trend.
+- A list holds at most 100 errors for a project. The organization page
+  reads at most 500 errors for each group of 50 projects, so a project
+  with few errors can be incomplete when other projects have many.
+- The Errors tab does not show session replays.
+- Sentry sorts high to low only. An ascending sort of a list that is cut
+  short covers only the errors that were read.
 
 ## Known limits
 

@@ -772,27 +772,26 @@ async def lookup_project_exists_in(
             'verified_identifier',
         ],
     )
-    connections: list[ServiceConnection] = []
-    for r in records:
-        slug = graph.parse_agtype(r.get('integration_slug'))
-        if not slug:
-            continue
-        identifier = graph.parse_agtype(r.get('identifier'))
-        canonical_url = graph.parse_agtype(r.get('canonical_url'))
-        verified = graph.parse_agtype(r.get('verified_identifier'))
-        connections.append(
-            ServiceConnection(
-                integration_slug=str(slug),
-                identifier='' if identifier is None else str(identifier),
-                canonical_url=(
-                    None if canonical_url is None else str(canonical_url)
-                ),
-                verified_identifier=None
-                if verified is None
-                else str(verified),
-            )
-        )
-    return connections
+    rows = (
+        {key: graph.parse_agtype(value) for key, value in r.items()}
+        for r in records
+    )
+    return [service_connection(r) for r in rows if r.get('integration_slug')]
+
+
+def service_connection(
+    row: collections.abc.Mapping[str, typing.Any],
+) -> ServiceConnection:
+    """One ``EXISTS_IN`` edge, from its parsed values."""
+    identifier = row.get('identifier')
+    canonical_url = row.get('canonical_url')
+    verified = row.get('verified_identifier')
+    return ServiceConnection(
+        integration_slug=str(row['integration_slug']),
+        identifier='' if identifier is None else str(identifier),
+        canonical_url=None if canonical_url is None else str(canonical_url),
+        verified_identifier=None if verified is None else str(verified),
+    )
 
 
 _DEPENDENCY_QUERIES: dict[str, typing.LiteralString] = {

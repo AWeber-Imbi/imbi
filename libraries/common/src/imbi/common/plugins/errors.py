@@ -173,3 +173,11 @@ class PluginQueryInvalid(Exception):
     option that the query needs and that is not set. The host answers
     ``400`` with the message, because a retry gives the same result.
     """
+
+
+class PluginProjectNotMapped(Exception):
+    """Raised when a project has no mapping to the remote system."""
+
+
+class PluginResourceNotFound(Exception):
+    """Raised when the remote system does not have the asked resource."""

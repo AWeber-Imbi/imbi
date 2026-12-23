@@ -45,6 +45,8 @@ class PluginAssignmentResponse(pydantic.BaseModel):
     plugin_slug: str
     label: str
     plugin_type: str
+    #: Slug of the Integration, for routes that take a ``source``.
+    integration_slug: str | None = None
     default: bool = False
     options: dict[str, typing.Any] = {}
     source: typing.Literal['project', 'project_type', 'merged'] = 'merged'
@@ -81,6 +83,7 @@ def _to_response(
         plugin_slug=str(integration.get('plugin') or ''),
         label=name,
         plugin_type=kind,
+        integration_slug=integration.get('slug'),
         default=binding.default,
         options=binding.capability_options,
         source=source,

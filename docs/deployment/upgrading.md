@@ -75,6 +75,19 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.89.0
+
+1. After you deploy, run `imbi-api setup-permissions`. It adds `error:read`
+   and `error:sensitive:read` for the Errors tab. The Administrator,
+   Developer, Default and Read Only roles get `error:read`. Only the
+   Administrator and Developer roles get `error:sensitive:read`.
+2. At the first start, Imbi adds the table `tickets.ticket_errors`.
+3. To show errors, enable the `errors` capability on the Sentry or PostHog
+   integration. For PostHog, also set the host, a personal API key and the
+   `environment_projects` option. The default filter is
+   `application = {project_name}`. Change it if your events use the project
+   slug.
+
 ## 2.88.1
 
 - To show imbi-pm in the System Health report, set `IMBI_INTERNAL_PM_URL` on

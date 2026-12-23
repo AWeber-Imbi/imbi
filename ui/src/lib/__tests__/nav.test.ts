@@ -10,7 +10,6 @@ import {
   REPORTS,
   SETTINGS_PAGES,
   settingsPath,
-  SOON_PAGES,
   ZONES,
 } from '../nav'
 
@@ -38,7 +37,8 @@ describe('nav registry', () => {
       expect(pages.length).toBeGreaterThan(0)
       // Reports lists every report; the other menus stay short.
       if (zone.id === 'reports') expect(pages).toHaveLength(REPORTS.length)
-      else expect(pages.length).toBeLessThanOrEqual(5)
+      // Work has six with Errors, as in its design.
+      else expect(pages.length).toBeLessThanOrEqual(zone.id === 'work' ? 6 : 5)
       if (!zone.menu) expect(pages).toHaveLength(1)
     }
   })
@@ -54,14 +54,9 @@ describe('nav registry', () => {
     expect(pageForPath('/settings/account')).toBeUndefined()
   })
 
-  it('keeps a coming page out of PAGES, paths and redirects', () => {
-    expect(SOON_PAGES.map((p) => [p.id, p.zone])).toContainEqual([
-      'errors',
-      'work',
-    ])
+  it('keeps a coming page out of PAGES', () => {
     expect(PAGES.some((p) => p.soon)).toBe(false)
-    expect(pageForPath('/errors')).toBeUndefined()
-    expect(REDIRECTS.some(([, to]) => to === '/errors')).toBe(false)
+    expect(pageForPath('/errors')?.id).toBe('errors')
   })
 
   it('lists Pull requests in Work right after Deployments', () => {

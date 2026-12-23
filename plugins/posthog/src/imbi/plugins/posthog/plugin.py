@@ -1,5 +1,7 @@
 """The PostHog plugin (Plugin Architecture v3).
 
+The ``errors`` capability is in :mod:`imbi.plugins.posthog.errors`.
+
 A PostHog *webhook destination* posts one request for each event that
 passes its filters. The destination's body template is::
 
@@ -23,6 +25,11 @@ import typing
 
 from imbi.common import plugins
 from imbi.common.plugins.base import WebhookSignature
+from imbi.plugins.posthog.errors import (
+    DEFAULT_FILTERS,
+    DEFAULT_HOST,
+    PostHogErrors,
+)
 
 #: The Standard Webhooks signature header, lower case.
 SIGNATURE_HEADER = 'webhook-signature'
@@ -66,17 +73,38 @@ class PostHogWebhookActions(plugins.WebhookActionsCapability):
 
 
 class PostHogPlugin(plugins.Plugin):
-    """PostHog Integration: receive webhook deliveries."""
+    """PostHog Integration: webhook deliveries and error tracking."""
 
     manifest = plugins.PluginManifest(
         slug='posthog',
         name='PostHog',
         icon='si-posthog',
         description=(
-            'Receive PostHog webhook destination deliveries, verify their '
-            'signature, and record each event against its project.'
+            'Receive PostHog webhook destination deliveries, and show the '
+            'errors of each project from PostHog error tracking.'
         ),
-        auth_type='none',
+        auth_type='api_token',
+        options=[
+            plugins.PluginOption(
+                name='host',
+                label='Host',
+                description=(
+                    'PostHog URL. Use https://eu.posthog.com for EU Cloud.'
+                ),
+                default=DEFAULT_HOST,
+            )
+        ],
+        credentials=[
+            # Not required: webhook-only integrations have no key.
+            plugins.CredentialField(
+                name='api_key',
+                label='Personal API key',
+                description=(
+                    'Only for errors. Needs the error_tracking:read scope.'
+                ),
+                required=False,
+            )
+        ],
         capabilities=[
             plugins.Capability(
                 kind='webhook-actions',
@@ -87,6 +115,39 @@ class PostHogPlugin(plugins.Plugin):
                     'no actions.'
                 ),
                 handler=PostHogWebhookActions,
-            )
+            ),
+            plugins.Capability(
+                kind='errors',
+                label='Errors',
+                description=(
+                    'Live-query PostHog error tracking for the errors of '
+                    'a project.'
+                ),
+                options=[
+                    plugins.PluginOption(
+                        name='environment_projects',
+                        label='Environment projects',
+                        description=(
+                            'Imbi environment slug to PostHog project ID.'
+                        ),
+                        type='mapping',
+                    ),
+                    plugins.PluginOption(
+                        name='filters',
+                        label='Search filters',
+                        description=(
+                            'Event property (with an optional :operator) to '
+                            'value. All must match. Values can use '
+                            '{project_name}, {project_slug} and {team_slug}.'
+                        ),
+                        type='mapping',
+                        default=DEFAULT_FILTERS,
+                    ),
+                ],
+                # It needs a key and a mapping before it can work.
+                default_enabled=False,
+                hints={'cacheable': True},
+                handler=PostHogErrors,
+            ),
         ],
     )

@@ -4229,6 +4229,75 @@ class TicketStore:
                 )
         return row is not None
 
+    async def error_link(
+        self,
+        organization_id: str,
+        project_id: str,
+        source: str,
+        environment: str,
+        error_id: str,
+    ) -> Row | None:
+        """Return ``id`` and ``short_id`` of the ticket of an error.
+
+        One error can be seen in many environments, so a link made in
+        another environment counts; the link of ``environment`` wins.
+        """
+        async with self._pool.connection() as conn:
+            return await _fetch_one(
+                conn,
+                'SELECT t.id, t.short_id FROM tickets.ticket_errors AS e'
+                ' JOIN tickets.tickets AS t'
+                ' ON t.organization_id = e.organization_id'
+                ' AND t.id = e.ticket_id'
+                ' WHERE e.organization_id = %s AND e.project_id = %s'
+                ' AND e.source = %s AND e.error_id = %s'
+                ' ORDER BY e.environment = %s DESC, e.added_at DESC LIMIT 1',
+                (organization_id, project_id, source, error_id, environment),
+            )
+
+    async def set_error_link(
+        self,
+        organization_id: str,
+        ticket: str,
+        project_id: str,
+        source: str,
+        environment: str,
+        error_id: str,
+        actor: Actor,
+    ) -> Row | None:
+        """Link an error to the ticket with the id or short id
+        ``ticket``; replace an earlier link of the error. Return ``id``
+        and ``short_id`` of the ticket, or ``None`` when the
+        organization does not have it."""
+        async with self._pool.connection() as conn:
+            return await _fetch_one(
+                conn,
+                'WITH t AS (SELECT organization_id, id, short_id'
+                ' FROM tickets.tickets WHERE organization_id = %s'
+                ' AND (short_id = %s OR id::text = %s)),'
+                ' linked AS (INSERT INTO tickets.ticket_errors'
+                ' (organization_id, ticket_id, project_id, source,'
+                ' environment, error_id, added_by_kind, added_by)'
+                ' SELECT organization_id, id, %s, %s, %s, %s, %s, %s FROM t'
+                ' ON CONFLICT (organization_id, project_id, source,'
+                ' environment, error_id) DO UPDATE SET'
+                ' ticket_id = EXCLUDED.ticket_id,'
+                ' added_by_kind = EXCLUDED.added_by_kind,'
+                ' added_by = EXCLUDED.added_by, added_at = NOW())'
+                ' SELECT id, short_id FROM t',
+                (
+                    organization_id,
+                    ticket.upper(),
+                    ticket.lower(),
+                    project_id,
+                    source,
+                    environment,
+                    error_id,
+                    actor.kind,
+                    actor.id,
+                ),
+            )
+
     async def attachment_event(
         self,
         organization_id: str,

@@ -289,6 +289,7 @@ deliberate base-model change.
 | `webhook-actions` | `WebhookActionsCapability` | webhook | [Webhook Actions](webhook-actions.md) |
 | `analysis` | `AnalysisCapability` | ui, api | [Analysis](analysis.md) |
 | `incidents` | `IncidentsCapability` | ui, api | [Incidents](incidents.md) |
+| `errors` | `ErrorsCapability` | ui, api | [Errors](errors.md) |
 | `commit-sync` | `CommitSyncCapability` | api, webhook | [Commit Sync](commit-sync.md) |
 | `pr-sync` | `PullRequestSyncCapability` | api, webhook | [Pull Request Sync](pr-sync.md) |
 | `tools` | `ToolsCapability` | tools | [Tools](tools.md) |

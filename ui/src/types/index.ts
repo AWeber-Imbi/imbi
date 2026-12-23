@@ -1541,6 +1541,8 @@ export type Permission = Schemas['Permission']
 export interface PluginAssignmentResponse {
   default: boolean
   identity_plugin_id?: null | string
+  /** The Integration slug, which routes take as `source`. */
+  integration_slug?: null | string
   label: string
   options: Record<string, unknown>
   plugin_id: string
@@ -1601,6 +1603,7 @@ export type PluginType =
   | 'analysis'
   | 'configuration'
   | 'deployment'
+  | 'errors'
   | 'identity'
   | 'incidents'
   | 'lifecycle'

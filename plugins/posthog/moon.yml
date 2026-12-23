@@ -7,7 +7,7 @@ tags:
 
 project:
   name: 'imbi-plugin-posthog'
-  description: 'PostHog webhook plugin for Imbi'
+  description: 'PostHog webhook and error tracking plugin for Imbi'
 
 dependsOn:
   - 'common'

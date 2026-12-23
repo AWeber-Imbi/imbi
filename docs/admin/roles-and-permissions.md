@@ -367,6 +367,8 @@ it.
 | `project:configuration:write` | Write project configuration via plugins | yes | yes |  |  |  |  |  |  |  |  |
 | `project:logs:read` | Read project logs via plugins | yes | yes |  |  |  |  | yes |  |  |  |
 | `logs:read` | Search the logs of an organization with no project (ad-hoc) | yes | yes |  |  |  |  |  |  |  |  |
+| `error:read` | View the errors of a project from its error tracking system | yes | yes | yes | yes |  |  |  |  |  |  |
+| `error:sensitive:read` | View user data, requests, variables, and replays of errors | yes | yes |  |  |  |  |  |  |  |  |
 | `project:deployment:read` | Read project deployment state via plugins | yes | yes | yes | yes |  |  | yes |  |  |  |
 | `project:deployment:write` | Trigger deployments and promotions via plugins | yes | yes |  |  |  |  | yes |  |  |  |
 | `project:commits:read` | Read commit history synced via plugins | yes | yes | yes | yes |  |  |  |  |  |  |

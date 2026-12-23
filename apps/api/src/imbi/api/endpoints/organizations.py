@@ -79,6 +79,7 @@ from .project_analysis import project_analysis_router
 from .project_commit_sync import project_commit_sync_router
 from .project_configuration import project_configuration_router
 from .project_deployments import project_deployments_router
+from .project_errors import org_errors_router, project_errors_router
 from .project_incidents import project_incidents_router
 from .project_integrations import project_integrations_router
 from .project_lifecycle import project_lifecycle_router
@@ -263,6 +264,10 @@ project_router.include_router(
     prefix='/incidents',
 )
 project_router.include_router(
+    project_errors_router,
+    prefix='/errors',
+)
+project_router.include_router(
     project_lifecycle_router,
     prefix='/lifecycle',
 )
@@ -299,6 +304,7 @@ project_router.include_router(
     prefix='/score',
 )
 org_router.include_router(project_router)
+org_router.include_router(org_errors_router, prefix='/errors')
 org_router.include_router(
     integrations_router,
     prefix='/integrations',
