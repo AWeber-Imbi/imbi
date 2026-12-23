@@ -436,7 +436,7 @@ class TeamEndpointsTestCase(support.SharedAppTestCase):
 
         for good in (None, '', 'C0123456789', '#backend', 'team-backend'):
             teams._check_slack_channel(good)
-        for bad in ('Backend Team', 'a,b', 5):
+        for bad in ('Backend Team', 'a,b', 'backend/ops', 'ops.eu', 5):
             with self.assertRaises(fastapi.HTTPException):
                 teams._check_slack_channel(bad)
 

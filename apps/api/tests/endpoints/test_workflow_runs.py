@@ -1644,7 +1644,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
 
     async def test_team_channel(self) -> None:
         project = f'{self.org}-project'
-        await self.pool.execute(
+        await self.graph.execute(
             'MATCH (o:Organization {{id: {org}}})'
             ' CREATE (p:Project {{id: {project}}})-[:OWNED_BY]->'
             '(t:Team {{id: {project}, slug: {project},'

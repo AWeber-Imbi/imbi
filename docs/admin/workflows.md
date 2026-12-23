@@ -1220,6 +1220,11 @@ With `team_of`, when there is no team channel and no
 slug here. When the `team_of` reference has no value, the step fails
 with `invalid_params`.
 
+Set the team **Slack channel** to a channel ID if the message can be
+long. Slack cannot upload a file to a channel name, so a single block
+over 12,000 characters (one paragraph or code block) fails to post
+there.
+
 To find a channel ID in Slack, open the channel details. The ID is at the
 bottom of the **About** tab.
 

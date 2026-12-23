@@ -26,8 +26,8 @@ LOGGER = logging.getLogger(__name__)
 
 teams_router = fastapi.APIRouter(tags=['Teams'])
 
-#: A channel name (no capitals, spaces, or commas).
-_SLACK_CHANNEL_NAME = re.compile(r'#?[^\s#,A-Z]{1,80}')
+#: A channel name, as Slack permits it.
+_SLACK_CHANNEL_NAME = re.compile(r'#?[a-z0-9_-]{1,80}')
 
 
 def _check_slack_channel(value: object) -> None:
@@ -509,8 +509,12 @@ async def patch_team(
         patched['slug'] = slug
     renamed = patched['slug'] != slug
     # Only a change is checked: a stored value must not block other edits.
-    if patched.get('slack_channel') != existing.get('slack_channel'):
-        _check_slack_channel(patched.get('slack_channel'))
+    # The form removes a leading ``#``, which is not a change.
+    channel = patched.get('slack_channel')
+    if str(channel or '').removeprefix('#') != str(
+        existing.get('slack_channel') or ''
+    ).removeprefix('#'):
+        _check_slack_channel(channel)
     async with deploy_approvals.team_lock(
         db, org_slug, slug if renamed else None
     ) as conn:
