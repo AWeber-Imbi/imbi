@@ -87,6 +87,11 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    `environment_projects` option. The default filter is
    `application = {project_name}`. Change it if your events use the project
    slug.
+4. Behavior change: the CI status now reads all check runs of a commit,
+   not only the first 30. A promote, deploy or release that passed before
+   can now ask you to acknowledge a failed run.
+5. Behavior change: the team API refuses a new `slack_channel` value that is
+   not a channel ID or name. A stored value stays.
 
 ## 2.88.1
 
