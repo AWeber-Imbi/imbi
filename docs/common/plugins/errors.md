@@ -16,10 +16,13 @@ plugin.
 
 - **`list_errors`** — the grouped errors of the project that
   `ErrorQuery` asks for. When `query.environment` is `None`, read every
-  environment.
+  environment. Apply `query.direction` when the provider can sort
+  ascending.
 - **`list_errors_bulk`** — the lists of many projects, keyed by project
   id, with the exception as the value of a project that failed. Override
-  it when the provider can answer for many projects in one call.
+  it when the provider can answer for many projects in one call. Limit
+  each call to `call_timeout` seconds, and give each result to
+  `on_result` as it arrives.
 - **`get_error`** — one error with its trend and breakdowns.
   `ctx.environment` is the environment of the row, or `None`.
 - **`get_event`** — one occurrence. `selector` is `recommended`,
@@ -30,9 +33,10 @@ plugin.
 ## Private data
 
 A caller without `error:sensitive:read` does not get: sections with
-`private=True`, breadcrumbs, replays, frame variables, and the event tag
-or breakdown with the name `url`. A plugin must set `private` on each
-section that can hold personal data or secrets.
+`private=True`, event tags and breakdowns with `private=True`,
+breadcrumbs, replays, and frame variables. A plugin must set `private`
+on each section, tag, and breakdown that can hold personal data or
+secrets, for example a URL or a user.
 
 ## Exceptions
 

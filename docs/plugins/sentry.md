@@ -173,8 +173,8 @@ mapped". The plugin does not use the Imbi project slug as a fallback.
 
 Private data is in the user, request, extra and custom context blocks,
 the breadcrumbs and the frame variables. Imbi removes it for a user who
-does not have permission. Exception messages and tags stay visible; the
-plugin removes only the `user` tag.
+does not have permission. The `user` and `url` tags and breakdowns are
+also private. Exception messages and the other tags stay visible.
 
 Limits:
 
@@ -185,6 +185,8 @@ Limits:
   reads at most 500 errors for each group of 50 projects, so a project
   with few errors can be incomplete when other projects have many.
 - The Errors tab does not show session replays.
+- Sentry sorts high to low only. An ascending sort of a list that is cut
+  short covers only the errors that were read.
 
 ## Known limits
 

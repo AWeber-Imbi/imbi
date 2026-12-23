@@ -59,7 +59,8 @@ and labels each row with its environment. It does not add rows together.
 ### Private data
 
 The user ID, the URLs, frame variables and session replay links are
-private. Imbi removes them without the `error:sensitive:read` permission.
+private. The path and URL breakdowns are also private. Imbi removes
+private data without the `error:sensitive:read` permission.
 Exception messages stay visible.
 
 ### Limits
@@ -69,8 +70,7 @@ Exception messages stay visible.
   event that matches the filters is "not found".
 - The list reads up to 100 errors for each environment.
 - "Recommended" event means the latest event.
-- Breakdowns cover 30 days at most. Imbi does not show the path and URL
-  breakdowns.
+- Breakdowns cover 30 days at most.
 - PostHog does not always send source lines or variables.
 
 ## The delivery

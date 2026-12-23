@@ -8,7 +8,6 @@ Imbi wants the raise site first, so this module reverses both.
 from __future__ import annotations
 
 import datetime
-import json
 import re
 import time
 import typing
@@ -16,6 +15,7 @@ import typing
 import httpx
 
 from imbi.common.plugins.base import (
+    ERROR_RANGES,
     ErrorActivity,
     ErrorBreadcrumb,
     ErrorBreakdown,
@@ -28,6 +28,7 @@ from imbi.common.plugins.base import (
     ErrorList,
     ErrorQuery,
     ErrorRange,
+    ErrorResultCallback,
     ErrorRow,
     ErrorsCapability,
     ErrorSection,
@@ -37,6 +38,7 @@ from imbi.common.plugins.base import (
     PluginContext,
     ProviderProject,
 )
+from imbi.common.plugins.coerce import as_dict, as_list, as_text
 from imbi.common.plugins.errors import (
     PluginAuthenticationFailed,
     PluginCredentialsMissing,
@@ -48,6 +50,7 @@ from imbi.common.plugins.errors import (
 from imbi.plugins.sentry import client
 from imbi.plugins.sentry.doctor import connection
 
+# The issues API sorts high to low only, so ``direction`` is not sent.
 _SORTS: dict[ErrorSort, str] = {
     'last_seen': 'date',
     'first_seen': 'new',
@@ -63,7 +66,8 @@ _STATUSES: dict[str, ErrorStatus] = {
     'resolved': 'resolved',
     'ignored': 'muted',
 }
-_DAYS: dict[ErrorRange, int] = {'24h': 1, '7d': 7, '14d': 14, '30d': 30}
+#: Tags that hold personal data or secrets.
+_PRIVATE_TAGS = ('url', 'user')
 _ISSUE_ID_RE = re.compile(r'[0-9]+')
 _SELECTOR_RE = re.compile(r'recommended|latest|oldest|[0-9a-fA-F-]{32,36}')
 _PAGE_SIZE = 100
@@ -78,27 +82,9 @@ class _Forbidden(PluginAuthenticationFailed):
     """Sentry also answers 403 for a project slug that does not exist."""
 
 
-def _dict(value: object) -> dict[str, typing.Any]:
-    return (
-        typing.cast('dict[str, typing.Any]', value)
-        if isinstance(value, dict)
-        else {}
-    )
-
-
-def _list(value: object) -> list[typing.Any]:
-    return (
-        typing.cast('list[object]', value) if isinstance(value, list) else []
-    )
-
-
-def _str(value: object) -> str:
-    return value if isinstance(value, str) else json.dumps(value)
-
-
 def _fields(values: dict[str, typing.Any]) -> list[ErrorField]:
     return [
-        ErrorField(name=k, value=_str(v))
+        ErrorField(name=k, value=as_text(v))
         for k, v in values.items()
         if v not in (None, '', [], {})
     ]
@@ -180,7 +166,7 @@ def _environment(ctx: PluginContext, slug: str | None) -> str | None:
     """Return the Sentry environment name of an Imbi environment."""
     if not slug:
         return None
-    names = _dict(ctx.capability_options.get('environment_names'))
+    names = as_dict(ctx.capability_options.get('environment_names'))
     return str(names.get(slug) or slug)
 
 
@@ -212,7 +198,7 @@ def _list_params(
 def _row_values(issue: dict[str, typing.Any]) -> dict[str, typing.Any]:
     # With a date range, the top level values cover the range and
     # ``lifetime`` covers all time.
-    lifetime = _dict(issue.get('lifetime'))
+    lifetime = as_dict(issue.get('lifetime'))
     priority = issue.get('priority')
     return {
         'id': str(issue['id']),
@@ -228,13 +214,13 @@ def _row_values(issue: dict[str, typing.Any]) -> dict[str, typing.Any]:
         'users': issue.get('userCount'),
         'first_seen': lifetime.get('firstSeen') or issue.get('firstSeen'),
         'last_seen': lifetime.get('lastSeen') or issue.get('lastSeen'),
-        'assignee': _dict(issue.get('assignedTo')).get('name'),
+        'assignee': as_dict(issue.get('assignedTo')).get('name'),
         'url': str(issue.get('permalink') or ''),
     }
 
 
 def _row(issue: dict[str, typing.Any]) -> ErrorRow:
-    stats = _list(_dict(issue.get('stats')).get('auto'))
+    stats = as_list(as_dict(issue.get('stats')).get('auto'))
     return ErrorRow(
         **_row_values(issue), trend=[int(point[1]) for point in stats]
     )
@@ -244,10 +230,10 @@ def _buckets(
     issue: dict[str, typing.Any], range_: ErrorRange
 ) -> list[ErrorTrendBucket]:
     """Sentry has 24h and 30d only; cut 7d and 14d from 30d."""
-    points = _list(
-        _dict(issue.get('stats')).get('24h' if range_ == '24h' else '30d')
+    points = as_list(
+        as_dict(issue.get('stats')).get('24h' if range_ == '24h' else '30d')
     )
-    since = time.time() - _DAYS[range_] * 86400
+    since = time.time() - ERROR_RANGES[range_].total_seconds()
     return [
         ErrorTrendBucket(
             time=datetime.datetime.fromtimestamp(ts, datetime.UTC),
@@ -259,13 +245,13 @@ def _buckets(
 
 
 def _release(value: object) -> str | None:
-    return _dict(value).get('version')
+    return as_dict(value).get('version')
 
 
 def _activity(item: dict[str, typing.Any]) -> ErrorActivity:
-    user = _dict(item.get('user'))
+    user = as_dict(item.get('user'))
     text = str(item.get('type') or '').replace('_', ' ')
-    note = _dict(item.get('data')).get('text')
+    note = as_dict(item.get('data')).get('text')
     return ErrorActivity(
         time=item['dateCreated'],
         text=f'{text}: {note}' if note else text,
@@ -275,13 +261,10 @@ def _activity(item: dict[str, typing.Any]) -> ErrorActivity:
 
 def _breakdowns(tags: list[typing.Any]) -> list[ErrorBreakdown]:
     result: list[ErrorBreakdown] = []
-    for tag in map(_dict, tags):
-        # The user tag holds personal data and breakdowns are public.
-        if tag.get('key') == 'user':
-            continue
+    for tag in map(as_dict, tags):
         values = [
             ErrorBreakdownValue(value=str(v['value']), count=v.get('count', 0))
-            for v in map(_dict, _list(tag.get('topValues')))
+            for v in map(as_dict, as_list(tag.get('topValues')))
             if v.get('value') and v.get('count')
         ]
         if values:
@@ -290,6 +273,7 @@ def _breakdowns(tags: list[typing.Any]) -> list[ErrorBreakdown]:
                     title=str(tag.get('name') or tag.get('key')),
                     total=tag.get('totalValues'),
                     values=values,
+                    private=tag.get('key') in _PRIVATE_TAGS,
                 )
             )
     return result
@@ -306,20 +290,20 @@ def _frame(frame: dict[str, typing.Any]) -> ErrorFrame:
         in_app=bool(frame.get('inApp')),
         source_lines=[
             (int(number), str(text or ''))
-            for number, text in _list(frame.get('context'))
+            for number, text in as_list(frame.get('context'))
         ],
         variables={
-            str(k): _str(v) for k, v in _dict(frame.get('vars')).items()
+            str(k): as_text(v) for k, v in as_dict(frame.get('vars')).items()
         },
     )
 
 
 def _exception(value: dict[str, typing.Any]) -> ErrorException:
-    frames = _list(_dict(value.get('stacktrace')).get('frames'))
+    frames = as_list(as_dict(value.get('stacktrace')).get('frames'))
     return ErrorException(
         type=str(value.get('type') or 'Error'),
         value=str(value.get('value') or ''),
-        frames=[_frame(_dict(f)) for f in reversed(frames)],
+        frames=[_frame(as_dict(f)) for f in reversed(frames)],
     )
 
 
@@ -330,7 +314,7 @@ def _breadcrumb(crumb: dict[str, typing.Any]) -> ErrorBreadcrumb:
         category=crumb.get('category') or crumb.get('type'),
         level=crumb.get('level'),
         message=str(crumb.get('message') or ''),
-        data=_str(data) if data else None,
+        data=as_text(data) if data else None,
     )
 
 
@@ -338,8 +322,8 @@ def _sections(
     event: dict[str, typing.Any], request: dict[str, typing.Any]
 ) -> list[ErrorSection]:
     contexts = {
-        name: {k: v for k, v in _dict(value).items() if k != 'type'}
-        for name, value in _dict(event.get('contexts')).items()
+        name: {k: v for k, v in as_dict(value).items() if k != 'type'}
+        for name, value in as_dict(event.get('contexts')).items()
     }
     runtime: dict[str, typing.Any] = {}
     for name in ('runtime', 'browser', 'os'):
@@ -347,13 +331,13 @@ def _sections(
         runtime[name] = ' '.join(
             str(context[k]) for k in ('name', 'version') if context.get(k)
         )
-    sdk = _dict(event.get('sdk'))
+    sdk = as_dict(event.get('sdk'))
     runtime['sdk'] = ' '.join(
         str(sdk[k]) for k in ('name', 'version') if sdk.get(k)
     )
     trace = contexts.pop('trace', {})
     sections = [
-        ('User', _dict(event.get('user')), True),
+        ('User', as_dict(event.get('user')), True),
         ('Request', request, True),
         ('Runtime', runtime, False),
         (
@@ -363,7 +347,7 @@ def _sections(
         ),
         # Every other context is application data, so it is private.
         *((name, values, True) for name, values in contexts.items()),
-        ('Extra', _dict(event.get('context')), True),
+        ('Extra', as_dict(event.get('context')), True),
     ]
     return [
         ErrorSection(title=title, fields=fields, private=private)
@@ -374,28 +358,31 @@ def _sections(
 
 def _event(event: dict[str, typing.Any]) -> ErrorEvent:
     entries = {
-        str(e.get('type')): _dict(e.get('data'))
-        for e in map(_dict, _list(event.get('entries')))
+        str(e.get('type')): as_dict(e.get('data'))
+        for e in map(as_dict, as_list(event.get('entries')))
     }
-    exceptions = _list(entries.get('exception', {}).get('values'))
-    crumbs = _list(entries.get('breadcrumbs', {}).get('values'))
+    exceptions = as_list(entries.get('exception', {}).get('values'))
+    crumbs = as_list(entries.get('breadcrumbs', {}).get('values'))
     missing = [
         str(e.get('message'))
-        for e in map(_dict, _list(event.get('errors')))
+        for e in map(as_dict, as_list(event.get('errors')))
         if str(e.get('type')).startswith(('js_', 'native_', 'proguard_'))
     ]
     return ErrorEvent(
         id=str(event.get('eventID') or event.get('id')),
         time=event.get('dateCreated') or event.get('dateReceived'),
-        exceptions=[_exception(_dict(v)) for v in reversed(exceptions)],
+        exceptions=[_exception(as_dict(v)) for v in reversed(exceptions)],
         sections=_sections(event, entries.get('request', {})),
         tags=[
-            ErrorField(name=str(t['key']), value=str(t['value']))
-            for t in map(_dict, _list(event.get('tags')))
-            # The user tag repeats the private user section.
-            if t.get('key') != 'user' and t.get('value') is not None
+            ErrorField(
+                name=str(t['key']),
+                value=str(t['value']),
+                private=t['key'] in _PRIVATE_TAGS,
+            )
+            for t in map(as_dict, as_list(event.get('tags')))
+            if t.get('value') is not None
         ],
-        breadcrumbs=[_breadcrumb(_dict(c)) for c in crumbs],
+        breadcrumbs=[_breadcrumb(as_dict(c)) for c in crumbs],
         missing_symbols='; '.join(dict.fromkeys(missing)) or None,
     )
 
@@ -417,8 +404,8 @@ async def _issue(
     params: dict[str, str | list[str]] = {'collapse': collapse}
     if environment := _environment(ctx, ctx.environment):
         params['environment'] = environment
-    issue = _dict(_payload(await _get(s, f'/issues/{error_id}/', params)))
-    if _dict(issue.get('project')).get('slug') != slug:
+    issue = as_dict(_payload(await _get(s, f'/issues/{error_id}/', params)))
+    if as_dict(issue.get('project')).get('slug') != slug:
         raise PluginResourceNotFound(
             f'Issue {error_id} is not in Sentry project {slug!r}'
         )
@@ -458,8 +445,8 @@ class SentryErrors(ErrorsCapability):
         return ErrorList(
             errors=[
                 _row(i)
-                for i in map(_dict, _list(_payload(response)))
-                if _dict(i.get('project')).get('slug') == slug
+                for i in map(as_dict, as_list(_payload(response)))
+                if as_dict(i.get('project')).get('slug') == slug
             ],
             total=int(hits) if hits.isdigit() else None,
             truncated=_next_cursor(response) is not None,
@@ -472,6 +459,8 @@ class SentryErrors(ErrorsCapability):
         query: ErrorQuery,
         *,
         concurrency: int = 4,
+        call_timeout: float | None = None,
+        on_result: ErrorResultCallback | None = None,
     ) -> dict[str, ErrorList | Exception]:
         results: dict[str, ErrorList | Exception] = {}
         groups: dict[str | None, list[tuple[PluginContext, str]]] = {}
@@ -487,9 +476,13 @@ class SentryErrors(ErrorsCapability):
             for start in range(0, len(members), _BULK_PROJECTS):
                 chunk = members[start : start + _BULK_PROJECTS]
                 try:
-                    results |= await self._list_chunk(
+                    found = await self._list_chunk(
                         chunk, credentials, query, environment
                     )
+                    results |= found
+                    if on_result:
+                        for project_id, result in found.items():
+                            await on_result(project_id, result)
                 except _Forbidden:
                     # One stale link fails the whole call; ask one by one.
                     results |= await super().list_errors_bulk(
@@ -497,6 +490,8 @@ class SentryErrors(ErrorsCapability):
                         credentials,
                         query,
                         concurrency=concurrency,
+                        call_timeout=call_timeout,
+                        on_result=on_result,
                     )
                 except Exception as exc:  # noqa: BLE001
                     results |= {ctx.project_id: exc for ctx, _ in chunk}
@@ -524,7 +519,7 @@ class SentryErrors(ErrorsCapability):
                 if environment:
                     break
                 raise
-            issues += [_dict(i) for i in _list(_payload(response))]
+            issues += [as_dict(i) for i in as_list(_payload(response))]
             cursor = _next_cursor(response)
             if not cursor:
                 break
@@ -533,7 +528,7 @@ class SentryErrors(ErrorsCapability):
             rows = [
                 _row(i)
                 for i in issues
-                if _dict(i.get('project')).get('slug') == slug
+                if as_dict(i.get('project')).get('slug') == slug
             ]
             truncated = cursor is not None or len(rows) > query.limit
             results[ctx.project_id] = ErrorList(
@@ -566,15 +561,14 @@ class SentryErrors(ErrorsCapability):
             **values,
             trend=[b.count for b in buckets],
             buckets=buckets,
-            message=_dict(issue.get('metadata')).get('value'),
+            message=as_dict(issue.get('metadata')).get('value'),
             level=issue.get('level'),
             handled=None if unhandled is None else not unhandled,
             first_release=_release(issue.get('firstRelease')),
             latest_release=_release(issue.get('lastRelease')),
-            breakdowns=_breakdowns(_list(tags)),
-            analysis_url=values['url'] or None,
+            breakdowns=_breakdowns(as_list(tags)),
             activity=[
-                _activity(_dict(a)) for a in _list(issue.get('activity'))
+                _activity(as_dict(a)) for a in as_list(issue.get('activity'))
             ],
             notes=['Sentry counts the affected users over all time.'],
         )
@@ -597,7 +591,7 @@ class SentryErrors(ErrorsCapability):
         response = await _get(
             s, f'/issues/{error_id}/events/{selector}/', params
         )
-        return _event(_dict(_payload(response)))
+        return _event(as_dict(_payload(response)))
 
     async def list_provider_projects(
         self,
@@ -612,7 +606,7 @@ class SentryErrors(ErrorsCapability):
             projects += [
                 # The EXISTS_IN identifier is the slug, not the id.
                 ProviderProject(id=str(p['slug']), name=str(p['name']))
-                for p in map(_dict, _list(_payload(response)))
+                for p in map(as_dict, as_list(_payload(response)))
             ]
             cursor = _next_cursor(response)
             if not cursor:

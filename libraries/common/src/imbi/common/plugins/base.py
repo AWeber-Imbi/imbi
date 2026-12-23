@@ -875,6 +875,13 @@ ErrorStatus = typing.Literal['unresolved', 'resolved', 'muted']
 ErrorSeverity = typing.Literal['low', 'medium', 'high', 'critical']
 ErrorRange = typing.Literal['24h', '7d', '14d', '30d']
 ErrorSort = typing.Literal['last_seen', 'first_seen', 'events', 'users']
+ErrorDirection = typing.Literal['asc', 'desc']
+ERROR_RANGES: dict[ErrorRange, datetime.timedelta] = {
+    '24h': datetime.timedelta(hours=24),
+    '7d': datetime.timedelta(days=7),
+    '14d': datetime.timedelta(days=14),
+    '30d': datetime.timedelta(days=30),
+}
 
 
 class ErrorQuery(pydantic.BaseModel):
@@ -887,6 +894,8 @@ class ErrorQuery(pydantic.BaseModel):
     environment: str | None = None
     text: str | None = None
     sort: ErrorSort = 'last_seen'
+    #: A provider that cannot sort ascending ignores this.
+    direction: ErrorDirection = 'desc'
     limit: int = 100
 
 
@@ -938,6 +947,9 @@ class ErrorBreakdown(pydantic.BaseModel):
     #: Events that the counts are a share of.
     total: int | None = None
     values: list[ErrorBreakdownValue]
+    #: Can hold personal data or secrets. The host removes a private
+    #: breakdown without permission.
+    private: bool = False
 
 
 class ErrorSummary(pydantic.BaseModel):
@@ -952,7 +964,6 @@ class ErrorSummary(pydantic.BaseModel):
 class ErrorLink(pydantic.BaseModel):
     title: str
     url: str
-    state: str | None = None
 
 
 class ErrorActivity(pydantic.BaseModel):
@@ -969,12 +980,11 @@ class ErrorDetail(ErrorRow):
     handled: bool | None = None
     latest_release: str | None = None
     commit: str | None = None
+    #: The host sets it from the links of the project.
     repository_url: str | None = None
     buckets: list[ErrorTrendBucket] = []
     breakdowns: list[ErrorBreakdown] = []
     summary: ErrorSummary | None = None
-    #: Where a person can start or read the provider's own analysis.
-    analysis_url: str | None = None
     linked_issues: list[ErrorLink] = []
     activity: list[ErrorActivity] = []
     #: Facts that the reader needs to interpret the numbers.
@@ -1003,6 +1013,8 @@ class ErrorException(pydantic.BaseModel):
 class ErrorField(pydantic.BaseModel):
     name: str
     value: str
+    #: The host removes a private event tag without permission.
+    private: bool = False
 
 
 class ErrorSection(pydantic.BaseModel):
@@ -2607,6 +2619,11 @@ class IncidentsCapability(CapabilityHandler):
     ) -> IncidentResult: ...
 
 
+ErrorResultCallback = collections.abc.Callable[
+    [str, ErrorList | Exception], collections.abc.Awaitable[None]
+]
+
+
 class ErrorsCapability(CapabilityHandler):
     """Live-query an error tracking system (Sentry, PostHog) for the
     errors of a project. There is no local store and no write.
@@ -2632,21 +2649,32 @@ class ErrorsCapability(CapabilityHandler):
         query: ErrorQuery,
         *,
         concurrency: int = 4,
+        call_timeout: float | None = None,
+        on_result: ErrorResultCallback | None = None,
     ) -> dict[str, ErrorList | Exception]:
         """List the errors of many projects, keyed by project id.
 
-        A project that fails gets its exception as the value, so that
-        the others still return. Override this when the provider can
-        answer for many projects in one call.
+        A project that fails or takes more than ``call_timeout``
+        seconds gets its exception as the value, so that the others
+        still return. ``on_result`` gets each result as it arrives, so
+        that the host keeps it when a later one is too slow. Override
+        this when the provider can answer for many projects in one call.
         """
         limit = asyncio.Semaphore(concurrency)
 
         async def one(ctx: PluginContext) -> ErrorList | Exception:
             async with limit:
+                result: ErrorList | Exception
                 try:
-                    return await self.list_errors(ctx, credentials, query)
+                    result = await asyncio.wait_for(
+                        self.list_errors(ctx, credentials, query),
+                        call_timeout,
+                    )
                 except Exception as exc:  # noqa: BLE001
-                    return exc
+                    result = exc
+            if on_result:
+                await on_result(ctx.project_id, result)
+            return result
 
         results = await asyncio.gather(*(one(ctx) for ctx in contexts))
         return {

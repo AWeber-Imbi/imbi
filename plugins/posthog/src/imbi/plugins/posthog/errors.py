@@ -11,8 +11,9 @@ return the errors of other Imbi projects.
 """
 
 import asyncio
+import collections.abc
+import contextlib
 import datetime
-import json
 import time
 import typing
 import urllib.parse
@@ -21,6 +22,7 @@ import uuid
 import httpx
 
 from imbi.common.plugins import base
+from imbi.common.plugins.coerce import as_dict, as_list, as_text
 from imbi.common.plugins.errors import (
     PluginAuthenticationFailed,
     PluginCredentialsMissing,
@@ -37,12 +39,6 @@ _TIMEOUT_SECONDS = 10.0
 #: The maximum page size of the ``issues`` query.
 _MAX_ISSUES = 100
 
-_RANGES = {
-    '24h': datetime.timedelta(hours=24),
-    '7d': datetime.timedelta(days=7),
-    '14d': datetime.timedelta(days=14),
-    '30d': datetime.timedelta(days=30),
-}
 _BUCKETS = {'24h': 24, '7d': 7, '14d': 14, '30d': 30}
 _ORDER_BY = {
     'last_seen': 'last_seen',
@@ -73,9 +69,6 @@ _INCLUDE = [
     'correlation',
     'diagnostics',
 ]
-#: Breakdown dimensions that are safe to show. ``path`` and ``url`` are
-#: left out: a URL can hold private data and a breakdown has no
-#: ``private`` flag that the host could act on.
 _BREAKDOWNS = {
     'screen': 'Screen',
     'browser': 'Browser',
@@ -83,7 +76,11 @@ _BREAKDOWNS = {
     'library': 'Library',
     'library_version': 'Library version',
     'app_version': 'App version',
+    'path': 'Path',
+    'url': 'URL',
 }
+#: A URL can hold personal data or secrets.
+_PRIVATE_BREAKDOWNS = ('path', 'url')
 _TAGS = [
     '$exception_level',
     '$lib',
@@ -104,22 +101,12 @@ _SHARED_NOTE = (
 type _Record = dict[str, typing.Any]
 
 
-def _record(value: object) -> _Record:
-    return typing.cast('_Record', value) if isinstance(value, dict) else {}
-
-
 def _records(value: object) -> list[_Record]:
-    if not isinstance(value, list):
-        return []
-    return [_record(item) for item in typing.cast('list[object]', value)]
-
-
-def _text(value: object) -> str:
-    return value if isinstance(value, str) else json.dumps(value)
+    return [as_dict(item) for item in as_list(value)]
 
 
 def _optional(value: object) -> str | None:
-    return None if value is None or value == '' else _text(value)
+    return None if value is None or value == '' else as_text(value)
 
 
 def _count(value: object) -> int:
@@ -137,7 +124,7 @@ def filter_group(ctx: base.PluginContext) -> list[_Record]:
     filter needs a value that the context does not have.
     """
     configured = ctx.capability_options.get('filters')
-    filters = DEFAULT_FILTERS if configured is None else _record(configured)
+    filters = DEFAULT_FILTERS if configured is None else as_dict(configured)
     values = {
         '{project_name}': ctx.project_name,
         '{project_slug}': ctx.project_slug,
@@ -171,7 +158,7 @@ def _environment_projects(ctx: base.PluginContext) -> dict[str, str]:
     """Return the ``Imbi environment -> PostHog project id`` map."""
     mapping = {
         str(env): str(project).strip()
-        for env, project in _record(
+        for env, project in as_dict(
             ctx.capability_options.get('environment_projects')
         ).items()
     }
@@ -218,7 +205,7 @@ def _date_range(
     range_: base.ErrorRange, now: datetime.datetime
 ) -> dict[str, str]:
     return {
-        'date_from': (now - _RANGES[range_]).isoformat(),
+        'date_from': (now - base.ERROR_RANGES[range_]).isoformat(),
         'date_to': now.isoformat(),
     }
 
@@ -266,7 +253,7 @@ async def _query(
             f'PostHog rejected the query: {response.text}'
         )
     response.raise_for_status()
-    return _record(response.json())
+    return as_dict(response.json())
 
 
 def _row_fields(issue: _Record) -> _Record:
@@ -284,7 +271,7 @@ def _row_fields(issue: _Record) -> _Record:
 def _list_row(
     ctx: base.PluginContext, project: str, environment: str, issue: _Record
 ) -> base.ErrorRow:
-    totals = _record(issue.get('aggregations'))
+    totals = as_dict(issue.get('aggregations'))
     return base.ErrorRow(
         **_row_fields(issue),
         location=_optional(issue.get('source')),
@@ -322,24 +309,24 @@ def _detail(
     range_: base.ErrorRange,
     now: datetime.datetime,
 ) -> base.ErrorDetail:
-    impact = _record(issue.get('impact'))
-    latest = _record(issue.get('latest_release'))
-    breakdown = _record(issue.get('breakdown'))
-    summary = _record(issue.get('summary'))
+    impact = as_dict(issue.get('impact'))
+    latest = as_dict(issue.get('latest_release'))
+    breakdown = as_dict(issue.get('breakdown'))
+    summary = as_dict(issue.get('summary'))
     sparkline = typing.cast('list[object]', issue.get('sparkline') or [])
     trend = [_count(value) for value in sparkline]
-    step = _RANGES[range_] / _BUCKETS[range_]
-    top_values = _record(breakdown.get('top_values'))
+    step = base.ERROR_RANGES[range_] / _BUCKETS[range_]
+    top_values = as_dict(breakdown.get('top_values'))
     url = _issue_url(ctx, project, str(issue['id']))
     return base.ErrorDetail(
         **_row_fields(issue),
-        location=_location(_record(issue.get('top_in_app_frame'))),
+        location=_location(as_dict(issue.get('top_in_app_frame'))),
         environment=ctx.environment,
         events=_count(impact.get('occurrences')),
         users=_optional_count(impact.get('users')),
         sessions=_optional_count(impact.get('sessions')),
         first_release=_optional(
-            _record(issue.get('first_release')).get('version')
+            as_dict(issue.get('first_release')).get('version')
         ),
         trend=trend,
         url=url,
@@ -348,13 +335,15 @@ def _detail(
         commit=_optional(latest.get('commit_id')),
         buckets=[
             base.ErrorTrendBucket(
-                time=now - _RANGES[range_] + step * index, count=count
+                time=now - base.ERROR_RANGES[range_] + step * index,
+                count=count,
             )
             for index, count in enumerate(trend)
         ],
         breakdowns=[
             base.ErrorBreakdown(
                 title=title,
+                private=name in _PRIVATE_BREAKDOWNS,
                 total=_optional_count(breakdown.get('occurrences')),
                 values=[
                     base.ErrorBreakdownValue(
@@ -375,7 +364,6 @@ def _detail(
         )
         if summary
         else None,
-        analysis_url=url,
         linked_issues=[
             base.ErrorLink(
                 title=link.get('title') or link['external_url'],
@@ -389,10 +377,10 @@ def _detail(
 
 
 def _frame(frame: _Record) -> base.ErrorFrame:
-    context = _record(frame.get('context'))
+    context = as_dict(frame.get('context'))
     lines = [
         *_records(context.get('before')),
-        _record(context.get('line')),
+        as_dict(context.get('line')),
         *_records(context.get('after')),
     ]
     return base.ErrorFrame(
@@ -409,17 +397,17 @@ def _frame(frame: _Record) -> base.ErrorFrame:
             if 'number' in line
         ],
         variables={
-            str(name): _text(value)
-            for name, value in _record(frame.get('code_variables')).items()
+            str(name): as_text(value)
+            for name, value in as_dict(frame.get('code_variables')).items()
         },
     )
 
 
 def _exception(exception: _Record) -> base.ErrorException:
-    frames = _records(_record(exception.get('stacktrace')).get('frames'))
+    frames = _records(as_dict(exception.get('stacktrace')).get('frames'))
     return base.ErrorException(
         type=str(exception.get('type') or 'Error'),
-        value=_text(exception.get('value') or ''),
+        value=as_text(exception.get('value') or ''),
         # PostHog orders frames from the outermost call to the raise.
         frames=[_frame(frame) for frame in reversed(frames)],
     )
@@ -436,9 +424,9 @@ def _fields(properties: _Record, names: list[str]) -> list[base.ErrorField]:
 def _event(
     ctx: base.PluginContext, project: str, event: _Record
 ) -> base.ErrorEvent:
-    properties = _record(event.get('properties'))
-    release = _record(properties.get('$exception_release'))
-    git = _record(_record(release.get('metadata')).get('git'))
+    properties = as_dict(event.get('properties'))
+    release = as_dict(properties.get('$exception_release'))
+    git = as_dict(as_dict(release.get('metadata')).get('git'))
     sections = [
         base.ErrorSection(title=title, fields=fields, private=private)
         for title, fields, private in (
@@ -489,7 +477,7 @@ def _event(
         if session
         else [],
         missing_symbols=_optional(
-            '; '.join(map(_text, typing.cast('list[object]', errors)))
+            '; '.join(map(as_text, typing.cast('list[object]', errors)))
             if isinstance(errors, list)
             else errors
         ),
@@ -502,6 +490,46 @@ class PostHogErrors(base.ErrorsCapability):
     ``list_provider_projects`` keeps the empty default: an Imbi project
     does not link to one PostHog project.
     """
+
+    #: The HTTP client of a running bulk call.
+    _shared: httpx.AsyncClient | None = None
+
+    @contextlib.asynccontextmanager
+    async def _session(
+        self, ctx: base.PluginContext, credentials: dict[str, str]
+    ) -> collections.abc.AsyncGenerator[httpx.AsyncClient]:
+        if self._shared:
+            yield self._shared
+            return
+        async with _client(ctx, credentials) as client:
+            yield client
+
+    async def list_errors_bulk(
+        self,
+        contexts: list[base.PluginContext],
+        credentials: dict[str, str],
+        query: base.ErrorQuery,
+        *,
+        concurrency: int = 4,
+        call_timeout: float | None = None,
+        on_result: base.ErrorResultCallback | None = None,
+    ) -> dict[str, base.ErrorList | Exception]:
+        if not contexts:
+            return {}
+        # One integration, so one host and key for every project.
+        async with _client(contexts[0], credentials) as client:
+            self._shared = client
+            try:
+                return await super().list_errors_bulk(
+                    contexts,
+                    credentials,
+                    query,
+                    concurrency=concurrency,
+                    call_timeout=call_timeout,
+                    on_result=on_result,
+                )
+            finally:
+                self._shared = None
 
     async def list_errors(
         self,
@@ -521,14 +549,14 @@ class PostHogErrors(base.ErrorsCapability):
             ),
             'status': _QUERY_STATUS[query.status],
             'orderBy': _ORDER_BY[query.sort],
-            'orderDirection': 'DESC',
+            'orderDirection': query.direction.upper(),
             'limit': max(1, min(query.limit, _MAX_ISSUES)),
             'volumeResolution': _BUCKETS[query.range],
             'filterGroup': filters,
         }
         if query.text:
             body['searchQuery'] = query.text[:500]
-        async with _client(ctx, credentials) as client:
+        async with self._session(ctx, credentials) as client:
             pages = await asyncio.gather(
                 *(
                     _query(client, project, 'issues', body)
@@ -542,7 +570,10 @@ class PostHogErrors(base.ErrorsCapability):
             )
             for issue in _records(page.get('results'))
         ]
-        rows.sort(key=lambda row: _sort_key(query.sort, row), reverse=True)
+        rows.sort(
+            key=lambda row: _sort_key(query.sort, row),
+            reverse=query.direction == 'desc',
+        )
         return base.ErrorList(
             errors=rows,
             truncated=any(page.get('hasMore') for page in pages),

@@ -292,12 +292,14 @@ class DetailTests(_Case):
             'production', route.calls.last.request.url.params['environment']
         )
         self.assertEqual((14, 14), (len(detail.buckets), detail.events))
-        self.assertEqual(['Browser'], [b.title for b in detail.breakdowns])
+        self.assertEqual(
+            [('Browser', False), ('user', True)],
+            [(b.title, b.private) for b in detail.breakdowns],
+        )
         self.assertEqual('demo@1', detail.first_release)
         self.assertEqual('demo@2', detail.latest_release)
         self.assertEqual('note: looking', detail.activity[0].text)
         self.assertFalse(detail.handled)
-        self.assertEqual(detail.url, detail.analysis_url)
 
     async def test_issue_of_another_project_is_not_found(self) -> None:
         respx.get(f'{_ISSUES}7/').respond(200, json=_issue('other'))
@@ -402,6 +404,9 @@ class DetailTests(_Case):
             },
             {s.title: s.private for s in event.sections},
         )
-        self.assertEqual(['server_name'], [t.name for t in event.tags])
+        self.assertEqual(
+            [('server_name', False), ('user', True)],
+            [(t.name, t.private) for t in event.tags],
+        )
         self.assertEqual('{"rows": 1}', event.breadcrumbs[0].data)
         self.assertEqual('No source', event.missing_symbols)

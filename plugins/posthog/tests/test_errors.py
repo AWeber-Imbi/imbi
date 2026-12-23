@@ -4,6 +4,7 @@ import json
 import time
 import typing
 import unittest
+from unittest import mock
 
 import httpx
 import respx
@@ -155,6 +156,32 @@ class ErrorsTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(1, len(self.router.calls))
 
+    async def test_bulk_ascending(self) -> None:
+        first = self.router.post(url('1', 'issues')).respond(
+            json={'results': [issue('2026-01-02T00:00:00Z')]}
+        )
+        self.router.post(url('2', 'issues')).respond(
+            json={'results': [issue('2026-01-01T00:00:00Z')]}
+        )
+        arrived = mock.AsyncMock()
+        results = await self.capability.list_errors_bulk(
+            [context()],
+            CREDENTIALS,
+            base.ErrorQuery(direction='asc'),
+            call_timeout=10,
+            on_result=arrived,
+        )
+        (result,) = results.values()
+        assert isinstance(result, base.ErrorList)
+        self.assertEqual(
+            ['production', 'staging'],
+            sorted(r.environment or '' for r in result.errors),
+        )
+        seen = [r.last_seen for r in result.errors if r.last_seen]
+        self.assertEqual(sorted(seen), seen)
+        self.assertEqual('ASC', body(first)['orderDirection'])
+        arrived.assert_awaited_once_with(context().project_id, result)
+
     async def test_unmapped_sends_nothing(self) -> None:
         for ctx, query in (
             (context(capability_options={}), base.ErrorQuery()),
@@ -261,7 +288,10 @@ class ErrorsTestCase(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.assertEqual([1, 2], [b.count for b in result.buckets])
-        self.assertEqual(['Browser'], [b.title for b in result.breakdowns])
+        self.assertEqual(
+            [('Browser', False), ('URL', True)],
+            [(b.title, b.private) for b in result.breakdowns],
+        )
         self.assertEqual('https://i', result.linked_issues[0].url)
         assert result.summary is not None
         self.assertEqual('look', result.summary.next_step)
