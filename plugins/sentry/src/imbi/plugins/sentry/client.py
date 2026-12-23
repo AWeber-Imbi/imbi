@@ -5,6 +5,7 @@ import importlib.metadata
 import re
 import typing
 import urllib.parse
+from collections import abc
 
 import httpx
 
@@ -37,6 +38,10 @@ class Settings(typing.NamedTuple):
     base_url: str
     organization: str
     auth_token: str
+
+    @property
+    def organization_path(self) -> str:
+        return _q(self.organization)
 
 
 def settings(ctx: PluginContext, credentials: dict[str, str]) -> Settings:
@@ -129,7 +134,7 @@ async def _request(
     method: str,
     path: str,
     *,
-    params: dict[str, str] | None = None,
+    params: abc.Mapping[str, str | list[str]] | None = None,
     json: dict[str, typing.Any] | None = None,
 ) -> httpx.Response:
     headers = {
