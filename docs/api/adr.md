@@ -696,6 +696,22 @@ Gives a ticket an id that tells which initiative or team it is from, such as `CS
 
 ---
 
+#### [ADR 0042: Deployment Verification](adr/0042-deployment-verification.md)
+
+*Date: 2026-12-23 | Status: Proposed*
+
+Shows whether the CI that a deployment starts, such as acceptance tests, is still running, passed, or failed, and gates a promote on it.
+
+**Key Decisions:**
+
+- A deployment's verification is the CI that starts on GitHub's `deployment_status` event when it succeeds; Imbi finds it from the code host and needs no configuration
+- States are `none`, `pending`, `pass`, `warn`, `fail`, and `unknown`; `none` shows nothing and `unknown` is not a failure
+- A run belongs to the deployment of its commit whose `success` status is the latest one before the run started, so each environment's runs stay apart
+- The CI status gets `pending` in place of `unknown` while check runs are not complete
+- A promote off a `fail` or `pending` source needs a person to acknowledge it; an agent waits on `pending` and stops on `fail`
+
+---
+
 ## ADR Format
 
 Our ADRs follow this structure:
