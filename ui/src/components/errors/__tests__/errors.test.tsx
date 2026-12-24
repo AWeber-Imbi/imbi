@@ -362,7 +362,8 @@ describe('ErrorDetailPage', () => {
     expect(frame).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(frame)
     await waitFor(() => expect(window.location.search).toContain('open=none'))
-    expect(frame).toHaveAttribute('aria-expanded', 'false')
+    // The URL changes before React renders it.
+    await waitFor(() => expect(frame).toHaveAttribute('aria-expanded', 'false'))
   })
 
   it('sorts and searches the breadcrumbs from the URL', async () => {
@@ -375,7 +376,10 @@ describe('ErrorDetailPage', () => {
       { target: { value: '404' } },
     )
     await waitFor(() => expect(window.location.search).toContain('bcq=404'))
-    expect(within(table).queryByText('SELECT')).not.toBeInTheDocument()
+    // The URL changes before React renders it.
+    await waitFor(() =>
+      expect(within(table).queryByText('SELECT')).not.toBeInTheDocument(),
+    )
   })
 
   it('says that private data is hidden', async () => {
