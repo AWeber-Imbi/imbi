@@ -196,7 +196,7 @@ describe('ProjectErrorsTab', () => {
 
   it.each([
     ['not_mapped', 'Ingest is not linked to a Sentry project'],
-    ['credentials', 'Sentry rejected the credentials'],
+    ['credentials', 'Imbi cannot sign in to Sentry'],
     ['timeout', 'Sentry did not answer'],
   ])('shows the %s state', async (code, text) => {
     vi.mocked(errorsApi.listProjectErrors).mockRejectedValue(apiError(code))

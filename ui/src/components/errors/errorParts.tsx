@@ -326,9 +326,10 @@ function errorText(
 ): [string, string] {
   switch (code) {
     case 'credentials':
+      // The message tells a missing key from a rejected one.
       return [
-        `${provider} rejected the credentials`,
-        `The token of the ${provider} integration is missing, expired or was revoked.`,
+        `Imbi cannot sign in to ${provider}`,
+        extractApiErrorDetail(error, 'The provider rejected the credentials'),
       ]
     case 'not_found':
       return [`${provider} does not have this error`, 'It can be deleted.']
