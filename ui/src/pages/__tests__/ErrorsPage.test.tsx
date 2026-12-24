@@ -124,4 +124,24 @@ describe('ErrorsPage', () => {
     expect(window.location.search).toContain('unconnected=1')
     expect(screen.getAllByText('Not connected')).toHaveLength(4)
   })
+
+  it('counts the failed projects instead of naming them all', async () => {
+    vi.mocked(errorsApi.listOrgErrors).mockResolvedValue({
+      failed: Array.from({ length: 6 }, (_, i) => ({
+        name: `p${i}`,
+        project_id: `p${i}`,
+        reason: 'credentials',
+        source: 'sentry',
+      })),
+      projects: [],
+      rows: [],
+      source: 'sentry',
+      sources: [{ name: 'Sentry', provider: 'sentry', slug: 'sentry' }],
+      unconnected: [],
+    })
+    render(<ErrorsPage />)
+    await screen.findByText(/The API key is missing or rejected: 6 projects\./)
+    // No answer, so no count of zero.
+    expect(screen.getAllByText('—')).toHaveLength(4)
+  })
 })

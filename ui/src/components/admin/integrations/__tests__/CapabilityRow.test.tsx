@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import * as endpoints from '@/api/endpoints'
 import { fireEvent, render, screen } from '@/test/utils'
 
 import { CapabilityRow } from '../CapabilityRow'
+
+vi.mock('@/api/endpoints', () => ({ listEnvironments: vi.fn() }))
+vi.mock('@/contexts/OrganizationContext', () => ({
+  useOrganization: () => ({ selectedOrganization: { slug: 'org' } }),
+}))
 
 const baseProps = {
   assignedTypeSlugs: [],
@@ -137,5 +143,79 @@ describe('CapabilityRow project-type assignment', () => {
     fireEvent.click(screen.getByRole('button', { name: /edit/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Consumer' }))
     expect(onAssignmentChange).toHaveBeenCalledWith(['api', 'consumer'])
+  })
+})
+
+describe('CapabilityRow mapping option', () => {
+  it('saves a mapping option as an object', () => {
+    const onOptionChange = vi.fn()
+    render(
+      <CapabilityRow
+        {...baseProps}
+        onOptionChange={onOptionChange}
+        options={[
+          {
+            label: 'Environment projects',
+            name: 'environment_projects',
+            type: 'mapping',
+          },
+        ]}
+      />,
+    )
+    fireEvent.change(screen.getByPlaceholderText('Key'), {
+      target: { value: 'production' },
+    })
+    fireEvent.change(screen.getByPlaceholderText('Value'), {
+      target: { value: '12345' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add key value pair' }))
+    expect(onOptionChange).toHaveBeenCalledWith('environment_projects', {
+      production: '12345',
+    })
+  })
+
+  it('offers the environments as the keys', async () => {
+    vi.mocked(endpoints.listEnvironments).mockResolvedValue([
+      { name: 'Production', slug: 'production' },
+    ] as Awaited<ReturnType<typeof endpoints.listEnvironments>>)
+    render(
+      <CapabilityRow
+        {...baseProps}
+        options={[
+          {
+            key_choices: 'environments',
+            label: 'Environment projects',
+            name: 'environment_projects',
+            required: false,
+            type: 'mapping',
+          },
+        ]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('combobox', { name: 'Environment' }))
+    expect(
+      await screen.findByRole('option', { name: 'Production' }),
+    ).toBeInTheDocument()
+  })
+
+  it('offers a retry when the environments do not load', async () => {
+    vi.mocked(endpoints.listEnvironments).mockRejectedValue(new Error('boom'))
+    render(
+      <CapabilityRow
+        {...baseProps}
+        options={[
+          {
+            key_choices: 'environments',
+            label: 'Environment projects',
+            name: 'environment_projects',
+            required: false,
+            type: 'mapping',
+          },
+        ]}
+      />,
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Retry' }, { timeout: 5000 }),
+    ).toBeInTheDocument()
   })
 })

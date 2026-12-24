@@ -9,11 +9,21 @@ import { useState } from 'react'
 
 import { Plus, Trash2 } from 'lucide-react'
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+
 import { Button } from './button'
 import { Input } from './input'
 
 interface KeyValueEditorProps {
   disabled?: boolean
+  /** The keys to choose from, in place of free text. */
+  keyOptions?: { label: string; value: string }[]
   keyPlaceholder?: string
   onChange: (value: Record<string, number | string>) => void
   value: Record<string, number | string>
@@ -22,6 +32,7 @@ interface KeyValueEditorProps {
 
 export function KeyValueEditor({
   disabled = false,
+  keyOptions,
   keyPlaceholder = 'Key',
   onChange,
   value,
@@ -75,14 +86,33 @@ export function KeyValueEditor({
       ))}
 
       <div className="flex items-center gap-2">
-        <Input
-          className="flex-1"
-          disabled={disabled}
-          onChange={(e) => setNewKey(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={keyPlaceholder}
-          value={newKey}
-        />
+        {keyOptions ? (
+          <Select disabled={disabled} onValueChange={setNewKey} value={newKey}>
+            <SelectTrigger aria-label={keyPlaceholder} className="flex-1">
+              <SelectValue placeholder={keyPlaceholder} />
+            </SelectTrigger>
+            <SelectContent>
+              {keyOptions
+                .filter(
+                  (o) => !Object.prototype.hasOwnProperty.call(value, o.value),
+                )
+                .map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+        ) : (
+          <Input
+            className="flex-1"
+            disabled={disabled}
+            onChange={(e) => setNewKey(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={keyPlaceholder}
+            value={newKey}
+          />
+        )}
         <Input
           className="flex-1"
           disabled={disabled}

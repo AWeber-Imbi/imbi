@@ -196,12 +196,23 @@ describe('ProjectErrorsTab', () => {
 
   it.each([
     ['not_mapped', 'Ingest is not linked to a Sentry project'],
-    ['credentials', 'Sentry rejected the credentials'],
+    ['credentials', 'Imbi cannot sign in to Sentry'],
     ['timeout', 'Sentry did not answer'],
   ])('shows the %s state', async (code, text) => {
     vi.mocked(errorsApi.listProjectErrors).mockRejectedValue(apiError(code))
     render(tab())
     await screen.findByText(text)
+  })
+
+  it.each([
+    'The integration has no API key for this provider',
+    'The provider rejected the credentials',
+  ])('shows the credentials message: %s', async (message) => {
+    vi.mocked(errorsApi.listProjectErrors).mockRejectedValue(
+      apiError('credentials', { message }),
+    )
+    render(tab())
+    await screen.findByText(message)
   })
 
   it('links an unmapped project with the picker', async () => {

@@ -368,6 +368,13 @@ function ErrorRows({
   )
 }
 
+const FAILURE: Record<string, string> = {
+  credentials: 'The API key is missing or rejected',
+  not_mapped: 'Not set up',
+  rate_limited: 'Rate limit used up',
+  timeout: 'Timed out',
+}
+
 /** "3 of 5 PostHog projects answered", for each source with failures. */
 function FailedBanners({
   failed,
@@ -384,7 +391,6 @@ function FailedBanners({
     const lost = failed.filter((f) => f.source === s.slug)
     if (lost.length === 0) return null
     const answered = projects.filter((p) => p.counts?.[s.slug]).length
-    const names = LIST.format(lost.map((f) => f.name))
     return (
       <Banner key={s.slug}>
         <span>
@@ -392,11 +398,7 @@ function FailedBanners({
             {answered} of {answered + lost.length} {providerName(s.provider)}{' '}
             projects answered.
           </strong>{' '}
-          {names}{' '}
-          {lost.every((f) => f.reason === 'timeout')
-            ? 'timed out'
-            : 'did not answer'}
-          . Totals leave them out.
+          {failureSummary(lost)} Totals leave them out.
         </span>
         <Button
           className="ml-auto"
@@ -412,6 +414,21 @@ function FailedBanners({
       </Banner>
     )
   })
+}
+
+/** One sentence for each reason. A long list of names becomes a count. */
+function failureSummary(lost: FailedProject[]): string {
+  const byReason = new Map<string, string[]>()
+  for (const f of lost) {
+    const reason = FAILURE[f.reason] ?? 'No answer'
+    byReason.set(reason, [...(byReason.get(reason) ?? []), f.name])
+  }
+  return [...byReason]
+    .map(
+      ([reason, names]) =>
+        `${reason}: ${names.length > 5 ? `${names.length} projects` : LIST.format(names)}.`,
+    )
+    .join(' ')
 }
 
 /** "1 new, 2 regressed" for each project that has such a row. */
@@ -618,6 +635,10 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
       : e.substatus === 'new' || e.substatus === 'regressed',
   ).length
   const failed = data?.failed ?? []
+  // With no answer at all, a zero would read as "no errors".
+  const unknown =
+    connected.length === 0 && failed.some((f) => f.source === slug)
+  const count = (n: number) => (unknown ? '—' : formatCount(n))
   // A lower bound shows a "+".
   const more = connected.some((p) => p.counts?.[slug]?.errors_partial)
     ? '+'
@@ -629,7 +650,7 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
         <StatCard
           label={`${status === 'all' ? 'All' : status} errors, ${provider}`}
           loading={!data}
-          value={formatCount(total) + more}
+          value={count(total) + more}
         />
         <StatCard
           label={
@@ -638,19 +659,19 @@ function OrgErrors({ orgSlug }: { orgSlug: string }) {
               : 'New or regressed'
           }
           loading={!data}
-          value={formatCount(notable)}
+          value={count(notable)}
         />
         <StatCard
           label={`Projects with errors, of ${connected.length}`}
           loading={!data}
-          value={formatCount(
+          value={count(
             connected.filter((p) => (p.counts?.[slug]?.errors ?? 0) > 0).length,
           )}
         />
         <StatCard
           label="Started after a deploy"
           loading={!data}
-          value={formatCount(rows.filter((e) => e.started_after_deploy).length)}
+          value={count(rows.filter((e) => e.started_after_deploy).length)}
         />
       </div>
 

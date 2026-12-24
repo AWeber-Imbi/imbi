@@ -166,6 +166,7 @@ export interface PluginOption {
   choices?: null | string[]
   default?: boolean | null | number | Record<string, string> | string
   description?: null | string
+  key_choices?: 'environments' | null
   label: string
   name: string
   required: boolean

@@ -1,7 +1,8 @@
-import { type ReactNode, useState } from 'react'
+import { type ComponentProps, type ReactNode, useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
+import { useQuery } from '@tanstack/react-query'
 import {
   Box,
   Check,
@@ -15,12 +16,14 @@ import {
   X,
 } from 'lucide-react'
 
+import { listEnvironments } from '@/api/endpoints'
 import {
   type EnvPayloads,
   EnvPayloadsEditor,
 } from '@/components/plugin-options/EnvPayloadsEditor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { KeyValueEditor } from '@/components/ui/key-value-editor'
 import {
   Select,
   SelectContent,
@@ -29,6 +32,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { capabilityMeta } from '@/lib/capabilities'
 import { settingsPath } from '@/lib/nav'
 import { plural } from '@/lib/plural'
@@ -174,7 +178,7 @@ export function CapabilityRow({
 
   return (
     <div className="border-tertiary border-b last:border-b-0">
-      <div className="flex items-start gap-3.5 px-4 py-4">
+      <div className="flex items-start gap-3.5 p-4">
         <Switch
           aria-label={`Toggle ${label}`}
           checked={enabled}
@@ -492,6 +496,12 @@ export function CapabilityRow({
 
 // Render a single capability option control from its manifest declaration.
 // fallow-ignore-next-line complexity
+/** An older form saved a string; that is not a mapping. */
+const asMapping = (value: unknown): Record<string, number | string> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, number | string>)
+    : {}
+
 function CapabilityOptionField({
   disabled,
   onChange,
@@ -514,6 +524,32 @@ function CapabilityOptionField({
         />
         <span className="text-primary text-sm">{option.label}</span>
       </label>
+    )
+  }
+
+  if (option.type === 'mapping') {
+    return (
+      <div>
+        {labelNode}
+        <div className="max-w-90">
+          {option.key_choices === 'environments' ? (
+            <EnvironmentMapping
+              disabled={disabled}
+              onChange={onChange}
+              value={asMapping(value)}
+            />
+          ) : (
+            <KeyValueEditor
+              disabled={disabled}
+              onChange={onChange}
+              value={asMapping(value)}
+            />
+          )}
+        </div>
+        {option.description && (
+          <FieldDescription className="mt-1.5" text={option.description} />
+        )}
+      </div>
     )
   }
 
@@ -574,5 +610,47 @@ function CapabilityOptionField({
         <FieldDescription className="mt-1.5" text={option.description} />
       )}
     </div>
+  )
+}
+
+/** A mapping whose keys are the environments of the organization. */
+function EnvironmentMapping(
+  props: Pick<
+    ComponentProps<typeof KeyValueEditor>,
+    'disabled' | 'onChange' | 'value'
+  >,
+) {
+  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
+  const {
+    data = [],
+    isError,
+    refetch,
+  } = useQuery({
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => listEnvironments(orgSlug, signal),
+    queryKey: ['environments', orgSlug],
+  })
+  return (
+    <>
+      <KeyValueEditor
+        {...props}
+        keyOptions={data.map((e) => ({ label: e.name, value: e.slug }))}
+        keyPlaceholder="Environment"
+        valuePlaceholder="Project ID"
+      />
+      {isError && (
+        <p className="text-danger mt-1.5 flex items-center gap-2 text-sm">
+          Could not load the environments.
+          <Button
+            onClick={() => void refetch()}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Retry
+          </Button>
+        </p>
+      )}
+    </>
   )
 }
