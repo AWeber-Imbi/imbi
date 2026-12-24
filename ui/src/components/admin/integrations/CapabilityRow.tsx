@@ -498,6 +498,12 @@ export function CapabilityRow({
 
 // Render a single capability option control from its manifest declaration.
 // fallow-ignore-next-line complexity
+/** An older form saved a string; that is not a mapping. */
+const asMapping = (value: unknown): Record<string, number | string> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, number | string>)
+    : {}
+
 /** A mapping whose keys are the environments of the organization. */
 function EnvironmentMapping(
   props: Pick<
@@ -555,13 +561,13 @@ function CapabilityOptionField({
             <EnvironmentMapping
               disabled={disabled}
               onChange={onChange}
-              value={(value ?? {}) as Record<string, number | string>}
+              value={asMapping(value)}
             />
           ) : (
             <KeyValueEditor
               disabled={disabled}
               onChange={onChange}
-              value={(value ?? {}) as Record<string, number | string>}
+              value={asMapping(value)}
             />
           )}
         </div>
