@@ -3,7 +3,6 @@ import { type ComponentProps, type ReactNode, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
-
 import {
   Box,
   Check,
@@ -18,7 +17,6 @@ import {
 } from 'lucide-react'
 
 import { listEnvironments } from '@/api/endpoints'
-
 import {
   type EnvPayloads,
   EnvPayloadsEditor,
@@ -33,8 +31,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useOrganization } from '@/contexts/OrganizationContext'
 import { Switch } from '@/components/ui/switch'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { capabilityMeta } from '@/lib/capabilities'
 import { settingsPath } from '@/lib/nav'
 import { plural } from '@/lib/plural'
@@ -180,7 +178,7 @@ export function CapabilityRow({
 
   return (
     <div className="border-tertiary border-b last:border-b-0">
-      <div className="flex items-start gap-3.5 px-4 py-4">
+      <div className="flex items-start gap-3.5 p-4">
         <Switch
           aria-label={`Toggle ${label}`}
           checked={enabled}
@@ -504,29 +502,6 @@ const asMapping = (value: unknown): Record<string, number | string> =>
     ? (value as Record<string, number | string>)
     : {}
 
-/** A mapping whose keys are the environments of the organization. */
-function EnvironmentMapping(
-  props: Pick<
-    ComponentProps<typeof KeyValueEditor>,
-    'disabled' | 'onChange' | 'value'
-  >,
-) {
-  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
-  const { data = [] } = useQuery({
-    enabled: !!orgSlug,
-    queryFn: ({ signal }) => listEnvironments(orgSlug, signal),
-    queryKey: ['environments', orgSlug],
-  })
-  return (
-    <KeyValueEditor
-      {...props}
-      keyOptions={data.map((e) => ({ label: e.name, value: e.slug }))}
-      keyPlaceholder="Environment"
-      valuePlaceholder="Project ID"
-    />
-  )
-}
-
 function CapabilityOptionField({
   disabled,
   onChange,
@@ -635,5 +610,28 @@ function CapabilityOptionField({
         <FieldDescription className="mt-1.5" text={option.description} />
       )}
     </div>
+  )
+}
+
+/** A mapping whose keys are the environments of the organization. */
+function EnvironmentMapping(
+  props: Pick<
+    ComponentProps<typeof KeyValueEditor>,
+    'disabled' | 'onChange' | 'value'
+  >,
+) {
+  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
+  const { data = [] } = useQuery({
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => listEnvironments(orgSlug, signal),
+    queryKey: ['environments', orgSlug],
+  })
+  return (
+    <KeyValueEditor
+      {...props}
+      keyOptions={data.map((e) => ({ label: e.name, value: e.slug }))}
+      keyPlaceholder="Environment"
+      valuePlaceholder="Project ID"
+    />
   )
 }

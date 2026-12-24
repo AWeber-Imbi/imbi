@@ -375,21 +375,6 @@ const FAILURE: Record<string, string> = {
   timeout: 'Timed out',
 }
 
-/** One sentence for each reason. A long list of names becomes a count. */
-function failureSummary(lost: FailedProject[]): string {
-  const byReason = new Map<string, string[]>()
-  for (const f of lost) {
-    const reason = FAILURE[f.reason] ?? 'No answer'
-    byReason.set(reason, [...(byReason.get(reason) ?? []), f.name])
-  }
-  return [...byReason]
-    .map(
-      ([reason, names]) =>
-        `${reason}: ${names.length > 5 ? `${names.length} projects` : LIST.format(names)}.`,
-    )
-    .join(' ')
-}
-
 /** "3 of 5 PostHog projects answered", for each source with failures. */
 function FailedBanners({
   failed,
@@ -429,6 +414,21 @@ function FailedBanners({
       </Banner>
     )
   })
+}
+
+/** One sentence for each reason. A long list of names becomes a count. */
+function failureSummary(lost: FailedProject[]): string {
+  const byReason = new Map<string, string[]>()
+  for (const f of lost) {
+    const reason = FAILURE[f.reason] ?? 'No answer'
+    byReason.set(reason, [...(byReason.get(reason) ?? []), f.name])
+  }
+  return [...byReason]
+    .map(
+      ([reason, names]) =>
+        `${reason}: ${names.length > 5 ? `${names.length} projects` : LIST.format(names)}.`,
+    )
+    .join(' ')
 }
 
 /** "1 new, 2 regressed" for each project that has such a row. */

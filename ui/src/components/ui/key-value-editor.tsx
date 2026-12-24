@@ -9,8 +9,6 @@ import { useState } from 'react'
 
 import { Plus, Trash2 } from 'lucide-react'
 
-import { Button } from './button'
-import { Input } from './input'
 import {
   Select,
   SelectContent,
@@ -18,6 +16,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+
+import { Button } from './button'
+import { Input } from './input'
 
 interface KeyValueEditorProps {
   disabled?: boolean
