@@ -21,6 +21,7 @@ import {
 } from '@/components/plugin-options/EnvPayloadsEditor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { KeyValueEditor } from '@/components/ui/key-value-editor'
 import {
   Select,
   SelectContent,
@@ -514,6 +515,24 @@ function CapabilityOptionField({
         />
         <span className="text-primary text-sm">{option.label}</span>
       </label>
+    )
+  }
+
+  if (option.type === 'mapping') {
+    return (
+      <div>
+        {labelNode}
+        <div className="max-w-90">
+          <KeyValueEditor
+            disabled={disabled}
+            onChange={onChange}
+            value={(value ?? {}) as Record<string, number | string>}
+          />
+        </div>
+        {option.description && (
+          <FieldDescription className="mt-1.5" text={option.description} />
+        )}
+      </div>
     )
   }
 

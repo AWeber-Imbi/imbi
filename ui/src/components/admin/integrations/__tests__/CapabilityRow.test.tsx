@@ -139,3 +139,32 @@ describe('CapabilityRow project-type assignment', () => {
     expect(onAssignmentChange).toHaveBeenCalledWith(['api', 'consumer'])
   })
 })
+
+describe('CapabilityRow mapping option', () => {
+  it('saves a mapping option as an object', () => {
+    const onOptionChange = vi.fn()
+    render(
+      <CapabilityRow
+        {...baseProps}
+        onOptionChange={onOptionChange}
+        options={[
+          {
+            label: 'Environment projects',
+            name: 'environment_projects',
+            type: 'mapping',
+          },
+        ]}
+      />,
+    )
+    fireEvent.change(screen.getByPlaceholderText('Key'), {
+      target: { value: 'production' },
+    })
+    fireEvent.change(screen.getByPlaceholderText('Value'), {
+      target: { value: '12345' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add key value pair' }))
+    expect(onOptionChange).toHaveBeenCalledWith('environment_projects', {
+      production: '12345',
+    })
+  })
+})
