@@ -93,7 +93,9 @@ export function KeyValueEditor({
             </SelectTrigger>
             <SelectContent>
               {keyOptions
-                .filter((o) => !(o.value in value))
+                .filter(
+                  (o) => !Object.prototype.hasOwnProperty.call(value, o.value),
+                )
                 .map((o) => (
                   <SelectItem key={o.value} value={o.value}>
                     {o.label}
