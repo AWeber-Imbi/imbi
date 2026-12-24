@@ -131,6 +131,7 @@ class PostHogPlugin(plugins.Plugin):
                             'Imbi environment slug to PostHog project ID.'
                         ),
                         type='mapping',
+                        key_choices='environments',
                     ),
                     plugins.PluginOption(
                         name='filters',

@@ -35,6 +35,8 @@ class PluginOption(pydantic.BaseModel):
     required: bool = False
     default: str | int | bool | dict[str, str] | None = None
     choices: list[str] | None = None
+    #: The keys of a ``mapping`` that the admin UI offers as a list.
+    key_choices: typing.Literal['environments'] | None = None
 
     @pydantic.model_validator(mode='after')
     def _validate_mapping_shape(self) -> PluginOption:

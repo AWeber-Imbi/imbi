@@ -275,7 +275,11 @@ def _failure(exc: BaseException) -> fastapi.HTTPException:
         ):
             # Not 401: the UI takes that as the end of its own session.
             status, code = 502, 'credentials'
-            message = 'The provider rejected the credentials'
+            message = (
+                'The integration has no API key for this provider'
+                if isinstance(exc, plugin_errors.PluginCredentialsMissing)
+                else 'The provider rejected the credentials'
+            )
         case TimeoutError() | plugin_errors.PluginTimeoutError():
             status, code = 504, 'timeout'
             message = 'The provider did not answer in time'

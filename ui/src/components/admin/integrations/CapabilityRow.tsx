@@ -1,6 +1,8 @@
-import { type ReactNode, useState } from 'react'
+import { type ComponentProps, type ReactNode, useState } from 'react'
 
 import { Link } from 'react-router-dom'
+
+import { useQuery } from '@tanstack/react-query'
 
 import {
   Box,
@@ -14,6 +16,8 @@ import {
   Pencil,
   X,
 } from 'lucide-react'
+
+import { listEnvironments } from '@/api/endpoints'
 
 import {
   type EnvPayloads,
@@ -29,6 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { Switch } from '@/components/ui/switch'
 import { capabilityMeta } from '@/lib/capabilities'
 import { settingsPath } from '@/lib/nav'
@@ -493,6 +498,29 @@ export function CapabilityRow({
 
 // Render a single capability option control from its manifest declaration.
 // fallow-ignore-next-line complexity
+/** A mapping whose keys are the environments of the organization. */
+function EnvironmentMapping(
+  props: Pick<
+    ComponentProps<typeof KeyValueEditor>,
+    'disabled' | 'onChange' | 'value'
+  >,
+) {
+  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
+  const { data = [] } = useQuery({
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => listEnvironments(orgSlug, signal),
+    queryKey: ['environments', orgSlug],
+  })
+  return (
+    <KeyValueEditor
+      {...props}
+      keyOptions={data.map((e) => ({ label: e.name, value: e.slug }))}
+      keyPlaceholder="Environment"
+      valuePlaceholder="Project ID"
+    />
+  )
+}
+
 function CapabilityOptionField({
   disabled,
   onChange,
@@ -523,11 +551,19 @@ function CapabilityOptionField({
       <div>
         {labelNode}
         <div className="max-w-90">
-          <KeyValueEditor
-            disabled={disabled}
-            onChange={onChange}
-            value={(value ?? {}) as Record<string, number | string>}
-          />
+          {option.key_choices === 'environments' ? (
+            <EnvironmentMapping
+              disabled={disabled}
+              onChange={onChange}
+              value={(value ?? {}) as Record<string, number | string>}
+            />
+          ) : (
+            <KeyValueEditor
+              disabled={disabled}
+              onChange={onChange}
+              value={(value ?? {}) as Record<string, number | string>}
+            />
+          )}
         </div>
         {option.description && (
           <FieldDescription className="mt-1.5" text={option.description} />

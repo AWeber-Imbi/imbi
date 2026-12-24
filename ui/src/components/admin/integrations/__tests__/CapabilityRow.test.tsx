@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import * as endpoints from '@/api/endpoints'
 import { fireEvent, render, screen } from '@/test/utils'
 
 import { CapabilityRow } from '../CapabilityRow'
+
+vi.mock('@/api/endpoints', () => ({ listEnvironments: vi.fn() }))
+vi.mock('@/contexts/OrganizationContext', () => ({
+  useOrganization: () => ({ selectedOrganization: { slug: 'org' } }),
+}))
 
 const baseProps = {
   assignedTypeSlugs: [],
@@ -166,5 +172,29 @@ describe('CapabilityRow mapping option', () => {
     expect(onOptionChange).toHaveBeenCalledWith('environment_projects', {
       production: '12345',
     })
+  })
+
+  it('offers the environments as the keys', async () => {
+    vi.mocked(endpoints.listEnvironments).mockResolvedValue([
+      { name: 'Production', slug: 'production' },
+    ] as Awaited<ReturnType<typeof endpoints.listEnvironments>>)
+    render(
+      <CapabilityRow
+        {...baseProps}
+        options={[
+          {
+            key_choices: 'environments',
+            label: 'Environment projects',
+            name: 'environment_projects',
+            required: false,
+            type: 'mapping',
+          },
+        ]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('combobox', { name: 'Environment' }))
+    expect(
+      await screen.findByRole('option', { name: 'Production' }),
+    ).toBeInTheDocument()
   })
 })
