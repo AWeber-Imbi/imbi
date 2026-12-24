@@ -621,17 +621,36 @@ function EnvironmentMapping(
   >,
 ) {
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
-  const { data = [] } = useQuery({
+  const {
+    data = [],
+    isError,
+    refetch,
+  } = useQuery({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => listEnvironments(orgSlug, signal),
     queryKey: ['environments', orgSlug],
   })
   return (
-    <KeyValueEditor
-      {...props}
-      keyOptions={data.map((e) => ({ label: e.name, value: e.slug }))}
-      keyPlaceholder="Environment"
-      valuePlaceholder="Project ID"
-    />
+    <>
+      <KeyValueEditor
+        {...props}
+        keyOptions={data.map((e) => ({ label: e.name, value: e.slug }))}
+        keyPlaceholder="Environment"
+        valuePlaceholder="Project ID"
+      />
+      {isError && (
+        <p className="text-danger mt-1.5 flex items-center gap-2 text-sm">
+          Could not load the environments.
+          <Button
+            onClick={() => void refetch()}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Retry
+          </Button>
+        </p>
+      )}
+    </>
   )
 }

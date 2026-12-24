@@ -197,4 +197,25 @@ describe('CapabilityRow mapping option', () => {
       await screen.findByRole('option', { name: 'Production' }),
     ).toBeInTheDocument()
   })
+
+  it('offers a retry when the environments do not load', async () => {
+    vi.mocked(endpoints.listEnvironments).mockRejectedValue(new Error('boom'))
+    render(
+      <CapabilityRow
+        {...baseProps}
+        options={[
+          {
+            key_choices: 'environments',
+            label: 'Environment projects',
+            name: 'environment_projects',
+            required: false,
+            type: 'mapping',
+          },
+        ]}
+      />,
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Retry' }, { timeout: 5000 }),
+    ).toBeInTheDocument()
+  })
 })
