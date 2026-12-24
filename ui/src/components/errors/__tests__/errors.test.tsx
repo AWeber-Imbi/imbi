@@ -204,6 +204,17 @@ describe('ProjectErrorsTab', () => {
     await screen.findByText(text)
   })
 
+  it.each([
+    'The integration has no API key for this provider',
+    'The provider rejected the credentials',
+  ])('shows the credentials message: %s', async (message) => {
+    vi.mocked(errorsApi.listProjectErrors).mockRejectedValue(
+      apiError('credentials', { message }),
+    )
+    render(tab())
+    await screen.findByText(message)
+  })
+
   it('links an unmapped project with the picker', async () => {
     vi.mocked(errorsApi.listProjectErrors).mockRejectedValue(
       apiError('not_mapped'),
