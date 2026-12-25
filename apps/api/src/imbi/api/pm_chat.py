@@ -22,7 +22,8 @@ type Row = dict[str, typing.Any]
 #: The most messages that the API returns.
 MAX_LISTED = 200
 #: The newest messages that a wake gives to the PM agent. The runs that the
-#: claim has to answer are given too, when they are older than these.
+#: claim has to answer are given too, when they are older than these. It is
+#: also the most runs that can wait, so that a claim stays bounded.
 MAX_CLAIMED = 20
 
 _COLUMNS: typing.LiteralString = (
@@ -66,9 +67,24 @@ async def run(
     initiative_id: uuid.UUID,
     author: str,
     body: str,
-) -> Row:
-    """Store a run that a person asked for, and make the wake due now."""
+) -> Row | None:
+    """Store a run that a person asked for, and make the wake due now.
+    None: :data:`MAX_CLAIMED` runs wait for an answer already."""
     async with db.pool.connection() as conn, conn.transaction():
+        # One run at a time for each initiative, so that the count holds.
+        await conn.execute(
+            'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+            (f'pm_run:{initiative_id}',),
+        )
+        cursor = await conn.execute(
+            'SELECT count(*) FROM tickets.pm_messages'
+            ' WHERE organization_id = %s AND initiative_id = %s'
+            " AND kind = 'person' AND NOT answered",
+            (org_id, initiative_id),
+        )
+        found = await cursor.fetchone()
+        if found and found[0] >= MAX_CLAIMED:
+            return None
         row = await add(conn, org_id, initiative_id, 'person', author, body)
         await conn.execute(
             _WAKE_NOW,

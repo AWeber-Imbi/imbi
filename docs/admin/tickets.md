@@ -1356,6 +1356,9 @@ POST /organizations/{org}/initiatives/{key}/pm-agent/runs
 {"message": "Audit the billing API next."}
 ```
 
+At most 20 runs of an initiative can wait for an answer. Another run gets
+a 409 until the PM agent answers.
+
 ### Targets of an initiative
 
 A target names the projects that an initiative covers: all the projects of

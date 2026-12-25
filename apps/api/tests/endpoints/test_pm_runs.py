@@ -15,18 +15,31 @@ class PMRunTests(test_pm_proposals.PMProposalTestCase):
         response = await self.client.get(self.path('LEADS'))
         return response.json()['pm_failure_code']
 
-    async def test_a_claim_gets_every_waiting_run(self) -> None:
+    async def test_waiting_runs_are_limited_and_all_claimed(self) -> None:
         url = self.path('LEADS/pm-agent/runs')
-        sent = [f'Run {n}' for n in range(pm_chat.MAX_CLAIMED + 1)]
+        sent = [f'Run {n}' for n in range(pm_chat.MAX_CLAIMED)]
         for message in sent:
             response = await self.client.post(url, json={'message': message})
             self.assertEqual(response.status_code, 201, response.text)
+        response = await self.client.post(url)
+        self.assertEqual(response.status_code, 409, response.text)
+        # A newer message puts the first run outside the newest ones.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO tickets.pm_messages (organization_id,'
+                ' initiative_id, kind, author, body)'
+                " SELECT organization_id, initiative_id, 'pm', 'pm', 'Late'"
+                ' FROM tickets.pm_messages WHERE organization_id = %s'
+                ' LIMIT 1',
+                (self.org,),
+            )
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             self.robot
         )
         claim = (await self.client.post(f'{self.pm()}/claims')).json()
         self.assertEqual(
-            [m['body'] for m in claim['initiative']['messages']], sent
+            [m['body'] for m in claim['initiative']['messages']],
+            [*sent, 'Late'],
         )
 
     async def test_a_message_has_no_nul(self) -> None:

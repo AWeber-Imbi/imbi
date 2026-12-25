@@ -1854,14 +1854,15 @@ async def run_pm_agent(
 ) -> PMMessage:
     """Run the PM agent for the initiative now. A run in progress keeps
     the request for the next claim. What the PM agent proposes has the
-    same limits and approvals as any proposal.
+    same limits and approvals as any proposal. At most 20 runs of an
+    initiative can wait for an answer.
 
     Raises:
         403: The caller is not a person, or a message has no
             ``initiative:process``.
         404: No such initiative.
-        409: The initiative is not active, or the PM agent is off or
-            paused.
+        409: The initiative is not active, the PM agent is off or
+            paused, or 20 runs wait for an answer.
 
     """
     if auth.user is None:
@@ -1885,9 +1886,15 @@ async def run_pm_agent(
         raise fastapi.HTTPException(
             status_code=409, detail='The PM agent is paused'
         )
-    return PMMessage.model_validate(
-        await pm_chat.run(db, org_id, row['id'], auth.principal_name, message)
+    run = await pm_chat.run(
+        db, org_id, row['id'], auth.principal_name, message
     )
+    if run is None:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'{pm_chat.MAX_CLAIMED} runs wait for the PM agent',
+        )
+    return PMMessage.model_validate(run)
 
 
 @initiatives_router.get('/{key}/proposals')

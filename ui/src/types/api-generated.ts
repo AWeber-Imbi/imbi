@@ -11432,14 +11432,15 @@ export interface paths {
          * Run Pm Agent
          * @description Run the PM agent for the initiative now. A run in progress keeps
          *     the request for the next claim. What the PM agent proposes has the
-         *     same limits and approvals as any proposal.
+         *     same limits and approvals as any proposal. At most 20 runs of an
+         *     initiative can wait for an answer.
          *
          *     Raises:
          *         403: The caller is not a person, or a message has no
          *             ``initiative:process``.
          *         404: No such initiative.
-         *         409: The initiative is not active, or the PM agent is off or
-         *             paused.
+         *         409: The initiative is not active, the PM agent is off or
+         *             paused, or 20 runs wait for an answer.
          */
         post: operations["run_pm_agent_api_organizations__org_slug__initiatives__key__pm_agent_runs_post"];
         delete?: never;
