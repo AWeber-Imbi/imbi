@@ -514,7 +514,7 @@ see its tabs:
 | Tab | What it shows |
 |---|---|
 | Overview | The progress, the description, the level, the health, who takes the tickets, what it waits on, and the latest changes |
-| Tickets | The open tickets. **Show in Tickets** opens all its tickets on the **Tickets** page |
+| Tickets | All tickets, with each child under its parent; **Open** shows only the open ones. **Show in Tickets** opens them on the **Tickets** page |
 | Board | The open tickets, in a column for each stage. See [Ticket board](#ticket-board) |
 | Documents | The documents of the initiative, such as a specification |
 | Numbers | The starts, the tickets done, the agent cost, and the time in each stage. See [Numbers of an initiative](#numbers-of-an-initiative) |

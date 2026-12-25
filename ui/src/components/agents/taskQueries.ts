@@ -17,6 +17,7 @@ import {
   getTicket,
   getTicketRelations,
   getTicketSchema,
+  listAllTickets,
   listTicketAttachments,
   listTicketEvents,
   listTicketLinks,
@@ -83,6 +84,16 @@ export function ticketPageQuery(
       ),
     queryKey: queryKeys.tickets(orgSlug, { ...params, group, offset }),
   }
+}
+
+/** Every ticket that the filters find, not only the first page. */
+export function useAllTickets(orgSlug: string, params: TicketListParams) {
+  return useQuery({
+    queryFn: ({ signal }) =>
+      listAllTickets(orgSlug, { ...params, limit: 100 }, signal),
+    queryKey: queryKeys.tickets(orgSlug, { all: true, ...params }),
+    refetchInterval: LIST_POLL_MS,
+  })
 }
 
 /**

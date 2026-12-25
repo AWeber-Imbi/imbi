@@ -4,6 +4,7 @@ import {
   addTicketsToInitiative,
   createTicket,
   getInitiativeNumbers,
+  listAllTickets,
   listInitiatives,
   listPoolShares,
   patchInitiative,
@@ -30,6 +31,7 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
   getInitiativeNumbers: vi.fn(),
   getTicketSchema: vi.fn(async () => ({ sections: [] })),
   listAgents: vi.fn(async () => []),
+  listAllTickets: vi.fn(async () => []),
   listInitiatives: vi.fn(),
   listOrganizationMembers: vi.fn(async () => []),
   listPoolShares: vi.fn(),
@@ -379,6 +381,31 @@ describe('StatusActions', () => {
 })
 
 describe('InitiativeTickets', () => {
+  it('lists closed children under their parent', async () => {
+    const row = (short_id: string, parent_short_id: null | string = null) =>
+      ({
+        id: short_id,
+        parent_short_id,
+        priority: 'normal',
+        short_id,
+        status: parent_short_id ? 'closed' : 'open',
+        title: short_id,
+        updated_at: '2026-12-01T00:00:00Z',
+      }) as Awaited<ReturnType<typeof listAllTickets>>[number]
+    vi.mocked(listAllTickets).mockResolvedValueOnce([
+      row('T-4', 'T-1'),
+      row('T-3', 'T-1'),
+      row('T-2'),
+      row('T-1'),
+    ])
+    render(<InitiativeTickets initiative={initiative()} orgSlug="acme" />)
+    await screen.findAllByText('T-4')
+    expect(
+      screen.getAllByRole('link', { name: /^Open T-/ }).map((l) => l.ariaLabel),
+    ).toEqual(['Open T-2', 'Open T-1', 'Open T-3', 'Open T-4'])
+    expect(screen.getAllByText(/child of T-1/)).toHaveLength(2)
+  })
+
   const newTicket = () => screen.queryByRole('button', { name: 'New ticket' })
 
   it('makes a ticket in the initiative, and refreshes its counts', async () => {

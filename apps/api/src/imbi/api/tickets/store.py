@@ -2279,7 +2279,9 @@ class TicketStore:
             'SELECT t.*, ' + READ_COLUMNS + ', {activity},'  # noqa: S608
             " CASE WHEN t.status <> 'closed' THEN"
             ' (SELECT min(r.opened_at) {open}) END AS blocked_since,'
-            ' {run_started_at}'
+            ' {run_started_at},'
+            ' (SELECT p.short_id FROM tickets.tickets AS p'
+            ' WHERE p.id = t.parent_id) AS parent_short_id'
             ' FROM tickets.tickets AS t {backlog} WHERE {where}'
             ' ORDER BY {order} LIMIT %s OFFSET %s'
         ).format(
