@@ -13379,7 +13379,8 @@ export interface paths {
         /**
          * Pull Request Reviewer Candidates
          * @description The GitHub login of each person who can be asked to review, by
-         *     email. A person with no active GitHub identity is not in the result.
+         *     email. Only active members of the organization that have an active
+         *     GitHub identity are in the result.
          */
         get: operations["pull_request_reviewer_candidates_api_organizations__org_slug__pull_requests_reviewer_candidates_get"];
         put?: never;

@@ -1137,10 +1137,22 @@ async def pull_request_reviewer_candidates(
     ],
 ) -> dict[str, str]:
     """The GitHub login of each person who can be asked to review, by
-    email. A person with no active GitHub identity is not in the result.
+    email. Only active members of the organization that have an active
+    GitHub identity are in the result.
     """
+    query: typing.LiteralString = """
+    MATCH (u:User)-[:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
+    WHERE u.is_active = true
+    RETURN u.email AS email
+    """
+    records = await db.execute(query, {'org_slug': org_slug}, ['email'])
+    members = {graph.parse_agtype(r['email']) for r in records}
     users = await _fetch_login_users(db, org_slug)
-    return {str(u['email']): login for login, u in users.items()}
+    return {
+        str(u['email']): login
+        for login, u in users.items()
+        if u['email'] in members
+    }
 
 
 class ReviewersRequest(pydantic.BaseModel):
