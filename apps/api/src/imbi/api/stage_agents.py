@@ -34,9 +34,21 @@ async def find(
         return None
 
 
+async def owner(
+    db: graph.Graph, organization_id: str, project_ids: list[str]
+) -> str | None:
+    """Return the id of the team that owns each of the projects. ``None``:
+    a project has no owner, or more than one team owns them."""
+    found: set[str | None] = set()
+    for project_id in project_ids:
+        owners = await teams.owner_ids(db, organization_id, [project_id])
+        found.add(owners[0] if len(owners) == 1 else None)
+    return found.pop() if len(found) == 1 else None
+
+
 def register(db: graph.Graph) -> None:
     tickets.register_agent_resolver(functools.partial(find, db))
-    tickets.register_owner_resolver(functools.partial(teams.only_owner, db))
+    tickets.register_owner_resolver(functools.partial(owner, db))
 
 
 @contextlib.asynccontextmanager

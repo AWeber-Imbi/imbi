@@ -7439,12 +7439,14 @@ async def _agent(task: Row, agent_id: str) -> HandOff | None:
 async def _owner_team(conn: Conn, task: Row) -> str | None:
     """The team that owns all the projects of the ticket. As
     :func:`_agent`, it reads the graph with no lock held."""
-    cursor = await conn.execute(
-        'SELECT project_id FROM tickets.ticket_projects'
-        ' WHERE organization_id = %s AND ticket_id = %s ORDER BY project_id',
-        (task['organization_id'], task['id']),
-    )
-    ids = [str(row['project_id']) for row in await cursor.fetchall()]
+    async with conn.cursor(row_factory=rows.dict_row) as cursor:
+        await cursor.execute(
+            'SELECT project_id FROM tickets.ticket_projects'
+            ' WHERE organization_id = %s AND ticket_id = %s'
+            ' ORDER BY project_id',
+            (task['organization_id'], task['id']),
+        )
+        ids = [str(row['project_id']) for row in await cursor.fetchall()]
     if not ids:
         return None
     key = (task['organization_id'], _OWNER_OF + ','.join(ids))

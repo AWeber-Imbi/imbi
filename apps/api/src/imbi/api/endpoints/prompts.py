@@ -703,8 +703,12 @@ async def _model_id_for(
         )
     # The PM agent reads a structured answer: each of its runs fails on a
     # model that cannot give one.
-    if namespace == PM_NAMESPACE and not graph.parse_agtype(
-        record['structured']
+    # A global prompt runs on the model of the slug in the organization of
+    # the run, so each of those models must give one.
+    if namespace == PM_NAMESPACE and not all(
+        graph.parse_agtype(r['structured'])
+        for r in enabled
+        if model_type_of(r) == kind
     ):
         raise _unprocessable(
             f'AI model {model!r} does not support structured output, '

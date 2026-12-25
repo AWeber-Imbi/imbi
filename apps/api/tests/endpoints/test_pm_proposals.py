@@ -140,20 +140,21 @@ class CadenceTests(PMProposalTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         await self.propose(_ticket())
         due = (
-            "SELECT due_at > now() + interval '5 minutes', reasons"
-            ' FROM tickets.initiative_wakes WHERE organization_id = %s'
+            "SELECT due_at = date_trunc('day', now(), 'UTC')"
+            " + interval '1 day', due_at <= now() + interval '5 minutes',"
+            ' reasons FROM tickets.initiative_wakes'
+            ' WHERE organization_id = %s'
         )
         async with self.pool.connection() as conn:
             cursor = await conn.execute(due, (self.org,))
-            self.assertEqual(
-                await cursor.fetchall(), [(True, ['cadence.due'])]
-            )
+            ((midnight, _, reasons),) = await cursor.fetchall()
+        self.assertEqual((midnight, reasons), (True, ['cadence.due']))
         # A change brings the wake forward.
         await self.ticket(initiative='LEADS')
         async with self.pool.connection() as conn:
             cursor = await conn.execute(due, (self.org,))
-            later, reasons = (await cursor.fetchall())[0]
-        self.assertFalse(later)
+            ((_, soon, reasons),) = await cursor.fetchall()
+        self.assertTrue(soon)
         self.assertEqual(len(reasons), 2)
 
 

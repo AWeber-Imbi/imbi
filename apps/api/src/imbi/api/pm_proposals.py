@@ -594,7 +594,7 @@ async def record(
             conn, org_id, initiative, [n for n, _ in parsed if n]
         )
         off = await _off(conn, [n for n, _ in parsed if n])
-        checked = [
+        checked: list[Row] = [
             {
                 'action': action,
                 'state': _state(action, reason),
@@ -608,6 +608,11 @@ async def record(
                 else _refusal(new, initiative, named, others, off)
             ]
         ]
+        # The key of a ticket has the cycle of its proposal, so a retry
+        # after a new cycle finds the ticket that it made.
+        if initiative and (cycle := _cycle(initiative)) > 1:
+            for item in checked:
+                item['cycle'] = cycle
         pending = any(item['state'] == 'pending' for item in checked)
         status = (
             'pending'
@@ -745,8 +750,10 @@ async def apply(
     does not do an action that an earlier apply did. No caller waits
     for the lock: when another apply holds it, return the proposal and
     do nothing; that apply or a later :func:`retry` does the actions.
+
+    With a cadence, the lock is on the initiative: else two applies can
+    each read the same room in the period.
     """
-    key = f'pm-proposal-apply:{proposal["id"]}'
     # A transaction lock on its own connection, open for the whole
     # apply: a commit, a rollback, or an error releases it.
     async with (
@@ -755,9 +762,10 @@ async def apply(
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            'SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))'
-            ' AS held',
-            (key,),
+            "SELECT pg_try_advisory_xact_lock(hashtextextended('pm-proposal-"
+            "apply:' || coalesce((SELECT id::text FROM tickets.initiatives"
+            ' WHERE id = %s AND cadence IS NOT NULL), %s), 0)) AS held',
+            (proposal['initiative_id'], str(proposal['id'])),
         )
         locked = await cursor.fetchone()
         if not (locked and locked['held']):
@@ -827,7 +835,9 @@ async def _apply(
                 org_id,
                 _origin_kind(action),
                 str(initiative['id']),
-                idempotency_key(initiative['id'], action, _cycle(initiative)),
+                idempotency_key(
+                    initiative['id'], action, item.get('cycle', 1)
+                ),
             )
         ):
             made[index] = item['ticket'] = str(existing['short_id'])
@@ -858,6 +868,7 @@ async def _apply(
                         proposal,
                         action,
                         made,
+                        item.get('cycle', 1),
                     )
                 else:
                     await _on_ticket(
@@ -1005,6 +1016,7 @@ async def _make(
     proposal: Row,
     new: NewTicket,
     made: dict[int, str],
+    cycle: int,
 ) -> str:
     """Make the ticket of an action. Return its short id, or the short
     id of the ticket that its key made before.
@@ -1024,7 +1036,7 @@ async def _make(
             'proposal': str(proposal['id']),
         },
     )
-    key = idempotency_key(initiative['id'], new, _cycle(initiative))
+    key = idempotency_key(initiative['id'], new, cycle)
     projects = _split(new.projects)
     person = new.assignee is None or '@' in new.assignee
     with _failures(None):
