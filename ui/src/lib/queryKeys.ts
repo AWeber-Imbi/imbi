@@ -80,6 +80,8 @@ export const queryKeys = {
   // a file and its revisions.
   memory: (orgSlug: string, ...rest: string[]) =>
     ['memory', orgSlug, ...rest] as const,
+  reviewerCandidates: (orgSlug: string) =>
+    ['reviewerCandidates', orgSlug] as const,
   organizationMembers: (orgSlug: string) =>
     ['organizationMembers', orgSlug] as const,
   pluginEdgesByOrg: (pluginSlug: string, relType: string, orgSlug: string) =>

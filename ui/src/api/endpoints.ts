@@ -4880,6 +4880,14 @@ export const unrankTicket = (orgSlug: string, shortId: string) =>
 export const nudgeTicket = (orgSlug: string, shortId: string) =>
   apiClient.post<void>(`${ticketPath(orgSlug, shortId)}/nudge`)
 
+/** The GitHub login of each person who can review, by email. */
+export const listReviewerCandidates = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<Record<string, string>>(
+    `/organizations/${encodeURIComponent(orgSlug)}/pull-requests/reviewer-candidates`,
+    undefined,
+    signal,
+  )
+
 /** Ask GitHub logins to review a pull request of a project. */
 export const requestPullRequestReviewers = (
   orgSlug: string,

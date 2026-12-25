@@ -1127,6 +1127,22 @@ async def pull_request_activity(
     return PRActivityResponse(since=since_dt, members=len(rows), rows=rows)
 
 
+@pull_requests_router.get('/reviewer-candidates')
+async def pull_request_reviewer_candidates(
+    org_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('project:read')),
+    ],
+) -> dict[str, str]:
+    """The GitHub login of each person who can be asked to review, by
+    email. A person with no active GitHub identity is not in the result.
+    """
+    users = await _fetch_login_users(db, org_slug)
+    return {str(u['email']): login for login, u in users.items()}
+
+
 class ReviewersRequest(pydantic.BaseModel):
     #: GitHub logins; GitHub allows 15 at most.
     reviewers: list[

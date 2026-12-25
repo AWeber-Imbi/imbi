@@ -789,6 +789,13 @@ class FetchLoginUsersGraphTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn('alice', users)
         self.assertNotIn('bob', users)
 
+    async def test_reviewer_candidates_are_logins_by_email(self) -> None:
+        result = await pull_requests.pull_request_reviewer_candidates(
+            self.org_a, self.graph, mock.Mock()
+        )
+        self.assertEqual(list(result.values()), ['alice'])
+        self.assertTrue(next(iter(result)).startswith('alice-'))
+
     async def test_terminal_environments_of_the_requested_org(self) -> None:
         for org, slug in ((self.org_a, 'production'), (self.org_b, 'live')):
             env_id = f'env-{org}'
