@@ -189,6 +189,17 @@ describe('InitiativeTargets', () => {
     expect(screen.queryByRole('button', { name: 'Run a swarm' })).toBeNull()
   })
 
+  it('holds the run until a save and its refetches end', async () => {
+    vi.mocked(patchInitiative).mockResolvedValue(fleet)
+    render(<InitiativeTargets initiative={fleet} orgSlug="acme" />)
+    const swarm = await screen.findByRole('combobox', { name: 'Swarm' })
+    expect(swarm).toBeEnabled()
+    vi.mocked(getInitiativeCoverage).mockReturnValue(new Promise(() => {}))
+    fireEvent.click(screen.getByRole('button', { name: 'Save target' }))
+    await waitFor(() => expect(getInitiativeCoverage).toHaveBeenCalledTimes(2))
+    expect(swarm).toBeDisabled()
+  })
+
   it('saves more than one project type', async () => {
     vi.mocked(listProjectTypes).mockResolvedValue([
       { name: 'API', slug: 'api' },

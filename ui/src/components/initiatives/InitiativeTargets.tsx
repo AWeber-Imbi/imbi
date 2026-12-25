@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
-import { useQuery } from '@tanstack/react-query'
+import { useIsMutating, useQuery } from '@tanstack/react-query'
 
 import { ApiError } from '@/api/client'
 import { getInitiativeCoverage, patchInitiative } from '@/api/endpoints'
@@ -230,6 +230,9 @@ function RunSwarm({
   const { data: swarms = [], error } = useSwarms(orgSlug)
   const [slug, setSlug] = useState('')
   const [open, setOpen] = useState(false)
+  // During a save the coverage can be that of the other target.
+  const saving =
+    useIsMutating({ mutationKey: queryKeys.initiatives(orgSlug) }) > 0
   if (!canRun || initiative.status !== 'active') return null
   if (error instanceof ApiError && error.status === 403)
     return (
@@ -241,7 +244,7 @@ function RunSwarm({
   const swarm = runnable.find((s) => s.slug === slug)
   return (
     <div className="flex items-center gap-2">
-      <Select onValueChange={setSlug} value={slug}>
+      <Select disabled={saving} onValueChange={setSlug} value={slug}>
         <SelectTrigger aria-label="Swarm" className="h-9 w-56">
           <SelectValue placeholder="Select a swarm" />
         </SelectTrigger>
@@ -253,7 +256,11 @@ function RunSwarm({
           ))}
         </SelectContent>
       </Select>
-      <Button disabled={!swarm} onClick={() => setOpen(true)} size="sm">
+      <Button
+        disabled={!swarm || saving}
+        onClick={() => setOpen(true)}
+        size="sm"
+      >
         Run a swarm
       </Button>
       {open && swarm && (
