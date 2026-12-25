@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
-import { useIsMutating, useQuery } from '@tanstack/react-query'
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { ApiError } from '@/api/client'
 import { getInitiativeCoverage, patchInitiative } from '@/api/endpoints'
@@ -325,8 +325,9 @@ function TargetCard({
       set(value)
       setDirty(true)
     }
-  const save = useInitiativeMutation(orgSlug, () =>
-    patchInitiative(orgSlug, initiative.key, [
+  const queryClient = useQueryClient()
+  const save = useInitiativeMutation(orgSlug, async () => {
+    const next = await patchInitiative(orgSlug, initiative.key, [
       {
         op: 'replace',
         path: '/target',
@@ -337,8 +338,13 @@ function TargetCard({
               ? { project_ids: projectIds }
               : null,
       },
-    ]),
-  )
+    ])
+    // The refetch can fail: the old target must not stay for a run.
+    queryClient.setQueryData(
+      queryKeys.initiatives(orgSlug, initiative.key),
+      next,
+    )
+  })
   const ready =
     kind === 'none' ||
     (kind === 'type' && projectTypes.length > 0) ||

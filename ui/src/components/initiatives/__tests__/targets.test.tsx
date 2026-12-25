@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
 import {
+  getInitiative,
   getInitiativeCoverage,
   listProjectTypes,
   listSwarms,
@@ -14,6 +15,7 @@ import {
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
 import type { Initiative } from '@/types'
 
+import { useInitiative } from '../initiativeData'
 import { InitiativeTargets } from '../InitiativeTargets'
 
 const held = vi.hoisted(() => ({ permissions: new Set<string>() }))
@@ -21,6 +23,7 @@ const held = vi.hoisted(() => ({ permissions: new Set<string>() }))
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/endpoints')>()),
+  getInitiative: vi.fn(),
   getInitiativeCoverage: vi.fn(),
   listProjectTypes: vi.fn(),
   listSwarms: vi.fn(),
@@ -198,6 +201,27 @@ describe('InitiativeTargets', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save target' }))
     await waitFor(() => expect(getInitiativeCoverage).toHaveBeenCalledTimes(2))
     expect(swarm).toBeDisabled()
+  })
+
+  it('hides the run of the old target when the refetches fail', async () => {
+    function Page() {
+      const { data } = useInitiative('acme', 'FLEET')
+      return data ? (
+        <InitiativeTargets initiative={data} orgSlug="acme" />
+      ) : null
+    }
+    vi.mocked(getInitiative).mockResolvedValueOnce(fleet)
+    vi.mocked(getInitiative).mockRejectedValue(new Error('offline'))
+    vi.mocked(patchInitiative).mockResolvedValue({
+      ...fleet,
+      target: { project_types: ['api', 'web'] },
+    })
+    render(<Page />)
+    await screen.findByRole('button', { name: 'Run a swarm' })
+    vi.mocked(getInitiativeCoverage).mockRejectedValue(new Error('offline'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save target' }))
+    await screen.findByText('Failed to load coverage')
+    expect(screen.queryByRole('button', { name: 'Run a swarm' })).toBeNull()
   })
 
   it('saves more than one project type', async () => {
