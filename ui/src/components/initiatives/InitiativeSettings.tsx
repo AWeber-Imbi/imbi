@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { buildDiffPatch } from '@/lib/json-patch'
+import { TIMEZONES } from '@/lib/timezones'
 import type { Initiative, PatchOperation } from '@/types'
 
 import {
@@ -332,9 +333,15 @@ function CadenceFields({
           <Input
             disabled={disabled}
             id={zoneId}
+            list={`${zoneId}-list`}
             onChange={(e) => onChange({ cadence_timezone: e.target.value })}
             value={timezone}
           />
+          <datalist id={`${zoneId}-list`}>
+            {TIMEZONES.map((z) => (
+              <option key={z} value={z} />
+            ))}
+          </datalist>
         </div>
       </div>
       <span className="text-tertiary text-[12.5px]">

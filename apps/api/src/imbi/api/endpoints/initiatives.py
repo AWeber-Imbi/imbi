@@ -905,20 +905,15 @@ async def _checked_target(
         422: A project or a project type is not in the org.
 
     """
+    repeat = {'repeat': True} if target.repeat else {}
     if target.project_types is not None:
         for slug in target.project_types:
             await tickets_api.require_project_type(db, org_id, slug)
-        return {
-            'project_types': target.project_types,
-            **({'repeat': True} if target.repeat else {}),
-        }
+        return {'project_types': target.project_types, **repeat}
     found = await tickets_api.project_slugs(
         db, org_slug, target.project_ids or []
     )
-    return {
-        'project_ids': [project_id for project_id, _ in found],
-        **({'repeat': True} if target.repeat else {}),
-    }
+    return {'project_ids': [project_id for project_id, _ in found], **repeat}
 
 
 def _require(auth: permissions.AuthContext, needed: str, changed: str) -> None:
