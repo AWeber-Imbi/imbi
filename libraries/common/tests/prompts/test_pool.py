@@ -98,6 +98,20 @@ class RenderTestCase(PoolTestCase):
             },
         )
 
+    async def test_markdown_filter_keeps_markdown(self) -> None:
+        source = '{{ t | markdown }}'
+        rendered = await pool.get_pool().render_sources(
+            {'t': models.PromptVariable(type='str')},
+            {'t': '**a** | <!channel>'},
+            {},
+            {'md': source, 'plain': source},
+            {'md'},
+        )
+        self.assertEqual(
+            rendered,
+            {'md': '**a** | &lt;!channel&gt;', 'plain': '**a** | <!channel>'},
+        )
+
     async def test_render_errors_keep_the_worker(self) -> None:
         with self.assertRaises(rendering.RenderError):
             await self.render('{{ missing }}')

@@ -513,10 +513,20 @@ def _finalize(value: object) -> object:
     return value
 
 
+class _Markdown(str):
+    """A value that the ``markdown`` filter marked: keep its Markdown."""
+
+
+def _safe_markdown(value: object) -> str:
+    return _Markdown(_safe_string(value))
+
+
 def _finalize_markdown(value: object) -> object:
     """:func:`_finalize`, then escape the value for Slack Markdown. Only
     the ``{{ }}`` output is escaped: the text of the template, and the
     values that a comparison or a lookup sees, stay as they are."""
+    if isinstance(value, _Markdown):
+        return slack_markdown.escape_entities(str(_finalize(value)))
     return slack_markdown.escape(str(_finalize(value)))
 
 
@@ -696,6 +706,7 @@ def _environment(
     env_filters['join'] = jinja2.pass_eval_context(
         _safe_join if enable_async else _sync_safe_join
     )
+    env_filters['markdown'] = _safe_markdown
     env_filters['replace'] = jinja2.pass_eval_context(_safe_replace)
     env_filters['string'] = _safe_string
     env_filters['tojson'] = jinja2.pass_eval_context(_safe_tojson)
