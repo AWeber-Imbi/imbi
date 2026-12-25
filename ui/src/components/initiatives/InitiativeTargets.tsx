@@ -64,7 +64,13 @@ export function InitiativeTargets({
     enabled: !!initiative.target,
     queryFn: ({ signal }) =>
       getInitiativeCoverage(orgSlug, initiative.key, signal),
-    queryKey: queryKeys.initiatives(orgSlug, initiative.key, 'coverage'),
+    // Per target: a run must not start with the projects of an old one.
+    queryKey: queryKeys.initiatives(
+      orgSlug,
+      initiative.key,
+      'coverage',
+      JSON.stringify(initiative.target),
+    ),
   })
   const projects = data?.projects ?? []
   const count = (s: State) => projects.filter((p) => p.state === s).length

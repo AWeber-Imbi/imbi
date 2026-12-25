@@ -155,6 +155,23 @@ describe('InitiativeTargets', () => {
     ).toBeInTheDocument()
   })
 
+  it('hides the run of the old coverage after a target change', async () => {
+    const { rerender } = render(
+      <InitiativeTargets initiative={fleet} orgSlug="acme" />,
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Run a swarm' }),
+    ).toBeInTheDocument()
+    vi.mocked(getInitiativeCoverage).mockReturnValue(new Promise(() => {}))
+    rerender(
+      <InitiativeTargets
+        initiative={{ ...fleet, target: { project_types: ['api', 'web'] } }}
+        orgSlug="acme"
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Run a swarm' })).toBeNull()
+  })
+
   it('saves more than one project type', async () => {
     vi.mocked(listProjectTypes).mockResolvedValue([
       { name: 'API', slug: 'api' },
