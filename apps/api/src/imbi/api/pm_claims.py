@@ -149,6 +149,13 @@ _CONTENT: typing.LiteralString = (
     'MATCH (d:Document {{id: {id}}}) RETURN d.content AS content'
 )
 
+# A run that commits while ``_WAKE_DONE`` waits for this row lock is not in
+# the snapshot of that statement. Lock first, so its snapshot has the run.
+_WAKE_LOCK: typing.LiteralString = (
+    'SELECT 1 FROM tickets.initiative_wakes'
+    ' WHERE organization_id = %(org)s AND claim = %(claim)s FOR UPDATE'
+)
+
 # The reasons that came after the claim stay, due again later.
 _WAKE_DONE: typing.LiteralString = (
     'UPDATE tickets.initiative_wakes AS w'
@@ -304,7 +311,11 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
             'messages': [
                 {**m, 'waiting': m['claim'] == wake['claim']}
                 for m in await pm_chat.recent(
-                    db, org_id, initiative_id, pm_chat.MAX_CLAIMED
+                    db,
+                    org_id,
+                    initiative_id,
+                    pm_chat.MAX_CLAIMED,
+                    wake['claim'],
                 )
                 if m['kind'] != 'error'
             ],
@@ -342,6 +353,7 @@ async def done(
     """Mark a claim done, in the transaction of ``conn``. None: the
     organization has no such open claim."""
     params = {'org': org_id, 'claim': claim_id, 'delay': wakes.DELAY}
+    await conn.execute(_WAKE_LOCK, params)
     cursor = await conn.execute(_WAKE_DONE, params)
     if (row := await cursor.fetchone()) is not None:
         await conn.execute(

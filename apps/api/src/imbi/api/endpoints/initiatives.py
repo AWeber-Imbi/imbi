@@ -1815,6 +1815,7 @@ class PMRun(pydantic.BaseModel):
     message: typing.Annotated[
         str,
         pydantic.StringConstraints(strip_whitespace=True, max_length=4000),
+        pydantic.AfterValidator(_no_nul),
     ] = pydantic.Field(
         default='',
         description='Direction for this run. It is not added to the '

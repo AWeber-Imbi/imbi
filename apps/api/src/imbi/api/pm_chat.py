@@ -21,7 +21,8 @@ type Row = dict[str, typing.Any]
 
 #: The most messages that the API returns.
 MAX_LISTED = 200
-#: The most messages that a wake gives to the PM agent.
+#: The newest messages that a wake gives to the PM agent. The runs that the
+#: claim has to answer are given too, when they are older than these.
 MAX_CLAIMED = 20
 
 _COLUMNS: typing.LiteralString = (
@@ -81,20 +82,36 @@ async def run(
 
 
 async def recent(
-    db: graph.Graph, org_id: str, initiative_id: uuid.UUID, limit: int
+    db: graph.Graph,
+    org_id: str,
+    initiative_id: uuid.UUID,
+    limit: int,
+    claim_id: uuid.UUID | None = None,
 ) -> list[Row]:
-    """The newest messages of the initiative, oldest first."""
+    """The newest messages of the initiative, and all the runs that wait
+    for the answer of ``claim_id``, oldest first."""
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
             'SELECT ' + _COLUMNS + ' FROM tickets.pm_messages'  # noqa: S608
-            ' WHERE organization_id = %s AND initiative_id = %s'
-            ' ORDER BY created_at DESC, id LIMIT %s',
-            (org_id, initiative_id, limit),
+            ' WHERE organization_id = %(org)s'
+            ' AND initiative_id = %(initiative)s'
+            " AND ((claim = %(claim)s AND kind = 'person' AND NOT answered)"
+            ' OR id IN (SELECT id FROM tickets.pm_messages'
+            ' WHERE organization_id = %(org)s'
+            ' AND initiative_id = %(initiative)s'
+            ' ORDER BY created_at DESC, id LIMIT %(limit)s))'
+            ' ORDER BY created_at, id DESC',
+            {
+                'org': org_id,
+                'initiative': initiative_id,
+                'claim': claim_id,
+                'limit': limit,
+            },
         )
-        return list(reversed(await cursor.fetchall()))
+        return await cursor.fetchall()
 
 
 async def take(

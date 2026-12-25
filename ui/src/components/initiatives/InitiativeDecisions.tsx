@@ -327,6 +327,8 @@ function Approval({
       Promise.all(
         [
           queryKeys.initiatives(orgSlug, initiative.key, 'proposals'),
+          // The PM tab has its own list of the proposals.
+          queryKeys.initiatives(orgSlug, initiative.key, 'pm-proposals'),
           ...(accept
             ? [
                 queryKeys.initiatives(orgSlug, initiative.key),

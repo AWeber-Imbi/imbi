@@ -106,7 +106,11 @@ function Composer({
       className="flex flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault()
-        run.mutate(undefined, { onSuccess: () => setDraft('') })
+        // Keep the text that the person typed while the request ran.
+        run.mutate(undefined, {
+          onSuccess: () =>
+            setDraft((now) => (now.trim() === message ? '' : now)),
+        })
       }}
     >
       {canDirect && (
