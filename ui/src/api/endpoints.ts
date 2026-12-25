@@ -193,7 +193,6 @@ import type {
   PluginPackage,
   PMAgent,
   PMMessage,
-  PMRuns,
   PoolShares,
   ProblemPackagesResponse,
   Project,
@@ -4821,7 +4820,7 @@ export const listPMRuns = async (
   key: string,
   signal?: AbortSignal,
 ) =>
-  apiClient.get<PMRuns>(
+  apiClient.get<PMMessage[]>(
     `${initiativePath(orgSlug, key)}/pm-agent/runs`,
     undefined,
     signal,

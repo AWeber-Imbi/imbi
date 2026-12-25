@@ -1343,7 +1343,8 @@ The **PM** tab of an initiative runs the PM agent now and shows its
 replies, the reasoning of the model, each failed model call, and each
 proposal. A run needs `initiative:write`. A run with a message also needs
 `initiative:process`. The message is direction for that run only, and it
-is not saved to the guidance. An agent cannot call the route. An action
+is not added to the guidance. It stays in the conversation, where all who
+can read the initiative see it. Only a person can call the route. An action
 that you ask for is a proposal with the usual limits and approvals. A run
 is refused when the PM agent is off or paused, or the initiative is not
 active.

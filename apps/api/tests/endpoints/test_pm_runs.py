@@ -30,10 +30,9 @@ class PMRunTests(test_pm_proposals.PMProposalTestCase):
             )
             self.assertEqual(response.status_code, 204, response.text)
         overrides[permissions.get_current_user] = self.person
-        failed = await self.runs()
-        self.assertEqual(failed['code'], '502')
+        self.assertEqual(await self.code(), '502')
         self.assertEqual(
-            [m['kind'] for m in failed['messages']], ['person', 'error']
+            [m['kind'] for m in await self.runs()], ['person', 'error']
         )
         overrides[permissions.get_current_user] = self.robot
         response = await self.client.post(
@@ -41,9 +40,8 @@ class PMRunTests(test_pm_proposals.PMProposalTestCase):
         )
         self.assertEqual(response.status_code, 204, response.text)
         overrides[permissions.get_current_user] = self.person
-        done = await self.runs()
-        self.assertIsNone(done['code'])
-        self.assertEqual(done['messages'][-1]['body'], 'Nothing to do')
+        self.assertIsNone(await self.code())
+        self.assertEqual((await self.runs())[-1]['body'], 'Nothing to do')
 
     async def test_a_message_needs_the_process_permission(self) -> None:
         self.permissions.discard('initiative:process')
@@ -52,6 +50,12 @@ class PMRunTests(test_pm_proposals.PMProposalTestCase):
         self.assertEqual(response.status_code, 403, response.text)
         response = await self.client.post(url)
         self.assertEqual(response.status_code, 201, response.text)
+
+    async def test_only_a_person_runs_it(self) -> None:
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.robot
+        response = await self.client.post(self.path('LEADS/pm-agent/runs'))
+        self.assertEqual(response.status_code, 403, response.text)
 
     async def test_refused_when_paused(self) -> None:
         await self.turn(paused=True)

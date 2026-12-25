@@ -25,7 +25,8 @@ MAX_LISTED = 200
 MAX_CLAIMED = 20
 
 _COLUMNS: typing.LiteralString = (
-    'id, kind, author, body, reasoning, claim, created_at'
+    'id, kind, author, body, reasoning, claim, created_at,'
+    " kind = 'person' AND NOT answered AS waiting"
 )
 
 # Due now, not after `wakes.DELAY`: a person waits for the answer.
@@ -126,8 +127,9 @@ async def finish(
     failure. A run that a person asked for always gets an answer."""
     cursor = await conn.execute(
         'UPDATE tickets.pm_messages SET answered = TRUE'
-        " WHERE organization_id = %s AND claim = %s AND kind = 'person'",
-        (org_id, claim_id),
+        ' WHERE organization_id = %s AND initiative_id = %s'
+        " AND claim = %s AND kind = 'person'",
+        (org_id, initiative_id, claim_id),
     )
     if cursor.rowcount:
         reply = reply or summary or 'No actions.'
@@ -135,27 +137,10 @@ async def finish(
         await add(conn, org_id, initiative_id, 'pm', author, reply, reasoning)
     await conn.execute(
         'UPDATE tickets.initiatives SET pm_failed_at = NULL,'
-        ' pm_failure_code = NULL WHERE organization_id = %s AND id = %s',
+        ' pm_failure_code = NULL WHERE organization_id = %s AND id = %s'
+        ' AND pm_failed_at IS NOT NULL',
         (org_id, initiative_id),
     )
-
-
-async def last_failure(
-    db: graph.Graph, org_id: str, initiative_id: uuid.UUID
-) -> Row:
-    """``failed_at`` and ``code`` of the last PM run, both ``None`` when
-    it did not fail."""
-    async with (
-        db.pool.connection() as conn,
-        conn.cursor(row_factory=rows.dict_row) as cursor,
-    ):
-        await cursor.execute(
-            'SELECT pm_failed_at AS failed_at, pm_failure_code AS code'
-            ' FROM tickets.initiatives'
-            ' WHERE organization_id = %s AND id = %s',
-            (org_id, initiative_id),
-        )
-        return typing.cast('Row', await cursor.fetchone())
 
 
 async def failed(

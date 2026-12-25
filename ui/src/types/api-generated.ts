@@ -11420,8 +11420,8 @@ export interface paths {
         };
         /**
          * List Pm Runs
-         * @description Return the runs of the PM agent that people asked for, its
-         *     replies, its errors, and the last failure.
+         * @description Return the newest 200 runs of the PM agent that people asked for,
+         *     its replies, and its errors, oldest first.
          *
          *     Raises:
          *         404: No such initiative.
@@ -11435,7 +11435,8 @@ export interface paths {
          *     same limits and approvals as any proposal.
          *
          *     Raises:
-         *         403: A message needs ``initiative:process``.
+         *         403: The caller is not a person, or a message has no
+         *             ``initiative:process``.
          *         404: No such initiative.
          *         409: The initiative is not active, or the PM agent is off or
          *             paused.
@@ -22592,6 +22593,16 @@ export interface components {
             /** @description The projects that the initiative covers. Its coverage counts the covered projects that are done. ``null``: no target. */
             target?: components["schemas"]["InitiativeTarget"] | null;
             /**
+             * Pm Failed At
+             * @description When the last PM run failed. ``null``: it did not.
+             */
+            pm_failed_at?: string | null;
+            /**
+             * Pm Failure Code
+             * @description The error code of that run.
+             */
+            pm_failure_code?: string | null;
+            /**
              * Id
              * Format: uuid
              */
@@ -25661,7 +25672,7 @@ export interface components {
             reasoning: string;
             /**
              * Waiting
-             * @description In a claim: a run that this claim must answer.
+             * @description A run with no answer yet. In a claim: one that this claim must answer.
              * @default false
              */
             waiting: boolean;
@@ -25762,31 +25773,10 @@ export interface components {
         PMRun: {
             /**
              * Message
-             * @description Direction for this run. It is not saved.
+             * @description Direction for this run. It is not added to the guidance. It stays in the conversation, where all who can read the initiative see it.
              * @default
              */
             message: string;
-        };
-        /**
-         * PMRuns
-         * @description The conversation of an initiative with the PM agent.
-         */
-        PMRuns: {
-            /**
-             * Messages
-             * @description The newest 200, oldest first. A ``person`` message is a run that a person asked for.
-             */
-            messages: components["schemas"]["PMMessage"][];
-            /**
-             * Failed At
-             * @description When the last PM run failed. ``null``: it did not.
-             */
-            failed_at: string | null;
-            /**
-             * Code
-             * @description The error code of that run.
-             */
-            code: string | null;
         };
         /**
          * PMShare
@@ -53048,7 +53038,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PMRuns"];
+                    "application/json": components["schemas"]["PMMessage"][];
                 };
             };
             /** @description Validation Error */

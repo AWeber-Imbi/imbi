@@ -31,20 +31,16 @@ beforeEach(() => {
   vi.clearAllMocks()
   held.permissions = new Set(['initiative:process', 'initiative:write'])
   vi.mocked(listInitiativeProposals).mockResolvedValue({ proposals: [] })
-  vi.mocked(listPMRuns).mockResolvedValue({
-    code: null,
-    failed_at: null,
-    messages: [
-      {
-        author: 'imbi-pm',
-        body: 'All is on track.',
-        created_at: '2026-12-25T12:00:00Z',
-        id: 'm1',
-        kind: 'pm',
-        reasoning: 'No ticket waits.',
-      } as PMMessage,
-    ],
-  })
+  vi.mocked(listPMRuns).mockResolvedValue([
+    {
+      author: 'imbi-pm',
+      body: 'All is on track.',
+      created_at: '2026-12-25T12:00:00Z',
+      id: 'm1',
+      kind: 'pm',
+      reasoning: 'No ticket waits.',
+    } as PMMessage,
+  ])
   vi.mocked(runPMAgent).mockResolvedValue({} as PMMessage)
 })
 

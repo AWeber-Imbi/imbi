@@ -151,9 +151,14 @@ _CONTENT: typing.LiteralString = (
 
 # The reasons that came after the claim stay, due again later.
 _WAKE_DONE: typing.LiteralString = (
-    'UPDATE tickets.initiative_wakes'
+    'UPDATE tickets.initiative_wakes AS w'
     " SET claim = NULL, claimed_at = NULL, claimed = '[]',"
-    " due_at = CASE WHEN position('\"run.requested ' IN reasons::text) > 0"
+    # Due now when a run came during the claim.
+    ' due_at = CASE WHEN EXISTS (SELECT 1 FROM tickets.pm_messages AS m'
+    ' WHERE m.organization_id = w.organization_id'
+    ' AND m.initiative_id = w.initiative_id'
+    " AND m.kind = 'person' AND NOT m.answered"
+    ' AND m.claim IS DISTINCT FROM %(claim)s)'
     ' THEN now() ELSE now() + %(delay)s END'
     ' WHERE organization_id = %(org)s AND claim = %(claim)s'
     ' RETURNING initiative_id'

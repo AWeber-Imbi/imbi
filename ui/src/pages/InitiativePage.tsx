@@ -90,7 +90,7 @@ export function InitiativePage() {
               ),
             }))}
           />
-          <PMFailure initiativeKey={initiative.key} orgSlug={orgSlug} />
+          <PMFailure initiative={initiative} />
           {tab === 'pm' && (
             <InitiativePM
               initiative={initiative}

@@ -530,14 +530,14 @@ async def record(
         done = await pm_claims.done(conn, org_id, claim_id)
         if done is None:
             raise ClaimNotOpen(str(claim_id))
-        if done.initiative_id is not None and cost_usd:
-            # ponytail: the cost of the daily pass goes to no initiative.
-            await conn.execute(
-                'UPDATE tickets.initiatives SET pm_cost = pm_cost + %s'
-                ' WHERE organization_id = %s AND id = %s',
-                (cost_usd, org_id, done.initiative_id),
-            )
         if done.initiative_id is not None:
+            # ponytail: the cost of the daily pass goes to no initiative.
+            if cost_usd:
+                await conn.execute(
+                    'UPDATE tickets.initiatives SET pm_cost = pm_cost + %s'
+                    ' WHERE organization_id = %s AND id = %s',
+                    (cost_usd, org_id, done.initiative_id),
+                )
             await pm_chat.finish(
                 conn,
                 org_id,

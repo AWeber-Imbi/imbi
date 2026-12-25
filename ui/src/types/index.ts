@@ -1390,7 +1390,9 @@ export type InitiativeProposal = Schemas['InitiativeProposal']
 
 export type InitiativeStage = Schemas['InitiativeStage']
 export type InitiativeWrite = Schemas['InitiativeWrite']
+
 export type InviteResult = Schemas['InviteResult']
+
 // Admin local-auth (password login) toggle.
 export type LocalAuthConfig = Schemas['LocalAuthRead']
 
@@ -1586,7 +1588,6 @@ export type PluginEntity = Record<string, unknown> & { id: string }
 export interface PluginEntityCreate {
   [key: string]: unknown
 }
-
 export interface PluginOptionDef {
   choices?: null | string[]
   default?: boolean | null | number | string
@@ -1596,7 +1597,6 @@ export interface PluginOptionDef {
   required: boolean
   type: 'boolean' | 'integer' | 'mapping' | 'secret' | 'string'
 }
-
 // A plugin assignment is keyed by the plugin's type. Mirrors
 // imbi_common.plugins.PluginType (the full manifest set).
 export type PluginType =
@@ -1609,6 +1609,7 @@ export type PluginType =
   | 'lifecycle'
   | 'logs'
   | 'webhook'
+
 export interface PluginVertexLabel {
   // Resolved (override-or-manifest) operator-facing display fields.
   description?: null | string
@@ -1625,12 +1626,10 @@ export interface PluginVertexLabel {
     nav_label?: null | string
   }
 }
+
 export type PMAgent = Schemas['PMAgent']
 
 export type PMMessage = Schemas['PMMessage']
-
-export type PMRuns = Schemas['PMRuns']
-
 export type PoolShares = Schemas['PoolShares']
 
 // `deprecated` is surfaced on the neighbour summary by the relationships

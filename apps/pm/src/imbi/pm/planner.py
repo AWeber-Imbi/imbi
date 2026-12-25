@@ -287,12 +287,9 @@ class Planner:
         The daily pass has no initiative."""
         if claim['kind'] != 'wake':
             return
-        if (
-            isinstance(error, httpx.HTTPStatusError)
-            and error.response.status_code == HTTP_UNAUTHORIZED
-        ):
-            return  # The token of imbi-pm is refused: it cannot report.
         if isinstance(error, httpx.HTTPStatusError):
+            if error.response.status_code == HTTP_UNAUTHORIZED:
+                return  # The token of imbi-pm is refused: it cannot report.
             code = str(error.response.status_code)
             text = error.response.text
         else:

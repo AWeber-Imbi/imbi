@@ -14,7 +14,7 @@ import type { Initiative, InitiativeProposal, PMMessage } from '@/types'
 
 import { useInitiativeMutation } from './initiativeData'
 import { ProposalBody } from './InitiativeDecisions'
-import { isWaiting, usePMRuns } from './pmRuns'
+import { isWaiting, pollInterval, usePMRuns } from './pmRuns'
 
 type Item =
   | { at: string; message: PMMessage }
@@ -36,10 +36,10 @@ export function InitiativePM({
     queryFn: ({ signal }) =>
       listInitiativeProposals(orgSlug, initiative.key, {}, signal),
     queryKey: queryKeys.initiatives(orgSlug, initiative.key, 'pm-proposals'),
-    refetchInterval: runs.data && isWaiting(runs.data) ? 5_000 : 30_000,
+    refetchInterval: pollInterval(runs.data),
   })
   const items: Item[] = [
-    ...(runs.data?.messages ?? []).map((m) => ({
+    ...(runs.data ?? []).map((m) => ({
       at: m.created_at,
       message: m,
     })),
@@ -76,7 +76,7 @@ export function InitiativePM({
           ),
         )}
       </div>
-      {runs.data && isWaiting(runs.data) && (
+      {isWaiting(runs.data) && (
         <p className="text-tertiary text-sm" role="status">
           Waiting for the PM agent…
         </p>

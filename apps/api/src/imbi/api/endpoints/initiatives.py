@@ -464,6 +464,14 @@ class Initiative(InitiativeWrite):
     """An initiative. A team or an agent that was deleted shows as its
     id."""
 
+    pm_failed_at: datetime.datetime | None = pydantic.Field(
+        default=None,
+        description='When the last PM run failed. ``null``: it did not.',
+    )
+    pm_failure_code: str | None = pydantic.Field(
+        default=None, description='The error code of that run.'
+    )
+
     id: uuid.UUID
     status: initiatives.Status
     #: All the tickets, and those that are not closed. Hidden tickets
@@ -1521,7 +1529,8 @@ class PMMessage(pydantic.BaseModel):
     )
     waiting: bool = pydantic.Field(
         default=False,
-        description='In a claim: a run that this claim must answer.',
+        description='A run with no answer yet. In a claim: one that this '
+        'claim must answer.',
     )
     created_at: datetime.datetime
 
@@ -1807,42 +1816,31 @@ class PMRun(pydantic.BaseModel):
         str,
         pydantic.StringConstraints(strip_whitespace=True, max_length=4000),
     ] = pydantic.Field(
-        default='', description='Direction for this run. It is not saved.'
-    )
-
-
-class PMRuns(pydantic.BaseModel):
-    """The conversation of an initiative with the PM agent."""
-
-    messages: list[PMMessage] = pydantic.Field(
-        description='The newest 200, oldest first. A ``person`` message '
-        'is a run that a person asked for.'
-    )
-    failed_at: datetime.datetime | None = pydantic.Field(
-        description='When the last PM run failed. ``null``: it did not.'
-    )
-    code: str | None = pydantic.Field(
-        description='The error code of that run.'
+        default='',
+        description='Direction for this run. It is not added to the '
+        'guidance. It stays in the conversation, where all who can read '
+        'the initiative see it.',
     )
 
 
 @initiatives_router.get('/{key}/pm-agent/runs')
 async def list_pm_runs(
     org_id: OrgId, key: str, db: graph.Pool, _: ReadAuth
-) -> PMRuns:
-    """Return the runs of the PM agent that people asked for, its
-    replies, its errors, and the last failure.
+) -> list[PMMessage]:
+    """Return the newest 200 runs of the PM agent that people asked for,
+    its replies, and its errors, oldest first.
 
     Raises:
         404: No such initiative.
 
     """
     row = await _initiative(db, org_id, key)
-    messages, failure = await asyncio.gather(
-        pm_chat.recent(db, org_id, row['id'], pm_chat.MAX_LISTED),
-        pm_chat.last_failure(db, org_id, row['id']),
-    )
-    return PMRuns.model_validate({'messages': messages, **failure})
+    return [
+        PMMessage.model_validate(m)
+        for m in await pm_chat.recent(
+            db, org_id, row['id'], pm_chat.MAX_LISTED
+        )
+    ]
 
 
 @initiatives_router.post('/{key}/pm-agent/runs', status_code=201)
@@ -1858,12 +1856,17 @@ async def run_pm_agent(
     same limits and approvals as any proposal.
 
     Raises:
-        403: A message needs ``initiative:process``.
+        403: The caller is not a person, or a message has no
+            ``initiative:process``.
         404: No such initiative.
         409: The initiative is not active, or the PM agent is off or
             paused.
 
     """
+    if auth.user is None:
+        raise fastapi.HTTPException(
+            status_code=403, detail='Only a person can run the PM agent'
+        )
     message = data.message if data else ''
     if message:
         _require(auth, 'initiative:process', 'the direction of a run')
@@ -1872,18 +1875,12 @@ async def run_pm_agent(
         raise fastapi.HTTPException(
             status_code=409, detail='The initiative is not active'
         )
-    async with db.pool.connection() as conn:
-        cursor = await conn.execute(
-            'SELECT enabled, paused FROM tickets.pm_agents'
-            ' WHERE organization_id = %s',
-            (org_id,),
-        )
-        state = await cursor.fetchone()
-    if state is None or not state[0]:
+    state = await initiatives.pm_agent(db, org_id)
+    if state is None or not state['enabled']:
         raise fastapi.HTTPException(
             status_code=409, detail='The PM agent is off'
         )
-    if state[1]:
+    if state['paused']:
         raise fastapi.HTTPException(
             status_code=409, detail='The PM agent is paused'
         )
