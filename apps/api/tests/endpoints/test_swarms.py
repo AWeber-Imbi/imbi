@@ -1160,7 +1160,7 @@ class RunTests(SwarmTestCase):
                 'key': 'FLEET',
                 'name': 'Fleet',
                 'kind': 'stream',
-                'target': {'project_type': type_slug},
+                'target': {'project_types': [type_slug]},
             },
         )
         self.assertEqual(response.status_code, 201, response.text)
@@ -1273,7 +1273,7 @@ class RunTests(SwarmTestCase):
                 'key': 'FLEET',
                 'name': 'Fleet',
                 'kind': 'stream',
-                'target': {'project_type': 'nothing'},
+                'target': {'project_types': ['nothing']},
             },
         )
         self.assertEqual(response.status_code, 422, response.text)
