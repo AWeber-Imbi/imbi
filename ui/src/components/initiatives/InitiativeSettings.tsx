@@ -215,62 +215,6 @@ function Approvers({
   )
 }
 
-function LimitFields({
-  disabled,
-  draft,
-  invalid,
-  onChange,
-}: {
-  disabled: boolean
-  draft: Record<LimitField, string>
-  invalid: boolean
-  onChange: (change: Partial<Record<LimitField, string>>) => void
-}) {
-  const fields = [
-    ['spending_cap', 'Spending cap (USD)', 'No cap', 'Agent and PM cost.'],
-    [
-      'ticket_limit',
-      'Ticket limit',
-      'The limit of the org',
-      'Open tickets that the PM agent made.',
-    ],
-    [
-      'slack_channel',
-      'Slack channel ID',
-      'No digest',
-      'Gets the daily digest, such as C0123456789.',
-    ],
-  ] as const
-  return (
-    <>
-      <div className="grid grid-cols-3 gap-3">
-        {fields.map(([field, label, placeholder, hint]) => (
-          <label className="flex flex-col gap-1.5" key={field}>
-            <span className="text-secondary text-[13px] font-medium">
-              {label}
-            </span>
-            <Input
-              disabled={disabled}
-              inputMode={field === 'slack_channel' ? undefined : 'decimal'}
-              onChange={(e) => onChange({ [field]: e.target.value })}
-              placeholder={placeholder}
-              value={draft[field]}
-            />
-            <span className="text-tertiary text-[12.5px]">{hint}</span>
-          </label>
-        ))}
-      </div>
-      {invalid && (
-        <p className="text-danger text-xs" role="alert">
-          The cap is a number of dollars below 100,000,000, with at most 6
-          decimal places. The limit is a whole number from 0 to 1000. Leave a
-          field blank for none.
-        </p>
-      )}
-    </>
-  )
-}
-
 /** The most tickets that the PM agent creates in a day or a week. */
 function CadenceFields({
   disabled,
@@ -354,6 +298,62 @@ function CadenceFields({
         </p>
       )}
     </div>
+  )
+}
+
+function LimitFields({
+  disabled,
+  draft,
+  invalid,
+  onChange,
+}: {
+  disabled: boolean
+  draft: Record<LimitField, string>
+  invalid: boolean
+  onChange: (change: Partial<Record<LimitField, string>>) => void
+}) {
+  const fields = [
+    ['spending_cap', 'Spending cap (USD)', 'No cap', 'Agent and PM cost.'],
+    [
+      'ticket_limit',
+      'Ticket limit',
+      'The limit of the org',
+      'Open tickets that the PM agent made.',
+    ],
+    [
+      'slack_channel',
+      'Slack channel ID',
+      'No digest',
+      'Gets the daily digest, such as C0123456789.',
+    ],
+  ] as const
+  return (
+    <>
+      <div className="grid grid-cols-3 gap-3">
+        {fields.map(([field, label, placeholder, hint]) => (
+          <label className="flex flex-col gap-1.5" key={field}>
+            <span className="text-secondary text-[13px] font-medium">
+              {label}
+            </span>
+            <Input
+              disabled={disabled}
+              inputMode={field === 'slack_channel' ? undefined : 'decimal'}
+              onChange={(e) => onChange({ [field]: e.target.value })}
+              placeholder={placeholder}
+              value={draft[field]}
+            />
+            <span className="text-tertiary text-[12.5px]">{hint}</span>
+          </label>
+        ))}
+      </div>
+      {invalid && (
+        <p className="text-danger text-xs" role="alert">
+          The cap is a number of dollars below 100,000,000, with at most 6
+          decimal places. The limit is a whole number from 0 to 1000. Leave a
+          field blank for none.
+        </p>
+      )}
+    </>
   )
 }
 
