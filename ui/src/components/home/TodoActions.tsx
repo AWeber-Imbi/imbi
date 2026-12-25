@@ -621,7 +621,7 @@ function ReviewerList({
     queryKey: queryKeys.reviewerCandidates(orgSlug),
   })
   return (
-    <Command>
+    <Command label="Search reviewers">
       <CommandInput autoFocus placeholder="Search people" />
       <CommandList>
         <CommandEmpty>

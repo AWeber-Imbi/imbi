@@ -790,14 +790,15 @@ class FetchLoginUsersGraphTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('bob', users)
 
     async def test_reviewer_candidates_are_logins_by_email(self) -> None:
-        async def candidates() -> list[str]:
-            result = await pull_requests.pull_request_reviewer_candidates(
+        async def candidates() -> dict[str, str]:
+            return await pull_requests.pull_request_reviewer_candidates(
                 self.org_a, self.graph, mock.Mock()
             )
-            return list(result.values())
+
+        email = f'alice-{self.org_a.removeprefix("pra-")}@example.com'
 
         # An identity alone is not enough: the person must be a member.
-        self.assertEqual(await candidates(), [])
+        self.assertEqual(await candidates(), {})
         await self.graph.execute(
             """
             MATCH (u:User {{display_name: 'alice'}}),
@@ -810,7 +811,7 @@ class FetchLoginUsersGraphTestCase(unittest.IsolatedAsyncioTestCase):
             {'org': self.org_a, 'ids': self.ids},
             ['ok'],
         )
-        self.assertEqual(await candidates(), ['alice'])
+        self.assertEqual(await candidates(), {email: 'alice'})
         await self.graph.execute(
             """
             MATCH (u:User) WHERE u.id IN {ids}
@@ -820,7 +821,7 @@ class FetchLoginUsersGraphTestCase(unittest.IsolatedAsyncioTestCase):
             {'ids': self.ids},
             ['ok'],
         )
-        self.assertEqual(await candidates(), [])
+        self.assertEqual(await candidates(), {})
 
     async def test_terminal_environments_of_the_requested_org(self) -> None:
         for org, slug in ((self.org_a, 'production'), (self.org_b, 'live')):
