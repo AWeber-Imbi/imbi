@@ -763,9 +763,11 @@ async def apply(
     ):
         await cursor.execute(
             "SELECT pg_try_advisory_xact_lock(hashtextextended('pm-proposal-"
-            "apply:' || coalesce((SELECT id::text FROM tickets.initiatives"
-            ' WHERE id = %s AND cadence IS NOT NULL), %s), 0)) AS held',
-            (proposal['initiative_id'], str(proposal['id'])),
+            "apply:' || coalesce((SELECT i.id::text FROM tickets.initiatives"
+            ' AS i JOIN tickets.initiative_proposals AS p'
+            ' ON p.initiative_id = i.id WHERE p.id = %s'
+            ' AND i.cadence IS NOT NULL), %s), 0)) AS held',
+            (proposal['id'], str(proposal['id'])),
         )
         locked = await cursor.fetchone()
         if not (locked and locked['held']):
