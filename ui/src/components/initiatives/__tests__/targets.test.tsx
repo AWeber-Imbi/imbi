@@ -1,3 +1,7 @@
+import { BrowserRouter } from 'react-router-dom'
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render as baseRender } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
@@ -156,8 +160,17 @@ describe('InitiativeTargets', () => {
   })
 
   it('hides the run of the old coverage after a target change', async () => {
-    const { rerender } = render(
+    // The test client of `render` keeps no cache. Use the default one.
+    const client = new QueryClient()
+    const { rerender } = baseRender(
       <InitiativeTargets initiative={fleet} orgSlug="acme" />,
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>
+            <BrowserRouter>{children}</BrowserRouter>
+          </QueryClientProvider>
+        ),
+      },
     )
     expect(
       await screen.findByRole('button', { name: 'Run a swarm' }),
@@ -169,6 +182,10 @@ describe('InitiativeTargets', () => {
         orgSlug="acme"
       />,
     )
+    expect(screen.queryByRole('button', { name: 'Run a swarm' })).toBeNull()
+    // Back to the first target: its earlier coverage must be gone.
+    await new Promise((resolve) => setTimeout(resolve))
+    rerender(<InitiativeTargets initiative={fleet} orgSlug="acme" />)
     expect(screen.queryByRole('button', { name: 'Run a swarm' })).toBeNull()
   })
 

@@ -62,6 +62,8 @@ export function InitiativeTargets({
   const state = params.get('state') as null | State
   const { data, error, isLoading } = useQuery({
     enabled: !!initiative.target,
+    // Not kept after a target change: see the query key.
+    gcTime: 0,
     queryFn: ({ signal }) =>
       getInitiativeCoverage(orgSlug, initiative.key, signal),
     // Per target: a run must not start with the projects of an old one.
