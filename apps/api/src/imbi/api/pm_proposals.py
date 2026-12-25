@@ -33,6 +33,7 @@ from psycopg.types import json as pg_json
 from imbi.api import (
     agent_requests,
     clickhouse_orgs,
+    initiative_cadence,
     initiatives,
     pm_claims,
     teams,
@@ -41,6 +42,7 @@ from imbi.api import (
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.preferences import availability
 from imbi.api.tickets import store as ticket_store
+from imbi.api.tickets import wakes
 from imbi.common import graph, relational
 
 LOGGER = logging.getLogger(__name__)
@@ -380,9 +382,24 @@ def _refusal(
     ):
         return CAP_REACHED
     if isinstance(new, NewTicket):
-        if initiative['room'] <= 0:
-            return LIMIT_REACHED
-        initiative['room'] -= 1
+        return _take_room(new, initiative)
+    return None
+
+
+def _take_room(new: NewTicket, initiative: Row) -> str | None:
+    """Take the place of a new ticket in the cadence and in the ticket
+    limit, or return why there is none."""
+    paced = new.action == 'create_ticket' and initiative['cadence']
+    if paced and initiative['cadence_room'] <= 0:
+        return (
+            'The cadence allows no more tickets until '
+            f'{initiative["cadence_next"]:%Y-%m-%d %H:%M %Z}'
+        )
+    if initiative['room'] <= 0:
+        return LIMIT_REACHED
+    initiative['room'] -= 1
+    if paced:
+        initiative['cadence_room'] -= 1
     return None
 
 
@@ -398,6 +415,7 @@ def _conflict_refusal(
 
 _INITIATIVE: typing.LiteralString = (
     'SELECT i.id, i.organization_id, i.key, i.roles, i.approval, i.created_by,'
+    ' i.cadence, i.cycle, i.target,'
     ' i.propose_only OR coalesce(p.propose_only, TRUE) AS propose_only,'
     ' EXISTS (SELECT 1 FROM tickets.initiative_dependencies AS d'
     ' JOIN tickets.initiatives AS o ON o.id = d.depends_on_id'
@@ -430,6 +448,23 @@ async def _initiative(
             (initiatives.DEFAULT_TICKET_LIMIT, org_id, initiative_id),
         )
         return await cursor.fetchone()
+
+
+async def _set_cadence_room(
+    conn: Conn,
+    org_id: str,
+    initiative: Row,
+    at: datetime.datetime,
+    states: tuple[str, ...] = ('pending', 'applied'),
+) -> None:
+    """Set what is left of the cadence in the period of ``at``."""
+    if not (cadence := initiative['cadence']):
+        return
+    used = await initiative_cadence.used(
+        conn, org_id, initiative['id'], cadence, at, states
+    )
+    initiative['cadence_room'] = cadence['limit'] - used
+    initiative['cadence_next'] = initiative_cadence.period(cadence, at)[1]
 
 
 async def _off(conn: Conn, actions: list[Action]) -> dict[str, str]:
@@ -534,9 +569,20 @@ async def record(
                 ' WHERE organization_id = %s AND id = %s',
                 (cost_usd, org_id, done.initiative_id),
             )
+        initiative = await _initiative(conn, org_id, done.initiative_id)
+        now = datetime.datetime.now(datetime.UTC)
+        if initiative and initiative['cadence']:
+            await wakes.wake(
+                conn,
+                org_id,
+                initiative['id'],
+                initiative_cadence.REASON,
+                initiative_cadence.period(initiative['cadence'], now)[1],
+            )
         if not actions:
             return done, None
-        initiative = await _initiative(conn, org_id, done.initiative_id)
+        if initiative:
+            await _set_cadence_room(conn, org_id, initiative, now)
         parsed = [_parse(action, initiative) for action in actions]
         named = await _in_initiative(
             conn,
@@ -781,7 +827,7 @@ async def _apply(
                 org_id,
                 _origin_kind(action),
                 str(initiative['id']),
-                idempotency_key(initiative['id'], action),
+                idempotency_key(initiative['id'], action, _cycle(initiative)),
             )
         ):
             made[index] = item['ticket'] = str(existing['short_id'])
@@ -794,6 +840,10 @@ async def _apply(
             )
             # Time off as it is now: a decision can come days later.
             off = await _off(conn, [action])
+            # The limit can be lower now than when Imbi took the action.
+            await _set_cadence_room(
+                conn, org_id, initiative, proposal['created_at'], ('applied',)
+            )
         if reason := _refusal(action, initiative, named, {}, off):
             item.update(state='refused', reason=reason)
         else:
@@ -884,16 +934,26 @@ def _origin_kind(new: NewTicket) -> str:
     return ticket_store.PM_ORIGIN
 
 
-def idempotency_key(initiative_id: uuid.UUID, new: NewTicket) -> str:
+def _cycle(initiative: Row) -> int:
+    """The cycle of the coverage, 1 when the target does not repeat."""
+    target: Row = initiative['target'] or {}
+    return initiative['cycle'] if target.get('repeat') else 1
+
+
+def idempotency_key(
+    initiative_id: uuid.UUID, new: NewTicket, cycle: int = 1
+) -> str:
     """The key of the ticket of an action (PRD F6): the initiative, the
     document, its version, and the action. The same work for the same
-    version of a spec makes one ticket."""
+    version of a spec makes one ticket in each cycle."""
     basis = [
         str(initiative_id),
         new.document,
         new.version,
         new.action,
         ' '.join((new.part or new.title).casefold().split()),
+        # Not in the first cycle, so the keys that exist stay.
+        *([cycle] if cycle > 1 else []),
     ]
     digest = hashlib.sha256(json.dumps(basis).encode()).hexdigest()
     return f'pm:{digest[:40]}'
@@ -964,7 +1024,7 @@ async def _make(
             'proposal': str(proposal['id']),
         },
     )
-    key = idempotency_key(initiative['id'], new)
+    key = idempotency_key(initiative['id'], new, _cycle(initiative))
     projects = _split(new.projects)
     person = new.assignee is None or '@' in new.assignee
     with _failures(None):

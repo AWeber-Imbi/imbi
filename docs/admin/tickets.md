@@ -635,7 +635,7 @@ In the API, `guidance` is text, and `stages` is the table, in order:
 | `exit` | `finished`: the ticket moves on when its holder closes it as done, or when its agent finishes. `decision`: the ticket moves on when the approver says yes. `fact`: the ticket moves on when Imbi sees the `fact` |
 | `fact` | For `fact`: `pr_ready`, `merged`, `released`, or `deployed`. See [Facts](#facts-move-a-ticket) |
 | `environment` | For the fact `deployed`: the slug of an environment |
-| `holder` | For `finished` and `fact`: an `agent`, a `team`, or `roles`. With no holder, the owner has the ticket while it waits for a fact. The first role that a person has gets the ticket. If nobody has a role, or the agent is disabled, the owner gets it |
+| `holder` | For `finished` and `fact`: an `agent`, a `team`, `"owner_team": true`, or `roles`. `owner_team` is the team that owns the projects of the ticket. When the ticket has no project, or more than one team owns them, the owner gets it. With no holder, the owner has the ticket while it waits for a fact. The first role that a person has gets the ticket. If nobody has a role, or the agent is disabled, the owner gets it |
 | `approver` | For `decision`: an `agent`, a `role`, or both. With both, the agent gets the ticket and can ask the person in the role. That person can also decide while the agent does not work on the ticket. With neither, the ticket moves on at once |
 | `on_no` | The earlier stage that a ticket goes to after a no. With no value, the ticket closes. After three noes of an agent at the gate, a person decides, so a loop of agents has a limit |
 
@@ -1223,8 +1223,18 @@ itself.
   `ticket_limit` of `PUT /organizations/{org}/pm-agent`, 20 by default.
   Imbi refuses each new ticket over the limit.
 
+- **Cadence:** `cadence` of an initiative limits the tickets that the PM
+  agent creates in a day or a week, such as
+  `{"limit": 1, "per": "day", "timezone": "America/New_York"}`. With no
+  cadence (`null`, the default), there is no such limit. A period starts
+  at midnight in the time zone, a week on Monday. The `create_ticket`
+  actions that are pending or applied count; tickets of people and
+  analysis tickets do not. Imbi refuses an action over the limit, and
+  wakes the PM agent when the next period opens. An open ticket does not
+  stop the next one. The ticket limit still applies.
+
   Only a person with `initiative:process` can change the cap, the
-  limits, and the Slack channel of the digest.
+  cadence, the limits, and the Slack channel of the digest.
 - **Status digest (PRD I4):** after the daily pass of the PM agent, Imbi
   posts a digest of each active initiative that has a `slack_channel` (a
   channel ID, such as `C0123456789`). The digest has the progress, the
@@ -1352,7 +1362,13 @@ The **Targets** tab also shows how many covered projects are done. A project is
 done when a ticket of the initiative for it closed as done, and no ticket
 of the initiative for it is open. Each project also shows if its tickets
 are open, if all of them closed and none as done, or if it has no ticket
-yet. The PM agent gets the same numbers, and the projects with no ticket.
+yet. The PM agent gets the same numbers, and the projects with no ticket,
+in the order of the project types of the target and then by name.
+
+A stream can set `"repeat": true` in its target. When no covered project is
+without a ticket and none has an open ticket, a new cycle starts at the next
+wake of the PM agent. The coverage then counts only the tickets of the
+current cycle.
 
 With `swarm:run`, **Run a swarm** starts a run of a swarm over the target.
 Each ticket of the run, the planner too, is in the initiative. The run then

@@ -109,6 +109,54 @@ class PMProposalTestCase(test_pm_agent.PMAgentTestCase):
         return row[0] if row else 0
 
 
+class CadenceTests(PMProposalTestCase):
+    async def test_one_ticket_a_day(self) -> None:
+        response = await self.patch(
+            'LEADS', cadence={'limit': 1, 'per': 'day', 'timezone': 'UTC'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        # The person ticket of ``propose`` does not count.
+        first = await self.propose(_ticket(), _ticket(title='Another'))
+        self.assertEqual(
+            [a['state'] for a in first['actions']], ['applied', 'refused']
+        )
+        self.assertIn('cadence', first['actions'][1]['reason'])
+        second = await self.propose(_ticket(title='Third'))
+        self.assertEqual(second['actions'][0]['state'], 'refused')
+        # The next day.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.initiative_proposals SET created_at ='
+                " created_at - interval '1 day' WHERE organization_id = %s",
+                (self.org,),
+            )
+        third = await self.propose(_ticket(title='Third'))
+        self.assertEqual(third['actions'][0]['state'], 'applied')
+
+    async def test_a_wake_waits_for_the_next_day(self) -> None:
+        response = await self.patch(
+            'LEADS', cadence={'limit': 1, 'per': 'day', 'timezone': 'UTC'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.propose(_ticket())
+        due = (
+            "SELECT due_at > now() + interval '5 minutes', reasons"
+            ' FROM tickets.initiative_wakes WHERE organization_id = %s'
+        )
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(due, (self.org,))
+            self.assertEqual(
+                await cursor.fetchall(), [(True, ['cadence.due'])]
+            )
+        # A change brings the wake forward.
+        await self.ticket(initiative='LEADS')
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(due, (self.org,))
+            later, reasons = (await cursor.fetchall())[0]
+        self.assertFalse(later)
+        self.assertEqual(len(reasons), 2)
+
+
 class ApplyTests(PMProposalTestCase):
     async def test_applied_at_once_with_no_approver(self) -> None:
         response = await self.patch(

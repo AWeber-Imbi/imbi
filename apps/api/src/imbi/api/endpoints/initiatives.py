@@ -15,6 +15,7 @@ import datetime
 import decimal
 import typing
 import uuid
+import zoneinfo
 from collections import abc
 
 import fastapi
@@ -84,6 +85,7 @@ FIELD_PERMISSIONS = {
     'agents_answer_requests': 'initiative:process',
     'spending_cap': 'initiative:process',
     'ticket_limit': 'initiative:process',
+    'cadence': 'initiative:process',
     # The digest holds ticket titles, the cost, and the blockers.
     'slack_channel': 'initiative:process',
 }
@@ -99,6 +101,7 @@ _PERSON_FIELDS = {
     'agents_answer_requests': 'the setting that agents answer requests',
     'spending_cap': 'the spending cap',
     'ticket_limit': 'the ticket limit',
+    'cadence': 'the cadence',
     'slack_channel': 'the Slack channel of the digest',
     # The PM agent reads the notes: text from an agent would go into
     # its prompt. The PM agent changes them by a proposal (ADR 0040).
@@ -169,8 +172,9 @@ class InitiativeApproval(pydantic.BaseModel):
 
 
 class StageHolder(pydantic.BaseModel):
-    """Who holds the ticket in a stage: an agent, a team, or the first of
-    the roles that a person has."""
+    """Who holds the ticket in a stage: an agent, a team, the team that
+    owns the project of the ticket, or the first of the roles that a
+    person has."""
 
     agent: _Slug | None = pydantic.Field(
         default=None, description='The slug of an agent of the org.'
@@ -179,6 +183,12 @@ class StageHolder(pydantic.BaseModel):
         default=None,
         description='The slug of a team of the org. Any member can take the '
         'ticket.',
+    )
+    owner_team: bool = pydantic.Field(
+        default=False,
+        description='The team that owns the projects of the ticket. When '
+        'it has no project, or more than one team owns them, the owner of '
+        'the ticket holds it.',
     )
     roles: typing.Annotated[
         list[str], pydantic.AfterValidator(tickets_api.label_names)
@@ -262,13 +272,23 @@ class InitiativeStage(pydantic.BaseModel):
     @pydantic.model_validator(mode='after')
     def _exit(self) -> typing.Self:
         holders = sum(
-            map(bool, (self.holder.agent, self.holder.team, self.holder.roles))
+            map(
+                bool,
+                (
+                    self.holder.agent,
+                    self.holder.team,
+                    self.holder.owner_team,
+                    self.holder.roles,
+                ),
+            )
         )
         if self.exit == 'decision':
             if holders:
                 raise ValueError('the approver holds a decision')
         elif holders > 1 or (not holders and self.exit == 'finished'):
-            raise ValueError('the holder is an agent, a team, or roles')
+            raise ValueError(
+                'the holder is an agent, a team, the owning team, or roles'
+            )
         elif self.on_no or any(self.approver.model_dump().values()):
             raise ValueError('only a decision has an approver and on_no')
         if (self.exit == 'fact') != (self.fact is not None):
@@ -337,12 +357,36 @@ class InitiativeTarget(pydantic.BaseModel):
         max_length=1000,
         description='The ids of projects of the org.',
     )
+    repeat: bool = pydantic.Field(
+        default=False,
+        description='Only for a stream: a new cycle of coverage starts '
+        'when each covered project has a ticket and none is open.',
+    )
 
     @pydantic.model_validator(mode='after')
     def _one(self) -> typing.Self:
         if (self.project_types is None) == (self.project_ids is None):
             raise ValueError('name project types or a list of projects')
         return self
+
+
+def _zone(value: str) -> str:
+    try:
+        zoneinfo.ZoneInfo(value)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError) as e:
+        raise ValueError(f'{value!r} is not a time zone') from e
+    return value
+
+
+class InitiativeCadence(pydantic.BaseModel):
+    """The most tickets that the PM agent creates in a period. A period
+    starts at midnight, a week on Monday."""
+
+    limit: int = pydantic.Field(ge=1, le=100)
+    per: typing.Literal['day', 'week'] = 'day'
+    timezone: typing.Annotated[str, pydantic.AfterValidator(_zone)] = (
+        pydantic.Field(description='An IANA time zone name.')
+    )
 
 
 class InitiativeWrite(pydantic.BaseModel):
@@ -435,6 +479,11 @@ class InitiativeWrite(pydantic.BaseModel):
         'coverage counts the covered projects that are done. ``null``: no '
         'target.',
     )
+    cadence: InitiativeCadence | None = pydantic.Field(
+        default=None,
+        description='How many tickets the PM agent creates in a day or a '
+        'week. ``null``: no cadence.',
+    )
 
     @pydantic.field_validator('name')
     @classmethod
@@ -455,6 +504,8 @@ class InitiativeWrite(pydantic.BaseModel):
             and self.target_date < self.start_date
         ):
             raise ValueError('target_date must not be before start_date')
+        if self.target and self.target.repeat and self.kind != 'stream':
+            raise ValueError('only the target of a stream repeats')
         return self
 
 
@@ -615,8 +666,12 @@ class InitiativeCoverage(pydantic.BaseModel):
 
     done: int
     total: int
+    cycle: int = pydantic.Field(
+        default=1, description='The current cycle of a target that repeats.'
+    )
     projects: list[CoveredProject] = pydantic.Field(
-        description='By name. Empty when the initiative has no target.'
+        description='In the order of the project types of the target, then '
+        'by name. Empty when the initiative has no target.'
     )
 
 
@@ -833,7 +888,7 @@ async def _values(
         if missing:
             raise _unprocessable(f'{kind} {min(missing)!r} is not in the org')
     if data.target is not None and data.target.model_dump(
-        exclude_none=True
+        exclude_defaults=True
     ) != (current or {}).get('target'):
         values['target'] = await _checked_target(
             db, org_slug, org_id, data.target
@@ -853,11 +908,17 @@ async def _checked_target(
     if target.project_types is not None:
         for slug in target.project_types:
             await tickets_api.require_project_type(db, org_id, slug)
-        return {'project_types': target.project_types}
+        return {
+            'project_types': target.project_types,
+            **({'repeat': True} if target.repeat else {}),
+        }
     found = await tickets_api.project_slugs(
         db, org_slug, target.project_ids or []
     )
-    return {'project_ids': [project_id for project_id, _ in found]}
+    return {
+        'project_ids': [project_id for project_id, _ in found],
+        **({'repeat': True} if target.repeat else {}),
+    }
 
 
 def _require(auth: permissions.AuthContext, needed: str, changed: str) -> None:
@@ -1081,9 +1142,14 @@ async def get_initiative_coverage(
 
     """
     row = await _initiative(db, org_id, key)
-    return InitiativeCoverage.model_validate(
-        await initiative_targets.coverage(db, org_id, row['id'], row['target'])
+    found = await initiative_targets.coverage(
+        db,
+        org_id,
+        row['id'],
+        row['target'],
+        initiative_targets.since(row),
     )
+    return InitiativeCoverage.model_validate({**found, 'cycle': row['cycle']})
 
 
 @initiatives_router.get('/{key}')
@@ -1451,14 +1517,31 @@ class PMTicket(_PMTicketBase):
     )
 
 
+class PMProject(pydantic.BaseModel):
+    """A covered project with no ticket."""
+
+    slug: str
+    name: str
+    type: str | None
+
+
+class PMCadence(InitiativeCadence):
+    """What is left of the cadence."""
+
+    used: int = pydantic.Field(
+        description='The tickets that count in this period.'
+    )
+    next_period: datetime.datetime
+
+
 class PMCoverage(pydantic.BaseModel):
     """The projects that the target of the initiative covers."""
 
     done: int
     total: int
-    no_ticket: list[str] = pydantic.Field(
-        description='The slugs of the covered projects with no ticket in '
-        'the initiative yet, at most 100.'
+    no_ticket: list[PMProject] = pydantic.Field(
+        description='The covered projects with no ticket in the initiative '
+        'yet, at most 100, in the order to take them.'
     )
 
 
@@ -1553,6 +1636,12 @@ class PMInitiative(pydantic.BaseModel):
     )
     coverage: PMCoverage | None = pydantic.Field(
         default=None, description='``null``: the initiative has no target.'
+    )
+    now: datetime.datetime | None = pydantic.Field(
+        default=None, description='The time of the claim.'
+    )
+    cadence: PMCadence | None = pydantic.Field(
+        default=None, description='``null``: the initiative has no cadence.'
     )
 
 

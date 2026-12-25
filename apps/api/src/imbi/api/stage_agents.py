@@ -1,7 +1,9 @@
-"""Find the agent that holds a stage of a process (ADR 0039).
+"""Find the agent or the team that holds a stage of a process (ADR
+0039).
 
-The ticket store moves tickets in PostgreSQL, and the agents are in the
-graph. :func:`hook` gives the store this lookup.
+The ticket store moves tickets in PostgreSQL, and the agents and the
+owners of projects are in the graph. :func:`hook` gives the store these
+lookups.
 """
 
 import contextlib
@@ -10,7 +12,7 @@ from collections import abc
 
 import fastapi
 
-from imbi.api import tickets
+from imbi.api import teams, tickets
 from imbi.api.endpoints import harness
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.common import graph
@@ -34,6 +36,7 @@ async def find(
 
 def register(db: graph.Graph) -> None:
     tickets.register_agent_resolver(functools.partial(find, db))
+    tickets.register_owner_resolver(functools.partial(teams.only_owner, db))
 
 
 @contextlib.asynccontextmanager
@@ -50,3 +53,4 @@ async def hook() -> abc.AsyncGenerator[None]:
         yield
     finally:
         tickets.register_agent_resolver(None)
+        tickets.register_owner_resolver(None)

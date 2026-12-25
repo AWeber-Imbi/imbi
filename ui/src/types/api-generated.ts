@@ -22530,6 +22530,8 @@ export interface components {
             slack_channel?: string | null;
             /** @description The projects that the initiative covers. Its coverage counts the covered projects that are done. ``null``: no target. */
             target?: components["schemas"]["InitiativeTarget"] | null;
+            /** @description How many tickets the PM agent creates in a day or a week. ``null``: no cadence. */
+            cadence?: components["schemas"]["InitiativeCadence"] | null;
             /**
              * Id
              * Format: uuid
@@ -22620,6 +22622,26 @@ export interface components {
             agents?: string[];
         };
         /**
+         * InitiativeCadence
+         * @description The most tickets that the PM agent creates in a period. A period
+         *     starts at midnight, a week on Monday.
+         */
+        InitiativeCadence: {
+            /** Limit */
+            limit: number;
+            /**
+             * Per
+             * @default day
+             * @enum {string}
+             */
+            per: "day" | "week";
+            /**
+             * Timezone
+             * @description An IANA time zone name.
+             */
+            timezone: string;
+        };
+        /**
          * InitiativeCoverage
          * @description The covered projects that are done, out of all of them (PRD K2).
          */
@@ -22629,8 +22651,14 @@ export interface components {
             /** Total */
             total: number;
             /**
+             * Cycle
+             * @description The current cycle of a target that repeats.
+             * @default 1
+             */
+            cycle: number;
+            /**
              * Projects
-             * @description By name. Empty when the initiative has no target.
+             * @description In the order of the project types of the target, then by name. Empty when the initiative has no target.
              */
             projects: components["schemas"]["CoveredProject"][];
         };
@@ -22863,6 +22891,12 @@ export interface components {
              * @description The ids of projects of the org.
              */
             project_ids?: string[] | null;
+            /**
+             * Repeat
+             * @description Only for a stream: a new cycle of coverage starts when each covered project has a ticket and none is open.
+             * @default false
+             */
+            repeat: boolean;
         };
         /**
          * InitiativeWeights
@@ -22984,6 +23018,8 @@ export interface components {
             slack_channel?: string | null;
             /** @description The projects that the initiative covers. Its coverage counts the covered projects that are done. ``null``: no target. */
             target?: components["schemas"]["InitiativeTarget"] | null;
+            /** @description How many tickets the PM agent creates in a day or a week. ``null``: no cadence. */
+            cadence?: components["schemas"]["InitiativeCadence"] | null;
         };
         /**
          * InstalledPluginResponse
@@ -25418,6 +25454,35 @@ export interface components {
             waiting: number;
         };
         /**
+         * PMCadence
+         * @description What is left of the cadence.
+         */
+        PMCadence: {
+            /** Limit */
+            limit: number;
+            /**
+             * Per
+             * @default day
+             * @enum {string}
+             */
+            per: "day" | "week";
+            /**
+             * Timezone
+             * @description An IANA time zone name.
+             */
+            timezone: string;
+            /**
+             * Used
+             * @description The tickets that count in this period.
+             */
+            used: number;
+            /**
+             * Next Period
+             * Format: date-time
+             */
+            next_period: string;
+        };
+        /**
          * PMClaim
          * @description Work for the PM agent (ADR 0040): a wake of one initiative, or the
          *     daily pass over all of them.
@@ -25457,9 +25522,9 @@ export interface components {
             total: number;
             /**
              * No Ticket
-             * @description The slugs of the covered projects with no ticket in the initiative yet, at most 100.
+             * @description The covered projects with no ticket in the initiative yet, at most 100, in the order to take them.
              */
-            no_ticket: string[];
+            no_ticket: components["schemas"]["PMProject"][];
         };
         /**
          * PMDocument
@@ -25538,6 +25603,13 @@ export interface components {
             };
             /** @description ``null``: the initiative has no target. */
             coverage?: components["schemas"]["PMCoverage"] | null;
+            /**
+             * Now
+             * @description The time of the claim.
+             */
+            now?: string | null;
+            /** @description ``null``: the initiative has no cadence. */
+            cadence?: components["schemas"]["PMCadence"] | null;
         };
         /**
          * PMInitiativeSummary
@@ -25591,6 +25663,18 @@ export interface components {
             off_until: string | null;
             /** Working Now */
             working_now: boolean;
+        };
+        /**
+         * PMProject
+         * @description A covered project with no ticket.
+         */
+        PMProject: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string | null;
         };
         /**
          * PMQuestion
@@ -30968,8 +31052,9 @@ export interface components {
         };
         /**
          * StageHolder
-         * @description Who holds the ticket in a stage: an agent, a team, or the first of
-         *     the roles that a person has.
+         * @description Who holds the ticket in a stage: an agent, a team, the team that
+         *     owns the project of the ticket, or the first of the roles that a
+         *     person has.
          */
         StageHolder: {
             /**
@@ -30982,6 +31067,12 @@ export interface components {
              * @description The slug of a team of the org. Any member can take the ticket.
              */
             team?: string | null;
+            /**
+             * Owner Team
+             * @description The team that owns the projects of the ticket. When it has no project, or more than one team owns them, the owner of the ticket holds it.
+             * @default false
+             */
+            owner_team: boolean;
             /**
              * Roles
              * @description Roles of the ticket or the initiative, in order.
