@@ -1,0 +1,193 @@
+"""The conversation of the people of an initiative with the PM agent
+(ADR 0040).
+
+A person runs the PM agent, with or without a message, and the wake is
+due at once. The claim gives the PM agent the recent messages and marks
+the runs that wait for an answer. Its result holds the reply and its
+reasoning. A model call that fails is recorded too.
+
+A ``person`` row is one run: its ``body`` is the message, or empty.
+"""
+
+import typing
+import uuid
+
+import psycopg
+from psycopg import rows
+
+from imbi.common import graph
+
+type Row = dict[str, typing.Any]
+
+#: The most messages that the API returns.
+MAX_LISTED = 200
+#: The most messages that a wake gives to the PM agent.
+MAX_CLAIMED = 20
+
+_COLUMNS: typing.LiteralString = (
+    'id, kind, author, body, reasoning, claim, created_at'
+)
+
+# Due now, not after `wakes.DELAY`: a person waits for the answer.
+_WAKE_NOW: typing.LiteralString = (
+    'INSERT INTO tickets.initiative_wakes AS w'
+    ' (initiative_id, organization_id, due_at, reasons)'
+    ' VALUES (%(initiative)s, %(org)s, now(),'
+    ' jsonb_build_array(%(reason)s::text))'
+    ' ON CONFLICT (initiative_id) DO UPDATE'
+    ' SET reasons = w.reasons || excluded.reasons, due_at = now()'
+)
+
+
+async def add(
+    conn: psycopg.AsyncConnection[typing.Any],
+    org_id: str,
+    initiative_id: uuid.UUID,
+    kind: typing.Literal['person', 'pm', 'error'],
+    author: str,
+    body: str,
+    reasoning: str = '',
+) -> Row:
+    async with conn.cursor(row_factory=rows.dict_row) as cursor:
+        await cursor.execute(
+            'INSERT INTO tickets.pm_messages (organization_id,'  # noqa: S608
+            ' initiative_id, kind, author, body, reasoning)'
+            ' VALUES (%s, %s, %s, %s, %s, %s) RETURNING ' + _COLUMNS,
+            (org_id, initiative_id, kind, author, body, reasoning),
+        )
+        return typing.cast('Row', await cursor.fetchone())
+
+
+async def run(
+    db: graph.Graph,
+    org_id: str,
+    initiative_id: uuid.UUID,
+    author: str,
+    body: str,
+) -> Row:
+    """Store a run that a person asked for, and make the wake due now."""
+    async with db.pool.connection() as conn, conn.transaction():
+        row = await add(conn, org_id, initiative_id, 'person', author, body)
+        await conn.execute(
+            _WAKE_NOW,
+            {
+                'initiative': initiative_id,
+                'org': org_id,
+                'reason': f'run.requested {row["id"]}',
+            },
+        )
+    return row
+
+
+async def recent(
+    db: graph.Graph, org_id: str, initiative_id: uuid.UUID, limit: int
+) -> list[Row]:
+    """The newest messages of the initiative, oldest first."""
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(
+            'SELECT ' + _COLUMNS + ' FROM tickets.pm_messages'  # noqa: S608
+            ' WHERE organization_id = %s AND initiative_id = %s'
+            ' ORDER BY created_at DESC, id LIMIT %s',
+            (org_id, initiative_id, limit),
+        )
+        return list(reversed(await cursor.fetchall()))
+
+
+async def take(
+    conn: psycopg.AsyncConnection[typing.Any],
+    org_id: str,
+    initiative_id: uuid.UUID,
+    claim_id: uuid.UUID,
+) -> None:
+    """Give the runs that wait for an answer to this claim. A claim that
+    timed out gives them to the next one."""
+    await conn.execute(
+        'UPDATE tickets.pm_messages SET claim = %s'
+        ' WHERE organization_id = %s AND initiative_id = %s'
+        " AND kind = 'person' AND NOT answered",
+        (claim_id, org_id, initiative_id),
+    )
+
+
+async def finish(
+    conn: psycopg.AsyncConnection[typing.Any],
+    org_id: str,
+    initiative_id: uuid.UUID,
+    claim_id: uuid.UUID,
+    author: str,
+    reply: str,
+    summary: str,
+    reasoning: str,
+) -> None:
+    """Record the answer of a claim that is done, and clear the last
+    failure. A run that a person asked for always gets an answer."""
+    cursor = await conn.execute(
+        'UPDATE tickets.pm_messages SET answered = TRUE'
+        " WHERE organization_id = %s AND claim = %s AND kind = 'person'",
+        (org_id, claim_id),
+    )
+    if cursor.rowcount:
+        reply = reply or summary or 'No actions.'
+    if reply:
+        await add(conn, org_id, initiative_id, 'pm', author, reply, reasoning)
+    await conn.execute(
+        'UPDATE tickets.initiatives SET pm_failed_at = NULL,'
+        ' pm_failure_code = NULL WHERE organization_id = %s AND id = %s',
+        (org_id, initiative_id),
+    )
+
+
+async def last_failure(
+    db: graph.Graph, org_id: str, initiative_id: uuid.UUID
+) -> Row:
+    """``failed_at`` and ``code`` of the last PM run, both ``None`` when
+    it did not fail."""
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(
+            'SELECT pm_failed_at AS failed_at, pm_failure_code AS code'
+            ' FROM tickets.initiatives'
+            ' WHERE organization_id = %s AND id = %s',
+            (org_id, initiative_id),
+        )
+        return typing.cast('Row', await cursor.fetchone())
+
+
+async def failed(
+    db: graph.Graph,
+    org_id: str,
+    claim_id: uuid.UUID,
+    author: str,
+    code: str,
+    error: str,
+) -> bool:
+    """Record that the model call of an open wake claim failed. The claim
+    stays open, so it is tried again. A repeat of the newest error is not
+    recorded again. False: the organization has no such open wake."""
+    async with db.pool.connection() as conn, conn.transaction():
+        cursor = await conn.execute(
+            'SELECT initiative_id FROM tickets.initiative_wakes'
+            ' WHERE organization_id = %s AND claim = %s FOR UPDATE',
+            (org_id, claim_id),
+        )
+        if (found := await cursor.fetchone()) is None:
+            return False
+        await conn.execute(
+            'UPDATE tickets.initiatives SET pm_failed_at = now(),'
+            ' pm_failure_code = %s WHERE organization_id = %s AND id = %s',
+            (code, org_id, found[0]),
+        )
+        cursor = await conn.execute(
+            'SELECT kind, body FROM tickets.pm_messages'
+            ' WHERE organization_id = %s AND initiative_id = %s'
+            ' ORDER BY created_at DESC, id LIMIT 1',
+            (org_id, found[0]),
+        )
+        if await cursor.fetchone() != ('error', error):
+            await add(conn, org_id, found[0], 'error', author, error)
+    return True

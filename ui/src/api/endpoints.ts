@@ -192,6 +192,8 @@ import type {
   PluginEntityCreate,
   PluginPackage,
   PMAgent,
+  PMMessage,
+  PMRuns,
   PoolShares,
   ProblemPackagesResponse,
   Project,
@@ -4813,6 +4815,22 @@ export const rejectInitiativeProposal = (
   apiClient.post<InitiativeProposal>(
     `${initiativePath(orgSlug, key)}/proposals/${encodeURIComponent(id)}/reject`,
   )
+
+export const listPMRuns = async (
+  orgSlug: string,
+  key: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<PMRuns>(
+    `${initiativePath(orgSlug, key)}/pm-agent/runs`,
+    undefined,
+    signal,
+  )
+
+export const runPMAgent = (orgSlug: string, key: string, message: string) =>
+  apiClient.post<PMMessage>(`${initiativePath(orgSlug, key)}/pm-agent/runs`, {
+    message,
+  })
 
 /** The repositories where a gate before the merge does not hold. */
 export const listInitiativeMergeChecks = (

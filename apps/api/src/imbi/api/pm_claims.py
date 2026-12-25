@@ -14,7 +14,13 @@ import uuid
 import psycopg
 from psycopg import rows
 
-from imbi.api import agent_refs, initiative_targets, initiatives, pm_digest
+from imbi.api import (
+    agent_refs,
+    initiative_targets,
+    initiatives,
+    pm_chat,
+    pm_digest,
+)
 from imbi.api.preferences import availability
 from imbi.api.tickets import numbers, wakes
 from imbi.api.tickets import store as ticket_store
@@ -147,7 +153,8 @@ _CONTENT: typing.LiteralString = (
 _WAKE_DONE: typing.LiteralString = (
     'UPDATE tickets.initiative_wakes'
     " SET claim = NULL, claimed_at = NULL, claimed = '[]',"
-    ' due_at = now() + %(delay)s'
+    " due_at = CASE WHEN position('\"run.requested ' IN reasons::text) > 0"
+    ' THEN now() ELSE now() + %(delay)s END'
     ' WHERE organization_id = %(org)s AND claim = %(claim)s'
     ' RETURNING initiative_id'
 )
@@ -256,6 +263,7 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
         pools = await numbers.pool_shares(
             conn, org_id, initiative_id, pm_digest.DAYS
         )
+        await pm_chat.take(conn, org_id, initiative_id, wake['claim'])
         holders = [*open_tickets, *([blocks_most] if blocks_most else [])]
         people = await availability.of(
             conn,
@@ -288,6 +296,13 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
             'questions': questions,
             'people': people,
             'coverage': await _coverage(db, org_id, wake),
+            'messages': [
+                {**m, 'waiting': m['claim'] == wake['claim']}
+                for m in await pm_chat.recent(
+                    db, org_id, initiative_id, pm_chat.MAX_CLAIMED
+                )
+                if m['kind'] != 'error'
+            ],
         },
         'reasons': wake['claimed'],
         'initiatives': others,

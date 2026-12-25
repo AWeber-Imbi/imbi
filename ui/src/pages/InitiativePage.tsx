@@ -9,10 +9,12 @@ import { InitiativeDecisions } from '@/components/initiatives/InitiativeDecision
 import { InitiativeDocuments } from '@/components/initiatives/InitiativeDocuments'
 import { InitiativeNumbers } from '@/components/initiatives/InitiativeNumbers'
 import { InitiativeOverview } from '@/components/initiatives/InitiativeOverview'
+import { InitiativePM } from '@/components/initiatives/InitiativePM'
 import { InitiativeProcess } from '@/components/initiatives/InitiativeProcess'
 import { InitiativeSettings } from '@/components/initiatives/InitiativeSettings'
 import { InitiativeTargets } from '@/components/initiatives/InitiativeTargets'
 import { InitiativeTickets } from '@/components/initiatives/InitiativeTickets'
+import { PMFailure } from '@/components/initiatives/PMFailure'
 import { StatusActions } from '@/components/initiatives/StatusActions'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
@@ -21,6 +23,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 
 const TABS = [
   ['overview', 'Overview'],
+  ['pm', 'PM'],
   ['tickets', 'Tickets'],
   ['board', 'Board'],
   ['process', 'Process'],
@@ -87,6 +90,14 @@ export function InitiativePage() {
               ),
             }))}
           />
+          <PMFailure initiativeKey={initiative.key} orgSlug={orgSlug} />
+          {tab === 'pm' && (
+            <InitiativePM
+              initiative={initiative}
+              key={initiative.id}
+              orgSlug={orgSlug}
+            />
+          )}
           {tab === 'overview' && (
             <InitiativeOverview initiative={initiative} orgSlug={orgSlug} />
           )}

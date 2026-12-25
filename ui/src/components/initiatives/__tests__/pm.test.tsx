@@ -1,0 +1,74 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  listInitiativeProposals,
+  listPMRuns,
+  runPMAgent,
+} from '@/api/endpoints'
+import { fireEvent, render, screen, waitFor } from '@/test/utils'
+import type { Initiative, PMMessage } from '@/types'
+
+import { InitiativePM } from '../InitiativePM'
+
+const held = vi.hoisted(() => ({ permissions: new Set<string>() }))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/api/endpoints', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/endpoints')>()),
+  listInitiativeProposals: vi.fn(),
+  listPMRuns: vi.fn(),
+  runPMAgent: vi.fn(),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useHasPermission', () => ({
+  useHasPermission: (name: string) => held.permissions.has(name),
+}))
+
+const fleet = { id: 'i1', key: 'FLEET', status: 'active' } as Initiative
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  held.permissions = new Set(['initiative:process', 'initiative:write'])
+  vi.mocked(listInitiativeProposals).mockResolvedValue({ proposals: [] })
+  vi.mocked(listPMRuns).mockResolvedValue({
+    code: null,
+    failed_at: null,
+    messages: [
+      {
+        author: 'imbi-pm',
+        body: 'All is on track.',
+        created_at: '2026-12-25T12:00:00Z',
+        id: 'm1',
+        kind: 'pm',
+        reasoning: 'No ticket waits.',
+      } as PMMessage,
+    ],
+  })
+  vi.mocked(runPMAgent).mockResolvedValue({} as PMMessage)
+})
+
+describe('InitiativePM', () => {
+  it('shows the reply and sends a message', async () => {
+    render(<InitiativePM initiative={fleet} orgSlug="acme" />)
+    expect(await screen.findByText('All is on track.')).toBeInTheDocument()
+    expect(screen.getByText('No ticket waits.')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'Audit billing' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(runPMAgent).toHaveBeenCalledWith('acme', 'FLEET', 'Audit billing'),
+    )
+  })
+
+  it('runs with no message field without initiative:process', async () => {
+    held.permissions.delete('initiative:process')
+    render(<InitiativePM initiative={fleet} orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Run PM agent' }))
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(runPMAgent).toHaveBeenCalledWith('acme', 'FLEET', ''),
+    )
+  })
+})

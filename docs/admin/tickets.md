@@ -1337,6 +1337,24 @@ GET /organizations/{org}/initiatives/{key}/numbers?days=30
 GET /organizations/{org}/initiatives/pool-shares?team=platform&days=30
 ```
 
+### Talk to the PM agent
+
+The **PM** tab of an initiative runs the PM agent now and shows its
+replies, the reasoning of the model, each failed model call, and each
+proposal. A run needs `initiative:write`. A run with a message also needs
+`initiative:process`. The message is direction for that run only, and it
+is not saved to the guidance. An agent cannot call the route. An action
+that you ask for is a proposal with the usual limits and approvals. A run
+is refused when the PM agent is off or paused, or the initiative is not
+active.
+
+```http
+GET /organizations/{org}/initiatives/{key}/pm-agent/runs
+POST /organizations/{org}/initiatives/{key}/pm-agent/runs
+
+{"message": "Audit the billing API next."}
+```
+
 ### Targets of an initiative
 
 A target names the projects that an initiative covers: all the projects of

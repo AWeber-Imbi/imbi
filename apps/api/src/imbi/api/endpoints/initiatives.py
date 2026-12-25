@@ -25,6 +25,7 @@ from imbi.api import (
     initiative_targets,
     initiatives,
     merge_checks,
+    pm_chat,
     pm_claims,
     pm_digest,
     pm_proposals,
@@ -1508,6 +1509,23 @@ class PMPerson(pydantic.BaseModel):
     working_now: bool
 
 
+class PMMessage(pydantic.BaseModel):
+    """A message of the conversation of an initiative with the PM agent."""
+
+    id: uuid.UUID
+    kind: typing.Literal['person', 'pm', 'error']
+    author: str
+    body: str
+    reasoning: str = pydantic.Field(
+        description='For ``pm``: why the PM agent answered so.'
+    )
+    waiting: bool = pydantic.Field(
+        default=False,
+        description='In a claim: a run that this claim must answer.',
+    )
+    created_at: datetime.datetime
+
+
 class PMInitiative(pydantic.BaseModel):
     """The initiative of a wake."""
 
@@ -1547,6 +1565,11 @@ class PMInitiative(pydantic.BaseModel):
     )
     coverage: PMCoverage | None = pydantic.Field(
         default=None, description='``null``: the initiative has no target.'
+    )
+    messages: list[PMMessage] = pydantic.Field(
+        default_factory=list[PMMessage],
+        description='The newest messages between people and the PM agent, '
+        'oldest first, at most 20.',
     )
 
 
@@ -1620,6 +1643,43 @@ class PMResult(pydantic.BaseModel):
     cost_usd: decimal.Decimal | None = pydantic.Field(
         default=None, ge=0, lt=10**8, description='The cost of the call.'
     )
+    reply: str = pydantic.Field(
+        default='',
+        max_length=tickets_api.MAX_TEXT_LENGTH,
+        description='The answer to the messages of people.',
+    )
+    reasoning: str = pydantic.Field(
+        default='', max_length=tickets_api.MAX_TEXT_LENGTH
+    )
+
+
+class PMFailure(pydantic.BaseModel):
+    code: str = pydantic.Field(min_length=1, max_length=100)
+    error: str = pydantic.Field(min_length=1, max_length=2000)
+
+
+@pm_agent_router.post('/claims/{claim_id}/failed', status_code=204)
+async def fail_pm_work(
+    org_id: OrgId,
+    claim_id: uuid.UUID,
+    data: PMFailure,
+    db: graph.Pool,
+    auth: PlanAuth,
+) -> None:
+    """Record that the model call of a wake claim failed, for imbi-pm.
+    The claim stays open, so it is tried again.
+
+    Raises:
+        403: The caller does not have ``initiative:plan``.
+        404: The organization has no such open wake claim.
+
+    """
+    if not await pm_chat.failed(
+        db, org_id, claim_id, auth.principal_name, data.code, data.error
+    ):
+        raise fastapi.HTTPException(
+            status_code=404, detail='The claim is not open'
+        )
 
 
 @pm_agent_router.post('/claims/{claim_id}/done', status_code=204)
@@ -1655,6 +1715,8 @@ async def finish_pm_work(
             data.actions,
             data.cost_usd,
             auth.principal_name,
+            data.reply,
+            data.reasoning,
         )
     except pm_proposals.ClaimNotOpen as e:
         raise fastapi.HTTPException(
@@ -1737,6 +1799,96 @@ class ProposalAccept(pydantic.BaseModel):
         default_factory=list[int],
         max_length=50,
         description='The indexes of the actions not to apply.',
+    )
+
+
+class PMRun(pydantic.BaseModel):
+    message: typing.Annotated[
+        str,
+        pydantic.StringConstraints(strip_whitespace=True, max_length=4000),
+    ] = pydantic.Field(
+        default='', description='Direction for this run. It is not saved.'
+    )
+
+
+class PMRuns(pydantic.BaseModel):
+    """The conversation of an initiative with the PM agent."""
+
+    messages: list[PMMessage] = pydantic.Field(
+        description='The newest 200, oldest first. A ``person`` message '
+        'is a run that a person asked for.'
+    )
+    failed_at: datetime.datetime | None = pydantic.Field(
+        description='When the last PM run failed. ``null``: it did not.'
+    )
+    code: str | None = pydantic.Field(
+        description='The error code of that run.'
+    )
+
+
+@initiatives_router.get('/{key}/pm-agent/runs')
+async def list_pm_runs(
+    org_id: OrgId, key: str, db: graph.Pool, _: ReadAuth
+) -> PMRuns:
+    """Return the runs of the PM agent that people asked for, its
+    replies, its errors, and the last failure.
+
+    Raises:
+        404: No such initiative.
+
+    """
+    row = await _initiative(db, org_id, key)
+    messages, failure = await asyncio.gather(
+        pm_chat.recent(db, org_id, row['id'], pm_chat.MAX_LISTED),
+        pm_chat.last_failure(db, org_id, row['id']),
+    )
+    return PMRuns.model_validate({'messages': messages, **failure})
+
+
+@initiatives_router.post('/{key}/pm-agent/runs', status_code=201)
+async def run_pm_agent(
+    org_id: OrgId,
+    key: str,
+    db: graph.Pool,
+    auth: WriteAuth,
+    data: typing.Annotated[PMRun | None, fastapi.Body()] = None,
+) -> PMMessage:
+    """Run the PM agent for the initiative now. A run in progress keeps
+    the request for the next claim. What the PM agent proposes has the
+    same limits and approvals as any proposal.
+
+    Raises:
+        403: A message needs ``initiative:process``.
+        404: No such initiative.
+        409: The initiative is not active, or the PM agent is off or
+            paused.
+
+    """
+    message = data.message if data else ''
+    if message:
+        _require(auth, 'initiative:process', 'the direction of a run')
+    row = await _initiative(db, org_id, key)
+    if row['status'] != 'active':
+        raise fastapi.HTTPException(
+            status_code=409, detail='The initiative is not active'
+        )
+    async with db.pool.connection() as conn:
+        cursor = await conn.execute(
+            'SELECT enabled, paused FROM tickets.pm_agents'
+            ' WHERE organization_id = %s',
+            (org_id,),
+        )
+        state = await cursor.fetchone()
+    if state is None or not state[0]:
+        raise fastapi.HTTPException(
+            status_code=409, detail='The PM agent is off'
+        )
+    if state[1]:
+        raise fastapi.HTTPException(
+            status_code=409, detail='The PM agent is paused'
+        )
+    return PMMessage.model_validate(
+        await pm_chat.run(db, org_id, row['id'], auth.principal_name, message)
     )
 
 

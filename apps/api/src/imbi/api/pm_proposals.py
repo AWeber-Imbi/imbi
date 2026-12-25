@@ -34,6 +34,7 @@ from imbi.api import (
     agent_requests,
     clickhouse_orgs,
     initiatives,
+    pm_chat,
     pm_claims,
     teams,
     tickets,
@@ -513,10 +514,12 @@ async def record(
     actions: list[Row],
     cost_usd: decimal.Decimal | None,
     by: str,
+    reply: str = '',
+    reasoning: str = '',
 ) -> tuple[pm_claims.Done, Row | None]:
     """Mark the claim done, add its cost to the initiative, and store its
-    actions as a proposal, in one transaction. Return the claim and the
-    proposal; no proposal when there are no actions.
+    reply and its actions as a proposal, in one transaction. Return the
+    claim and the proposal; no proposal when there are no actions.
 
     Raises:
         ClaimNotOpen: The organization has no such open claim.
@@ -533,6 +536,17 @@ async def record(
                 'UPDATE tickets.initiatives SET pm_cost = pm_cost + %s'
                 ' WHERE organization_id = %s AND id = %s',
                 (cost_usd, org_id, done.initiative_id),
+            )
+        if done.initiative_id is not None:
+            await pm_chat.finish(
+                conn,
+                org_id,
+                done.initiative_id,
+                claim_id,
+                by,
+                reply,
+                summary,
+                reasoning,
             )
         if not actions:
             return done, None

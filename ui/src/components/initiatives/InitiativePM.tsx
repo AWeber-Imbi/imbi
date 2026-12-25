@@ -1,0 +1,159 @@
+import { useState } from 'react'
+
+import { useQuery } from '@tanstack/react-query'
+
+import { listInitiativeProposals, runPMAgent } from '@/api/endpoints'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { ErrorBanner } from '@/components/ui/error-banner'
+import { RelativeTime } from '@/components/ui/RelativeTime'
+import { Textarea } from '@/components/ui/textarea'
+import { useHasPermission } from '@/hooks/useHasPermission'
+import { queryKeys } from '@/lib/queryKeys'
+import type { Initiative, InitiativeProposal, PMMessage } from '@/types'
+
+import { useInitiativeMutation } from './initiativeData'
+import { ProposalBody } from './InitiativeDecisions'
+import { isWaiting, usePMRuns } from './pmRuns'
+
+type Item =
+  | { at: string; message: PMMessage }
+  | { at: string; proposal: InitiativeProposal }
+
+/** The conversation with the PM agent of the initiative: the runs that
+ * people ask for, its replies and reasoning, its errors, and its
+ * proposals (ADR 0040). */
+export function InitiativePM({
+  initiative,
+  orgSlug,
+}: {
+  initiative: Initiative
+  orgSlug: string
+}) {
+  const runs = usePMRuns(orgSlug, initiative.key)
+  // ponytail: the newest page of proposals; the Decisions tab has the rest.
+  const proposals = useQuery({
+    queryFn: ({ signal }) =>
+      listInitiativeProposals(orgSlug, initiative.key, {}, signal),
+    queryKey: queryKeys.initiatives(orgSlug, initiative.key, 'pm-proposals'),
+    refetchInterval: runs.data && isWaiting(runs.data) ? 5_000 : 30_000,
+  })
+  const items: Item[] = [
+    ...(runs.data?.messages ?? []).map((m) => ({
+      at: m.created_at,
+      message: m,
+    })),
+    ...(proposals.data?.proposals ?? []).map((p) => ({
+      at: p.created_at,
+      proposal: p,
+    })),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  const error = runs.error ?? proposals.error
+  return (
+    <div className="flex max-w-4xl flex-col gap-3">
+      {error && (
+        <ErrorBanner error={error} title="Failed to load the conversation" />
+      )}
+      {runs.data && !items.length && (
+        <p className="text-tertiary text-sm">No messages.</p>
+      )}
+      <div aria-live="polite" className="flex flex-col gap-3" role="log">
+        {items.map((item) =>
+          'message' in item ? (
+            <Message key={item.message.id} message={item.message} />
+          ) : (
+            <Card className="flex flex-col gap-3 p-4" key={item.proposal.id}>
+              <span className="text-primary text-sm font-medium">
+                {item.proposal.summary}
+              </span>
+              <ProposalBody
+                initiative={initiative}
+                open
+                orgSlug={orgSlug}
+                proposal={item.proposal}
+              />
+            </Card>
+          ),
+        )}
+      </div>
+      {runs.data && isWaiting(runs.data) && (
+        <p className="text-tertiary text-sm" role="status">
+          Waiting for the PM agent…
+        </p>
+      )}
+      <Composer initiative={initiative} orgSlug={orgSlug} />
+    </div>
+  )
+}
+
+function Composer({
+  initiative,
+  orgSlug,
+}: {
+  initiative: Initiative
+  orgSlug: string
+}) {
+  const canRun = useHasPermission('initiative:write', orgSlug)
+  const canDirect = useHasPermission('initiative:process', orgSlug)
+  const [draft, setDraft] = useState('')
+  const message = draft.trim()
+  const run = useInitiativeMutation(orgSlug, () =>
+    runPMAgent(orgSlug, initiative.key, message),
+  )
+  if (!canRun || initiative.status !== 'active') return null
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        run.mutate(undefined, { onSuccess: () => setDraft('') })
+      }}
+    >
+      {canDirect && (
+        <Textarea
+          aria-label="Message to the PM agent"
+          maxLength={4000}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Direction for this run (optional)"
+          value={draft}
+        />
+      )}
+      <Button className="self-end" disabled={run.isPending} type="submit">
+        {message ? 'Send' : 'Run PM agent'}
+      </Button>
+    </form>
+  )
+}
+
+function Message({ message: m }: { message: PMMessage }) {
+  if (m.kind === 'error')
+    return (
+      <Card className="border-danger flex flex-col gap-1 p-4">
+        <span className="text-danger text-xs">
+          Error <RelativeTime value={m.created_at} />
+        </span>
+        <p className="text-primary text-sm wrap-break-word whitespace-pre-wrap">
+          {m.body}
+        </p>
+      </Card>
+    )
+  return (
+    <Card className="flex flex-col gap-1 p-4">
+      <span className="text-tertiary text-xs">
+        {m.kind === 'pm' ? 'PM agent' : m.author}{' '}
+        <RelativeTime value={m.created_at} />
+      </span>
+      <p className="text-primary text-sm wrap-break-word whitespace-pre-wrap">
+        {m.body || 'Ran the PM agent.'}
+      </p>
+      {m.reasoning && (
+        <details className="text-secondary text-sm">
+          <summary className="cursor-pointer text-xs">Reasoning</summary>
+          <p className="mt-1 wrap-break-word whitespace-pre-wrap">
+            {m.reasoning}
+          </p>
+        </details>
+      )}
+    </Card>
+  )
+}

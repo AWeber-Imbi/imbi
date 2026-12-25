@@ -42,6 +42,7 @@ class FakeApi:
         self.calls: list[tuple[str, str]] = []
         self.run_body: dict[str, object] = {}
         self.done_body: dict[str, object] = {}
+        self.failed_body: dict[str, object] = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -66,6 +67,9 @@ class FakeApi:
                     'cost_usd': 0.0123,
                 },
             )
+        if path.endswith('/failed'):
+            self.failed_body = json.loads(request.content)
+            return httpx.Response(204)
         if path.endswith('/done'):
             if self.done_failures:
                 self.done_failures -= 1
@@ -125,7 +129,13 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
         # The proposal goes to imbi-api with the done call.
         self.assertEqual(
             self.fake.done_body,
-            {'summary': 'ok', 'actions': [ACTION], 'cost_usd': 0.0123},
+            {
+                'summary': 'ok',
+                'actions': [ACTION],
+                'cost_usd': 0.0123,
+                'reply': '',
+                'reasoning': '',
+            },
         )
         # One claim for each organization each round; the next is empty.
         self.assertFalse(await self.planner.run_round())
@@ -148,6 +158,7 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self._done(), [])
         self.assertEqual(self.fake.claims, [CLAIM])
+        self.assertEqual(self.fake.failed_body['code'], '503')
 
     def test_output_fields_are_valid(self) -> None:
         fields = pydantic.TypeAdapter(list[agent.OutputField]).validate_python(

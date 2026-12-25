@@ -11411,6 +11411,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/initiatives/{key}/pm-agent/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pm Runs
+         * @description Return the runs of the PM agent that people asked for, its
+         *     replies, its errors, and the last failure.
+         *
+         *     Raises:
+         *         404: No such initiative.
+         */
+        get: operations["list_pm_runs_api_organizations__org_slug__initiatives__key__pm_agent_runs_get"];
+        put?: never;
+        /**
+         * Run Pm Agent
+         * @description Run the PM agent for the initiative now. A run in progress keeps
+         *     the request for the next claim. What the PM agent proposes has the
+         *     same limits and approvals as any proposal.
+         *
+         *     Raises:
+         *         403: A message needs ``initiative:process``.
+         *         404: No such initiative.
+         *         409: The initiative is not active, or the PM agent is off or
+         *             paused.
+         */
+        post: operations["run_pm_agent_api_organizations__org_slug__initiatives__key__pm_agent_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/initiatives/{key}/proposals": {
         parameters: {
             query?: never;
@@ -11718,6 +11754,31 @@ export interface paths {
          *         403: The caller does not have ``initiative:plan``.
          */
         post: operations["claim_pm_work_api_organizations__org_slug__pm_agent_claims_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/pm-agent/claims/{claim_id}/failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fail Pm Work
+         * @description Record that the model call of a wake claim failed, for imbi-pm.
+         *     The claim stays open, so it is tried again.
+         *
+         *     Raises:
+         *         403: The caller does not have ``initiative:plan``.
+         *         404: The organization has no such open wake claim.
+         */
+        post: operations["fail_pm_work_api_organizations__org_slug__pm_agent_claims__claim_id__failed_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -25484,6 +25545,13 @@ export interface components {
              */
             text?: string | null;
         };
+        /** PMFailure */
+        PMFailure: {
+            /** Code */
+            code: string;
+            /** Error */
+            error: string;
+        };
         /**
          * PMInitiative
          * @description The initiative of a wake.
@@ -25538,6 +25606,11 @@ export interface components {
             };
             /** @description ``null``: the initiative has no target. */
             coverage?: components["schemas"]["PMCoverage"] | null;
+            /**
+             * Messages
+             * @description The newest messages between people and the PM agent, oldest first, at most 20.
+             */
+            messages?: components["schemas"]["PMMessage"][];
         };
         /**
          * PMInitiativeSummary
@@ -25561,6 +25634,42 @@ export interface components {
              * @description For a wake: the people who hold its open tickets.
              */
             people?: string[];
+        };
+        /**
+         * PMMessage
+         * @description A message of the conversation of an initiative with the PM agent.
+         */
+        PMMessage: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "pm" | "error";
+            /** Author */
+            author: string;
+            /** Body */
+            body: string;
+            /**
+             * Reasoning
+             * @description For ``pm``: why the PM agent answered so.
+             */
+            reasoning: string;
+            /**
+             * Waiting
+             * @description In a claim: a run that this claim must answer.
+             * @default false
+             */
+            waiting: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * PMPerson
@@ -25637,6 +25746,47 @@ export interface components {
              * @description The cost of the call.
              */
             cost_usd?: number | string | null;
+            /**
+             * Reply
+             * @description The answer to the messages of people.
+             * @default
+             */
+            reply: string;
+            /**
+             * Reasoning
+             * @default
+             */
+            reasoning: string;
+        };
+        /** PMRun */
+        PMRun: {
+            /**
+             * Message
+             * @description Direction for this run. It is not saved.
+             * @default
+             */
+            message: string;
+        };
+        /**
+         * PMRuns
+         * @description The conversation of an initiative with the PM agent.
+         */
+        PMRuns: {
+            /**
+             * Messages
+             * @description The newest 200, oldest first. A ``person`` message is a run that a person asked for.
+             */
+            messages: components["schemas"]["PMMessage"][];
+            /**
+             * Failed At
+             * @description When the last PM run failed. ``null``: it did not.
+             */
+            failed_at: string | null;
+            /**
+             * Code
+             * @description The error code of that run.
+             */
+            code: string | null;
         };
         /**
          * PMShare
@@ -52880,6 +53030,74 @@ export interface operations {
             };
         };
     };
+    list_pm_runs_api_organizations__org_slug__initiatives__key__pm_agent_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PMRuns"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    run_pm_agent_api_organizations__org_slug__initiatives__key__pm_agent_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PMRun"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PMMessage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     list_initiative_proposals_api_organizations__org_slug__initiatives__key__proposals_get: {
         parameters: {
             query?: {
@@ -53386,6 +53604,40 @@ export interface operations {
                 };
             };
             /** @description The PM agent has no work now. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    fail_pm_work_api_organizations__org_slug__pm_agent_claims__claim_id__failed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claim_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PMFailure"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;

@@ -51,6 +51,18 @@ def _field(
 #: ``recommend_level`` for a person, and refuses the other kinds.
 OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
     {
+        'name': 'reasoning',
+        'type': 'string',
+        'description': 'First, think: what the facts show, and why you '
+        'propose these actions or none. People read this.',
+    },
+    {
+        'name': 'reply',
+        'type': 'string',
+        'description': 'The answer to the newest messages of people. Empty '
+        'when no message waits for one.',
+    },
+    {
         'name': 'summary',
         'type': 'string',
         'description': 'One or two sentences about the state of the work',
@@ -216,7 +228,8 @@ class Planner:
                 # A retry of the same claim does not pay for a second call.
                 {'Idempotency-Key': str(claim['id'])},
             )
-        except httpx.HTTPError:
+        except httpx.HTTPError as error:
+            await self._report(base, claim, error)
             LOGGER.warning(
                 'The model call for claim %s in %s failed; the claim opens '
                 'again later',
@@ -249,6 +262,8 @@ class Planner:
             'summary': str(result.get('summary') or ''),
             'actions': actions,
             'cost_usd': answer.get('cost_usd'),
+            'reply': str(result.get('reply') or ''),
+            'reasoning': str(result.get('reasoning') or ''),
         }
         for attempt in range(DONE_TRIES):
             try:
@@ -261,6 +276,42 @@ class Planner:
                     raise
                 await asyncio.sleep(2**attempt)
         return True
+
+    async def _report(
+        self,
+        base: str,
+        claim: dict[str, typing.Any],
+        error: httpx.HTTPError,
+    ) -> None:
+        """Show a failed model call in the conversation of the initiative.
+        The daily pass has no initiative."""
+        if claim['kind'] != 'wake':
+            return
+        if (
+            isinstance(error, httpx.HTTPStatusError)
+            and error.response.status_code == HTTP_UNAUTHORIZED
+        ):
+            return  # The token of imbi-pm is refused: it cannot report.
+        if isinstance(error, httpx.HTTPStatusError):
+            code = str(error.response.status_code)
+            text = error.response.text
+        else:
+            code, text = type(error).__name__, str(error)
+        try:
+            await self.api.request(
+                'POST',
+                f'{base}/{claim["id"]}/failed',
+                {
+                    'code': code,
+                    'error': f'The model call failed. {code}: {text}'[:2000],
+                },
+            )
+        except httpx.HTTPError:
+            LOGGER.warning(
+                'Could not record the failure of claim %s',
+                claim['id'],
+                exc_info=True,
+            )
 
     async def run_round(self) -> bool:
         """Do one unit of work in each organization, so that one busy

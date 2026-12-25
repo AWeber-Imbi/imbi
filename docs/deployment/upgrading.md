@@ -70,6 +70,14 @@ To restart iggy-connect:
 | Docker Compose | `docker compose restart iggy-connect` |
 | Docker | `docker restart <iggy-connect container>` |
 
+## Unreleased
+
+1. Initiatives have a **PM** tab that runs the PM agent. The default
+   `imbi-pm/plan` prompt answers the messages of people. Run
+   `imbi-api setup-prompts`, and then move the `stable` label of that
+   prompt to the new version. Until then, the PM agent gets a message but
+   can ignore it. Deploy imbi-api before imbi-pm.
+
 ## Releases with no manual steps
 
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
