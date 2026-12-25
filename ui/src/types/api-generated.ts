@@ -22849,15 +22849,15 @@ export interface components {
         /**
          * InitiativeTarget
          * @description The projects that the initiative covers (PRD K1): exactly one of
-         *     a project type and a list of projects. Archived projects are not
-         *     covered.
+         *     a list of project types and a list of projects. Archived projects
+         *     are not covered.
          */
         InitiativeTarget: {
             /**
-             * Project Type
-             * @description The slug of a project type of the org.
+             * Project Types
+             * @description The slugs of project types of the org.
              */
-            project_type?: string | null;
+            project_types?: string[] | null;
             /**
              * Project Ids
              * @description The ids of projects of the org.

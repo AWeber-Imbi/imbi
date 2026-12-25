@@ -32,7 +32,7 @@ const fleet = {
   id: 'i1',
   key: 'FLEET',
   status: 'active',
-  target: { project_type: 'api' },
+  target: { project_types: ['api'] },
 } as Initiative
 
 const project = (id: string, state: 'done' | 'none' | 'open') => ({
@@ -85,7 +85,7 @@ describe('InitiativeTargets', () => {
     const { rerender } = render(
       <InitiativeTargets initiative={fleet} orgSlug="acme" />,
     )
-    expect(screen.getByRole('radio', { name: 'Project type' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Project types' })).toBeChecked()
     rerender(
       <InitiativeTargets
         initiative={{ ...fleet, target: null }}
@@ -153,5 +153,24 @@ describe('InitiativeTargets', () => {
     expect(
       await screen.findByText('A swarm run needs swarm:read.'),
     ).toBeInTheDocument()
+  })
+
+  it('saves more than one project type', async () => {
+    vi.mocked(listProjectTypes).mockResolvedValue([
+      { name: 'API', slug: 'api' },
+      { name: 'Consumer', slug: 'consumer' },
+    ] as Awaited<ReturnType<typeof listProjectTypes>>)
+    render(<InitiativeTargets initiative={fleet} orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Consumer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save target' }))
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'FLEET', [
+        {
+          op: 'replace',
+          path: '/target',
+          value: { project_types: ['api', 'consumer'] },
+        },
+      ]),
+    )
   })
 })

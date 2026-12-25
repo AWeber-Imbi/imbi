@@ -1,7 +1,7 @@
 """The target of an initiative and its coverage (PRD K1 to K3).
 
 A target names the projects that an initiative covers: the projects of
-one project type, or a list of projects. Archived projects are not
+some project types, or a list of projects. Archived projects are not
 covered. A covered project is ``done`` when a ticket of the initiative
 for it closed as done and none is open.
 """
@@ -20,10 +20,10 @@ State = typing.Literal['done', 'open', 'closed', 'none']
 
 _BY_TYPE: typing.LiteralString = """
 MATCH (pt:ProjectType)-[:BELONGS_TO]->(o:Organization {{id: {org_id}}})
-WHERE pt.slug = {project_type}
+WHERE pt.slug IN {project_types}
 MATCH (pt)<-[:TYPE]-(p:Project)-[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o)
 WHERE coalesce(p.archived, false) = false
-RETURN p.id AS id, p.slug AS slug, p.name AS name
+RETURN DISTINCT p.id AS id, p.slug AS slug, p.name AS name
 """
 
 _BY_IDS: typing.LiteralString = """
@@ -47,9 +47,9 @@ _TICKETS: typing.LiteralString = (
 
 async def projects(db: graph.Graph, org_id: str, target: Row) -> list[Row]:
     """The projects that ``target`` covers, by name."""
-    if target.get('project_type'):
+    if target.get('project_types'):
         query = _BY_TYPE
-        params = {'org_id': org_id, 'project_type': target['project_type']}
+        params = {'org_id': org_id, 'project_types': target['project_types']}
     else:
         query = _BY_IDS
         params = {'org_id': org_id, 'project_ids': target['project_ids']}

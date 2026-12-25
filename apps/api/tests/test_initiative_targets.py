@@ -13,7 +13,7 @@ from imbi.api.endpoints.initiatives import InitiativeTarget
 
 class TargetModelTests(unittest.TestCase):
     def test_exactly_one_kind(self) -> None:
-        for body in ({}, {'project_type': 'api', 'project_ids': ['a']}):
+        for body in ({}, {'project_types': ['api'], 'project_ids': ['a']}):
             with self.assertRaises(pydantic.ValidationError):
                 InitiativeTarget.model_validate(body)
         self.assertEqual(
@@ -51,7 +51,7 @@ class PMCoverageTests(unittest.IsolatedAsyncioTestCase):
                 {'slug': 'c', 'state': 'open'},
             ],
         }
-        wake = {'id': uuid.uuid4(), 'target': {'project_type': 'api'}}
+        wake = {'id': uuid.uuid4(), 'target': {'project_types': ['api']}}
         with mock.patch.object(
             initiative_targets, 'coverage', mock.AsyncMock(return_value=found)
         ):

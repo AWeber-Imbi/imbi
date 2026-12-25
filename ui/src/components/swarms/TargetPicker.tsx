@@ -9,7 +9,7 @@ import {
 import { useProjectTypes } from '@/hooks/useOrgResources'
 
 /** The projects of a target: a project type, or a list of projects. A
- * swarm run and an initiative (PRD K1) use it. */
+ * swarm run uses it. */
 export function TargetPicker({
   disabled,
   id,

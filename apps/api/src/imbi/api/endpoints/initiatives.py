@@ -318,11 +318,16 @@ def _table(table: list[InitiativeStage]) -> list[InitiativeStage]:
 
 class InitiativeTarget(pydantic.BaseModel):
     """The projects that the initiative covers (PRD K1): exactly one of
-    a project type and a list of projects. Archived projects are not
-    covered."""
+    a list of project types and a list of projects. Archived projects
+    are not covered."""
 
-    project_type: _Slug | None = pydantic.Field(
-        default=None, description='The slug of a project type of the org.'
+    project_types: (
+        typing.Annotated[list[_Slug], pydantic.AfterValidator(_unique)] | None
+    ) = pydantic.Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description='The slugs of project types of the org.',
     )
     project_ids: (
         typing.Annotated[list[_Slug], pydantic.AfterValidator(_unique)] | None
@@ -335,8 +340,8 @@ class InitiativeTarget(pydantic.BaseModel):
 
     @pydantic.model_validator(mode='after')
     def _one(self) -> typing.Self:
-        if (self.project_type is None) == (self.project_ids is None):
-            raise ValueError('name a project type or a list of projects')
+        if (self.project_types is None) == (self.project_ids is None):
+            raise ValueError('name project types or a list of projects')
         return self
 
 
@@ -842,12 +847,13 @@ async def _checked_target(
     """Return ``target`` with project ids for slugs.
 
     Raises:
-        422: A project or the project type is not in the org.
+        422: A project or a project type is not in the org.
 
     """
-    if target.project_type is not None:
-        await tickets_api.require_project_type(db, org_id, target.project_type)
-        return {'project_type': target.project_type}
+    if target.project_types is not None:
+        for slug in target.project_types:
+            await tickets_api.require_project_type(db, org_id, slug)
+        return {'project_types': target.project_types}
     found = await tickets_api.project_slugs(
         db, org_slug, target.project_ids or []
     )
