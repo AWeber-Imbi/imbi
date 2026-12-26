@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "imbi-egress-proxy"
-version = "2.89.1"
+version = "2.90.0"
 dependencies = [
  "base64 0.22.1",
  "futures",
