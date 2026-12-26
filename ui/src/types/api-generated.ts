@@ -17537,6 +17537,8 @@ export interface components {
             workflow_run?: components["schemas"]["TicketWorkflowRun"] | null;
             /** Skipped Gates */
             skipped_gates?: string[] | null;
+            /** Parent Short Id */
+            parent_short_id?: string | null;
             /** Blocked Since */
             blocked_since?: string | null;
             /** Run Started At */
