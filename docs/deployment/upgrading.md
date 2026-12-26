@@ -70,29 +70,27 @@ To restart iggy-connect:
 | Docker Compose | `docker compose restart iggy-connect` |
 | Docker | `docker restart <iggy-connect container>` |
 
-## Unreleased
-
-1. Initiatives have a **PM** tab that runs the PM agent. The default
-   `imbi-pm/plan` prompt answers the messages of people. Run
-   `imbi-api setup-prompts`, and then move the `stable` label of that
-   prompt to the new version. Until then, the PM agent gets a message but
-   can ignore it. Deploy imbi-api before imbi-pm.
-
 ## Releases with no manual steps
 
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Unreleased
+## 2.90.0
 
-1. Run `imbi-api setup-prompts`. To get the new rules of the cadence, add a
-   version of the `imbi-pm/plan` prompt from
+1. Run `imbi-api setup-prompts`. Then add a version of the `imbi-pm/plan`
+   prompt from
    `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
-   the prompt CMS, and move the `stable` label to it. Do this before you set
-   a cadence: the old prompt does not create a ticket while one is open.
-2. At the first start, Imbi adds the columns `cadence`, `cycle`, and
-   `cycle_started_at` to `tickets.initiatives`.
-3. Behavior change: a new version of an `imbi-pm` prompt that names a model
+   the prompt CMS, and move the `stable` label to it. This prompt answers
+   the messages on the new **PM** tab and follows the rules of the cadence.
+   Until then, the PM agent can ignore a message. Do this before you set a
+   cadence: the old prompt does not create a ticket while one is open.
+2. Deploy imbi-api before imbi-pm.
+3. At the first start, Imbi adds the columns and the table that this release
+   needs, and converts the stored initiative targets. You do not run a
+   command for them.
+4. Behavior change: the API no longer accepts `target.project_type` on an
+   initiative. Send `target.project_types`, which is a list.
+5. Behavior change: a new version of an `imbi-pm` prompt that names a model
    without structured output is refused.
 
 ## 2.89.0
