@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { buildDiffPatch } from '@/lib/json-patch'
+import { TIMEZONES } from '@/lib/timezones'
 import type { Initiative, PatchOperation } from '@/types'
 
 import {
@@ -119,6 +120,10 @@ const limitsOf = (i: Initiative) => ({
   agents_answer_requests: i.agents_answer_requests,
   approver_agent: i.approval?.agent ?? '',
   approver_role: i.approval?.role ?? '',
+  cadence_limit: i.cadence?.limit.toString() ?? '',
+  cadence_per: i.cadence?.per ?? 'day',
+  cadence_timezone:
+    i.cadence?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
   propose_only: i.propose_only,
   slack_channel: i.slack_channel ?? '',
   spending_cap: i.spending_cap ?? '',
@@ -210,6 +215,92 @@ function Approvers({
   )
 }
 
+/** The most tickets that the PM agent creates in a day or a week. */
+function CadenceFields({
+  disabled,
+  invalid,
+  limit,
+  onChange,
+  per,
+  timezone,
+}: {
+  disabled: boolean
+  invalid: boolean
+  limit: string
+  onChange: (change: {
+    cadence_limit?: string
+    cadence_per?: 'day' | 'week'
+    cadence_timezone?: string
+  }) => void
+  per: 'day' | 'week'
+  timezone: string
+}) {
+  const limitId = useId()
+  const perId = useId()
+  const zoneId = useId()
+  const label = 'text-secondary text-[13px] font-medium'
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="grid grid-cols-3 gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label className={label} htmlFor={limitId}>
+            Cadence
+          </label>
+          <Input
+            disabled={disabled}
+            id={limitId}
+            inputMode="numeric"
+            onChange={(e) => onChange({ cadence_limit: e.target.value })}
+            placeholder="No cadence"
+            value={limit}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label className={label} htmlFor={perId}>
+            Per
+          </label>
+          <Combobox
+            disabled={disabled}
+            id={perId}
+            onChange={(v) => onChange({ cadence_per: v as 'day' | 'week' })}
+            options={[
+              { label: 'Day', value: 'day' },
+              { label: 'Week', value: 'week' },
+            ]}
+            value={per}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label className={label} htmlFor={zoneId}>
+            Time zone
+          </label>
+          <Input
+            disabled={disabled}
+            id={zoneId}
+            list={`${zoneId}-list`}
+            onChange={(e) => onChange({ cadence_timezone: e.target.value })}
+            value={timezone}
+          />
+          <datalist id={`${zoneId}-list`}>
+            {TIMEZONES.map((z) => (
+              <option key={z} value={z} />
+            ))}
+          </datalist>
+        </div>
+      </div>
+      <span className="text-tertiary text-[12.5px]">
+        The most tickets that the PM agent creates in a day or a week. Open
+        tickets do not stop the next one.
+      </span>
+      {invalid && (
+        <p className="text-danger text-xs" role="alert">
+          The cadence is a whole number from 1 to 100, with a time zone.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function LimitFields({
   disabled,
   draft,
@@ -281,7 +372,12 @@ function PMLimits({
   // remount after a save, so the other card keeps its edits.
   const [before, setBefore] = useState(() => limitsOf(initiative))
   const [draft, setDraft] = useState(before)
+  const cadenceInvalid =
+    draft.cadence_limit.trim() !== '' &&
+    (!/^([1-9]\d?|100)$/.test(draft.cadence_limit.trim()) ||
+      !draft.cadence_timezone.trim())
   const invalid =
+    cadenceInvalid ||
     // The API takes a cap below 10^8 with at most 6 decimal places.
     !/^(\d{1,8}(\.\d{1,6})?)?$/.test(draft.spending_cap.trim()) ||
     (draft.ticket_limit.trim() !== '' &&
@@ -294,6 +390,13 @@ function PMLimits({
   // A blank field is null: no cap, the limit of the org, no digest.
   const value = (d: typeof draft) => ({
     agents_answer_requests: d.agents_answer_requests,
+    cadence: d.cadence_limit.trim()
+      ? {
+          limit: Number(d.cadence_limit),
+          per: d.cadence_per,
+          timezone: d.cadence_timezone.trim(),
+        }
+      : null,
     propose_only: d.propose_only,
     slack_channel: d.slack_channel.trim() || null,
     spending_cap: d.spending_cap.trim() || null,
@@ -361,10 +464,18 @@ function PMLimits({
           </span>
         </label>
       </div>
+      <CadenceFields
+        disabled={disabled}
+        invalid={cadenceInvalid}
+        limit={draft.cadence_limit}
+        onChange={(change) => setDraft({ ...draft, ...change })}
+        per={draft.cadence_per}
+        timezone={draft.cadence_timezone}
+      />
       <LimitFields
         disabled={disabled}
         draft={draft}
-        invalid={invalid}
+        invalid={invalid && !cadenceInvalid}
         onChange={(change) => setDraft({ ...draft, ...change })}
       />
       {canProcess && (

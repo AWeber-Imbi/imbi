@@ -16,6 +16,7 @@ from psycopg import rows
 
 from imbi.api import (
     agent_refs,
+    initiative_cadence,
     initiative_targets,
     initiatives,
     pm_chat,
@@ -53,7 +54,8 @@ _CLAIM_WAKE: typing.LiteralString = (
     ' AND (x.claimed_at IS NULL OR x.claimed_at <= now() - %(timeout)s)'
     ' ORDER BY x.due_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED)'
     ' RETURNING w.claim, w.claimed, i.id, i.key, i.name, i.guidance,'
-    ' i.notes, i.level, i.target_date, i.target, i.roles, i.assignees'
+    ' i.notes, i.level, i.target_date, i.target, i.roles, i.assignees,'
+    ' i.kind, i.cadence, i.cycle, i.cycle_started_at'
 )
 
 _CLAIM_PASS: typing.LiteralString = (
@@ -140,6 +142,22 @@ _QUESTIONS: typing.LiteralString = (
     " AND r.kind = 'feedback' AND r.answerer_kind = 'pm'"
     ' AND (r.expires_at IS NULL OR r.expires_at > NOW())'
     ' ORDER BY r.opened_at, r.id LIMIT %s'
+)
+
+# The projects of the new tickets that a proposal still waits to make.
+_WAITING_PROJECTS: typing.LiteralString = (
+    "SELECT a->'action'->>'projects' AS projects"
+    ' FROM tickets.initiative_proposals AS p'
+    ' CROSS JOIN LATERAL jsonb_array_elements(p.actions) AS a'
+    ' WHERE p.organization_id = %s AND p.initiative_id = %s'
+    " AND a->>'state' = 'pending'"
+    " AND a->'action'->>'action' = 'create_ticket'"
+)
+
+_NEXT_CYCLE: typing.LiteralString = (
+    'UPDATE tickets.initiatives'
+    ' SET cycle = cycle + 1, cycle_started_at = now()'
+    ' WHERE id = %s AND cycle = %s RETURNING cycle_started_at'
 )
 
 #: The fields of the initiative of a wake from the claim.
@@ -319,6 +337,7 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
                 )
                 if m['kind'] != 'error'
             ],
+            **await _clock(db, org_id, wake),
         },
         'reasons': wake['claimed'],
         'initiatives': others,
@@ -326,16 +345,73 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
 
 
 async def _coverage(db: graph.Graph, org_id: str, wake: Row) -> Row | None:
-    """The coverage of the target, with the slugs of the covered projects
-    that have no ticket yet (PRD K3). None: no target."""
-    if not wake['target']:
+    """The coverage of the target, with the covered projects that have no
+    ticket yet (PRD K3). A stream whose target repeats starts its next
+    cycle here when no project waits or has an open ticket. None: no
+    target."""
+    if not (target := wake['target']):
         return None
     found = await initiative_targets.coverage(
-        db, org_id, wake['id'], wake['target']
+        db, org_id, wake['id'], target, initiative_targets.since(wake)
     )
+    if (
+        target.get('repeat')
+        and wake['kind'] == 'stream'
+        and found['projects']
+        # A ticket that closed and not as done counts too: else one
+        # cancelled ticket stops the repeat.
+        and all(p['state'] in ('done', 'closed') for p in found['projects'])
+    ):
+        async with (
+            db.pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(_NEXT_CYCLE, (wake['id'], wake['cycle']))
+            started = await cursor.fetchone()
+        if started:
+            found = await initiative_targets.coverage(
+                db,
+                org_id,
+                wake['id'],
+                target,
+                started['cycle_started_at'],
+            )
     projects = found.pop('projects')
-    no_ticket = [p['slug'] for p in projects if p['state'] == 'none']
+    waiting: set[str] = set()
+    if wake['cadence']:
+        # Else the next period proposes the same project again.
+        async with (
+            db.pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(_WAITING_PROJECTS, (org_id, wake['id']))
+            waiting = {
+                slug.strip()
+                for row in await cursor.fetchall()
+                for slug in (row['projects'] or '').split(',')
+            }
+    no_ticket = [
+        {key: p[key] for key in ('slug', 'name', 'type')}
+        for p in projects
+        if p['state'] == 'none' and p['slug'] not in waiting
+    ]
     return {**found, 'no_ticket': no_ticket[:MAX_TICKETS]}
+
+
+async def _clock(db: graph.Graph, org_id: str, wake: Row) -> Row:
+    """The time now, and what is left of the cadence."""
+    now = datetime.datetime.now(datetime.UTC)
+    if not (cadence := wake['cadence']):
+        return {'now': now, 'cadence': None}
+    async with db.pool.connection() as conn:
+        used = await initiative_cadence.used(
+            conn, org_id, wake['id'], cadence, now
+        )
+    _, next_period = initiative_cadence.period(cadence, now)
+    return {
+        'now': now.astimezone(next_period.tzinfo),
+        'cadence': {**cadence, 'used': used, 'next_period': next_period},
+    }
 
 
 class Done(typing.NamedTuple):

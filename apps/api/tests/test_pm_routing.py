@@ -26,6 +26,7 @@ def _initiative(**fields: typing.Any) -> Row:
         'cost_total': 0,
         'pm_cost': 0,
         'room': 10,
+        'cadence': None,
     } | fields
 
 

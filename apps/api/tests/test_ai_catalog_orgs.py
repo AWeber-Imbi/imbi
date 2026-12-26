@@ -270,13 +270,13 @@ class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
             records = await self.graph.execute(
                 prompts._MODEL_QUERY,
                 {'slug': 'default-chat', 'org': org},
-                ['model_id', 'enabled', 'model_type'],
+                ['model_id', 'enabled', 'model_type', 'structured'],
             )
             self.assertEqual(len(records), expected, org)
         records = await self.graph.execute(
             prompts._MODEL_QUERY,
             {'slug': 'default-chat', 'org': None},
-            ['model_id', 'enabled', 'model_type'],
+            ['model_id', 'enabled', 'model_type', 'structured'],
         )
         self.assertGreaterEqual(len(records), 2)
 

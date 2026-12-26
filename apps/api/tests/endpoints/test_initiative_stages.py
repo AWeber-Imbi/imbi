@@ -11,7 +11,7 @@ import httpx
 from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_initiatives, test_order_of_work
-from imbi.api import models, stage_agents, tickets
+from imbi.api import models, stage_agents, teams, tickets
 from imbi.api.tickets import stages, store
 
 
@@ -220,6 +220,22 @@ class ProcessTests(ProcessTestCase):
                 row = await self.at(lead, 'only', kind, expected)
                 if 'team' in holder:
                     self.assertEqual(row['team_id'], self.team_id)
+
+    async def test_the_team_that_owns_the_project_holds_a_stage(self) -> None:
+        response = await self.patch(
+            'LEADS', stages=[finished('only', owner_team=True)]
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.create_task(
+            self.org, initiative='LEADS', project_ids=[self.project_id]
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        row = await self.at(response.json()['short_id'], 'only', 'open', None)
+        owner = await teams.only_owner(
+            self.graph, row['organization_id'], [self.project_id]
+        )
+        self.assertIsNotNone(owner)
+        self.assertEqual(row['team_id'], owner)
 
     async def test_internal_work_follows_no_process(self) -> None:
         lead = await self.ticket('LEADS')

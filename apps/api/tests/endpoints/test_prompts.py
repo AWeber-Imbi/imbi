@@ -403,6 +403,23 @@ class CreatePromptTestCase(PromptTestBase):
         response = self.client.post(BASE + '/', json=self._body(model=None))
         self.assertEqual(response.status_code, 201, response.text)
 
+    def test_pm_prompt_needs_structured_output(self) -> None:
+        # The second organization has a model that cannot.
+        self.route(
+            (
+                MODEL,
+                [
+                    MODEL_ROW[0] | {'structured': True},
+                    MODEL_ROW[0] | {'structured': False},
+                ],
+            )
+        )
+        response = self.client.post(
+            BASE + '/', json=self._body() | {'namespace': 'imbi-pm'}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('structured output', response.json()['detail'])
+
     def test_decision_model_is_422(self) -> None:
         self.route(
             (
