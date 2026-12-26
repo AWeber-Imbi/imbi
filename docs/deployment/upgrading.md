@@ -75,6 +75,18 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Unreleased
+
+1. Run `imbi-api setup-prompts`. To get the new rules of the cadence, add a
+   version of the `imbi-pm/plan` prompt from
+   `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
+   the prompt CMS, and move the `stable` label to it. Do this before you set
+   a cadence: the old prompt does not create a ticket while one is open.
+2. At the first start, Imbi adds the columns `cadence`, `cycle`, and
+   `cycle_started_at` to `tickets.initiatives`.
+3. Behavior change: a new version of an `imbi-pm` prompt that names a model
+   without structured output is refused.
+
 ## 2.89.0
 
 1. After you deploy, run `imbi-api setup-permissions`. It adds `error:read`

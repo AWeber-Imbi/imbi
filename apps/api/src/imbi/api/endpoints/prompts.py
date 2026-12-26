@@ -382,7 +382,8 @@ _MODEL_QUERY: typing.LiteralString = """
 MATCH (m:AIModel {{slug: {slug}}})-[:BELONGS_TO]->(o:Organization)
 WHERE {org} IS NULL OR o.slug = {org}
 RETURN m.model_id AS model_id, m.enabled AS enabled,
-       m.model_type AS model_type
+       m.model_type AS model_type,
+       m.supports_structured_output AS structured
 ORDER BY o.slug
 """
 
@@ -664,6 +665,7 @@ async def _model_id_for(
     model: str | None,
     kind: models.PromptKind,
     org: str | None,
+    namespace: str,
 ) -> str | None:
     """Return the catalog ``model_id`` for a model slug, or raise 422.
 
@@ -675,7 +677,7 @@ async def _model_id_for(
     records = await db.execute(
         _MODEL_QUERY,
         {'slug': model, 'org': org},
-        ['model_id', 'enabled', 'model_type'],
+        ['model_id', 'enabled', 'model_type', 'structured'],
     )
     if not records:
         raise _unprocessable(f'AI model {model!r} is not in the catalog')
@@ -699,8 +701,24 @@ async def _model_id_for(
             f'AI model {model!r} is a {model_type} model; '
             f'a {kind} prompt needs a {kind} model'
         )
+    # The PM agent reads a structured answer: each of its runs fails on a
+    # model that cannot give one.
+    # A global prompt runs on the model of the slug in the organization of
+    # the run, so each of those models must give one.
+    if namespace == PM_NAMESPACE and not all(
+        graph.parse_agtype(r['structured'])
+        for r in enabled
+        if model_type_of(r) == kind
+    ):
+        raise _unprocessable(
+            f'AI model {model!r} does not support structured output, '
+            'which the PM agent needs'
+        )
     return str(graph.parse_agtype(record['model_id']))
 
+
+#: The namespace of the prompts of the PM agent.
+PM_NAMESPACE = 'imbi-pm'
 
 #: The namespace of the prompts of workflow steps:
 #: ``workflows/<org slug>.<workflow slug>.<node key>``. A workflow
@@ -1467,7 +1485,9 @@ async def insert_prompt(
     _check_kind(data.kind, data.version)
     _check_tools(data.namespace, data.version)
     _check_templates(data.version)
-    model_id = await _model_id_for(db, data.version.model, data.kind, org_slug)
+    model_id = await _model_id_for(
+        db, data.version.model, data.kind, org_slug, data.namespace
+    )
     org_id = await _org_id(db, org_slug) if org_slug else None
     await _assert_ref_free(db, data.namespace, slug, org_id=org_id)
 
@@ -2480,6 +2500,7 @@ async def create_prompt_version(
         data.model,
         prompt.kind,
         org and org.slug,
+        prompt.namespace,
     )
     version, props = _version_props(
         prompt, latest + 1, data, model_id, auth.principal_name

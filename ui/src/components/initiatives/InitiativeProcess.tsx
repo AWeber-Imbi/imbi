@@ -47,6 +47,7 @@ import {
   FACTS,
   holderOf,
   holderValue,
+  OWNER_TEAM,
   removeStage,
   stageErrors,
 } from './stageTable'
@@ -622,7 +623,11 @@ function StageFields({
             className="h-9 w-64"
             disabled={disabled}
             onChange={(v) => onChange({ ...stage, holder: holderOf(v) })}
-            options={[{ label: 'A role', value: '' }, ...workers]}
+            options={[
+              { label: 'A role', value: '' },
+              { label: 'The team that owns the project', value: OWNER_TEAM },
+              ...workers,
+            ]}
             value={holderValue(stage)}
           />
           {!holderValue(stage) && (

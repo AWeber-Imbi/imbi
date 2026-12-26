@@ -27,10 +27,21 @@ export const FACTS = {
 export const factText = ({ environment, fact }: InitiativeStage) =>
   fact && `${FACTS[fact]}${environment ? ` to ${environment}` : ''}`
 
-/** The holder of the value `agent:…`, `team:…`, or `''` for roles. */
-export function holderOf(value: string): InitiativeStage['holder'] {
+export const OWNER_TEAM = 'owner_team'
+
+/** The holder of the value `agent:…`, `team:…`, `owner_team`, or `''` for
+ * roles. */
+export function holderOf(
+  value: string,
+): NonNullable<InitiativeStage['holder']> {
   const [kind, slug] = value.split(':')
-  return { agent: null, roles: [], team: null, ...(slug && { [kind]: slug }) }
+  return {
+    agent: null,
+    owner_team: value === OWNER_TEAM,
+    roles: [],
+    team: null,
+    ...(slug && { [kind]: slug }),
+  }
 }
 
 export const holderValue = ({ holder }: InitiativeStage) =>
@@ -38,7 +49,9 @@ export const holderValue = ({ holder }: InitiativeStage) =>
     ? `agent:${holder.agent}`
     : holder?.team
       ? `team:${holder.team}`
-      : ''
+      : holder?.owner_team
+        ? OWNER_TEAM
+        : ''
 
 /** The table without a stage; a no that went to it closes the ticket. */
 export const removeStage = (stages: InitiativeStage[], at: number) =>
@@ -76,7 +89,7 @@ export function stageErrors(stages: InitiativeStage[]): (string | undefined)[] {
         return 'A stage before this one must wait for a deploy to another environment.'
       return undefined
     }
-    return holder?.agent || holder?.team || holder?.roles?.length
+    return holderValue(row) || holder?.roles?.length
       ? undefined
       : 'Choose who does this stage.'
   })

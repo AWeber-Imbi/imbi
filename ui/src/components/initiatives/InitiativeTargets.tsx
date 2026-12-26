@@ -84,7 +84,11 @@ export function InitiativeTargets({
         <>
           <div className="grid gap-4 sm:grid-cols-3">
             <StatCard
-              label="Done"
+              label={
+                initiative.target.repeat
+                  ? `Done in cycle ${data?.cycle ?? 1}`
+                  : 'Done'
+              }
               loading={isLoading}
               value={`${data?.done ?? 0} of ${data?.total ?? 0}`}
             />
@@ -284,7 +288,10 @@ function swarmTarget(
   if ((initiative.target?.project_types?.length ?? 0) < 2) return initiative
   return {
     ...initiative,
-    target: { project_ids: coverage.projects.map((p) => p.id) },
+    target: {
+      project_ids: coverage.projects.map((p) => p.id),
+      repeat: false,
+    },
   }
 }
 
@@ -305,19 +312,22 @@ function TargetCard({
       saved?.project_types ? 'type' : saved?.project_ids ? 'projects' : 'none',
       saved?.project_types ?? [],
       saved?.project_ids ?? [],
+      saved?.repeat ?? false,
     ] as const
   const [kind, setKind] = useState<Kind>(draftOf()[0])
   const [projectTypes, setProjectTypes] = useState<string[]>(draftOf()[1])
   const [projectIds, setProjectIds] = useState<string[]>(draftOf()[2])
+  const [repeat, setRepeat] = useState<boolean>(draftOf()[3])
   // The saved target that the draft started from, and if a person edited it.
   const [base, setBase] = useState(savedKey)
   const [dirty, setDirty] = useState(false)
   if (savedKey !== base && !dirty) {
-    const [k, t, ids] = draftOf()
+    const [k, t, ids, r] = draftOf()
     setBase(savedKey)
     setKind(k)
     setProjectTypes(t)
     setProjectIds(ids)
+    setRepeat(r)
   }
   const edit =
     <T,>(set: (value: T) => void) =>
@@ -332,11 +342,14 @@ function TargetCard({
         op: 'replace',
         path: '/target',
         value:
-          kind === 'type'
-            ? { project_types: projectTypes }
-            : kind === 'projects'
-              ? { project_ids: projectIds }
-              : null,
+          kind === 'none'
+            ? null
+            : {
+                ...(kind === 'type'
+                  ? { project_types: projectTypes }
+                  : { project_ids: projectIds }),
+                ...(repeat && { repeat }),
+              },
       },
     ])
     // The refetch can fail: the old target must not stay for a run.
@@ -393,6 +406,16 @@ function TargetCard({
           orgSlug={orgSlug}
           value={projectTypes}
         />
+      )}
+      {kind !== 'none' && initiative.kind === 'stream' && (
+        <label className="text-primary flex items-center gap-2 text-sm">
+          <Checkbox
+            checked={repeat}
+            disabled={disabled}
+            onCheckedChange={(checked) => edit(setRepeat)(checked === true)}
+          />
+          Repeat: start a new cycle when each project is done
+        </label>
       )}
       {dirty && savedKey !== base && (
         <p className="text-amber-text text-[12.5px]">

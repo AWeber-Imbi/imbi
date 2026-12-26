@@ -51,9 +51,46 @@ class PMCoverageTests(unittest.IsolatedAsyncioTestCase):
                 {'slug': 'c', 'state': 'open'},
             ],
         }
-        wake = {'id': uuid.uuid4(), 'target': {'project_types': ['api']}}
+        for project in found['projects']:
+            project.update(name=project['slug'].upper(), type='api')
+        wake = {
+            'id': uuid.uuid4(),
+            'kind': 'stream',
+            'cadence': None,
+            'target': {'project_types': ['api']},
+        }
         with mock.patch.object(
             initiative_targets, 'coverage', mock.AsyncMock(return_value=found)
         ):
             result = await pm_claims._coverage(mock.Mock(), 'org', wake)  # pyright: ignore[reportPrivateUsage]
-        self.assertEqual(result, {'done': 1, 'total': 3, 'no_ticket': ['b']})
+        self.assertEqual(
+            result,
+            {
+                'done': 1,
+                'total': 3,
+                'no_ticket': [{'slug': 'b', 'name': 'B', 'type': 'api'}],
+            },
+        )
+
+
+class ProjectOrderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_order_of_the_target_then_name(self) -> None:
+        def row(id_: str, name: str, kind: str) -> dict[str, str]:
+            values = {'id': id_, 'slug': id_, 'name': name, 'type': kind}
+            return {k: f'"{v}"' for k, v in values.items()}
+
+        db = mock.AsyncMock()
+        db.execute.return_value = [
+            row('a', ' zeta', 'daemons'),
+            row('b', 'Beta', 'apis'),
+            row('c', '  alpha', 'daemons'),
+            # Two types: it counts as the first of the target.
+            row('a', ' zeta', 'apis'),
+        ]
+        found = await initiative_targets.projects(
+            db, 'org', {'project_types': ['apis', 'daemons']}
+        )
+        self.assertEqual(
+            [(p['id'], p['type']) for p in found],
+            [('b', 'apis'), ('a', 'apis'), ('c', 'daemons')],
+        )

@@ -152,7 +152,12 @@ describe('InitiativeProcess', () => {
           value: [
             ...TABLE,
             stage({
-              holder: { agent: null, roles: ['qa', 'lead-dev'], team: null },
+              holder: {
+                agent: null,
+                owner_team: false,
+                roles: ['qa', 'lead-dev'],
+                team: null,
+              },
               stage: 'check',
             }),
           ],

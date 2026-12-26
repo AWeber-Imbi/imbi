@@ -155,6 +155,15 @@ type AgentResolver = abc.Callable[[str, str], abc.Awaitable[HandOff | None]]
 
 _agent_resolver: AgentResolver | None = None
 
+#: Returns the id of the team that owns all the projects of a ticket, by
+#: organization id and project ids. ``None``: not one team.
+type OwnerResolver = abc.Callable[[str, list[str]], abc.Awaitable[str | None]]
+
+_owner_resolver: OwnerResolver | None = None
+
+#: Starts the key in :data:`_agents` of the owner of some projects.
+_OWNER_OF = 'owner-of:'
+
 #: Finds the newest commit of each pull request, by :func:`url_key`.
 type CommitReader = abc.Callable[[list[str]], abc.Awaitable[dict[str, str]]]
 
@@ -163,7 +172,7 @@ _commit_reader: CommitReader | None = None
 #: The agents that the running method of the store knows; see
 #: :func:`_agent`.
 _agents: contextvars.ContextVar[
-    dict[tuple[str, str], HandOff | None] | None
+    dict[tuple[str, str], HandOff | str | None] | None
 ] = contextvars.ContextVar('agents', default=None)
 
 
@@ -178,7 +187,12 @@ class _AgentUnknown(Exception):
 
 async def _resolve_agent(
     organization_id: str, agent_id: str
-) -> HandOff | None:
+) -> HandOff | str | None:
+    if agent_id.startswith(_OWNER_OF):
+        if _owner_resolver is None:
+            return None
+        projects = agent_id.removeprefix(_OWNER_OF).split(',')
+        return await _owner_resolver(organization_id, projects)
     if _agent_resolver is None:
         return None
     return await _agent_resolver(organization_id, agent_id)
@@ -239,6 +253,13 @@ def register_agent_resolver(resolver: AgentResolver | None) -> None:
     """Set how a process finds the agent that holds a stage."""
     global _agent_resolver
     _agent_resolver = resolver
+
+
+def register_owner_resolver(resolver: OwnerResolver | None) -> None:
+    """Set how a process finds the team that owns the projects of a
+    ticket."""
+    global _owner_resolver
+    _owner_resolver = resolver
 
 
 def register_commit_reader(reader: CommitReader | None) -> None:
@@ -1743,7 +1764,7 @@ def _retry_deadlock[**P, R](
 
     @functools.wraps(method)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        found: dict[tuple[str, str], HandOff | None] = {}
+        found: dict[tuple[str, str], HandOff | str | None] = {}
         token = _agents.set(found)
         retried = False
         try:
@@ -7411,10 +7432,32 @@ async def _agent(task: Row, agent_id: str) -> HandOff | None:
     key = (task['organization_id'], agent_id)
     found = _agents.get()
     if found is None:
-        return await _resolve_agent(*key)
+        return typing.cast('HandOff | None', await _resolve_agent(*key))
     if key not in found:
         raise _AgentUnknown(*key)
-    return found[key]
+    return typing.cast('HandOff | None', found[key])
+
+
+async def _owner_team(conn: Conn, task: Row) -> str | None:
+    """The team that owns all the projects of the ticket. As
+    :func:`_agent`, it reads the graph with no lock held."""
+    async with conn.cursor(row_factory=rows.dict_row) as cursor:
+        await cursor.execute(
+            'SELECT project_id FROM tickets.ticket_projects'
+            ' WHERE organization_id = %s AND ticket_id = %s'
+            ' ORDER BY project_id',
+            (task['organization_id'], task['id']),
+        )
+        ids = [str(row['project_id']) for row in await cursor.fetchall()]
+    if not ids:
+        return None
+    key = (task['organization_id'], _OWNER_OF + ','.join(ids))
+    found = _agents.get()
+    if found is None:
+        return typing.cast('str | None', await _resolve_agent(*key))
+    if key not in found:
+        raise _AgentUnknown(*key)
+    return typing.cast('str | None', found[key])
 
 
 async def _approver(
@@ -7464,14 +7507,18 @@ async def _holder_of(
     task, holder = write.task, process['stages'][at]['holder']
     if holder['agent'] and (to := await _agent(task, holder['agent'])):
         return to
-    if holder['team']:
-        if task['team_id'] != holder['team']:
+    team = holder['team']
+    if holder.get('owner_team'):
+        # Not one owning team: the roles, else the owner of the ticket.
+        team = await _owner_team(write.conn, task)
+    if team:
+        if task['team_id'] != team:
             await write.event(
                 'team.changed',
-                {'from': task['team_id'], 'to': holder['team']},
+                {'from': task['team_id'], 'to': team},
                 actor,
             )
-            await write.update({'team_id': holder['team']})
+            await write.update({'team_id': team})
         return HandOff('person')
     roles: Row = {**process['roles'], **(task['roles'] or {})}
     return HandOff(

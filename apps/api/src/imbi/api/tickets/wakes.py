@@ -40,15 +40,21 @@ DELAY = datetime.timedelta(minutes=5)
 _WAKE: typing.LiteralString = (
     'INSERT INTO tickets.initiative_wakes AS w'
     ' (initiative_id, organization_id, due_at, reasons)'
-    ' SELECT %(initiative)s, %(org)s, now() + %(delay)s,'
+    ' SELECT %(initiative)s, %(org)s,'
+    ' coalesce(%(due)s::timestamptz, now() + %(delay)s),'
     ' jsonb_build_array(%(reason)s::text) FROM tickets.pm_agents AS p'
     ' JOIN tickets.initiatives AS i ON i.id = %(initiative)s'
     " AND i.status = 'active'"
     ' WHERE p.organization_id = %(org)s AND p.enabled'
     ' ON CONFLICT (initiative_id) DO UPDATE'
-    ' SET reasons = w.reasons || excluded.reasons'
-    ' WHERE NOT w.reasons @> excluded.reasons'
-    ' AND jsonb_array_length(w.reasons) < %(most)s'
+    ' SET reasons = CASE WHEN w.reasons @> excluded.reasons'
+    ' OR jsonb_array_length(w.reasons) >= %(most)s'
+    ' THEN w.reasons ELSE w.reasons || excluded.reasons END,'
+    # A change brings forward a wake that waits for a later time.
+    ' due_at = least(w.due_at, excluded.due_at)'
+    ' WHERE (NOT w.reasons @> excluded.reasons'
+    ' AND jsonb_array_length(w.reasons) < %(most)s)'
+    ' OR excluded.due_at < w.due_at'
 )
 
 
@@ -77,9 +83,10 @@ async def wake(
     organization_id: str,
     initiative_id: uuid.UUID,
     reason: str,
+    due: datetime.datetime | None = None,
 ) -> None:
-    """Add ``reason`` to the wake of the initiative. The first reason
-    makes it due in 5 minutes; the others do not move that time."""
+    """Add ``reason`` to the wake of the initiative, due at ``due``, or
+    in 5 minutes. A reason can make the wake due earlier, never later."""
     await conn.execute(
         _WAKE,
         {
@@ -87,6 +94,7 @@ async def wake(
             'org': organization_id,
             'reason': reason,
             'delay': DELAY,
+            'due': due,
             'most': MAX_REASONS,
         },
     )
