@@ -18,6 +18,15 @@ vi.mock('@/api/endpoints', () => ({
     Promise.resolve([{ display_name: 'Jenn F', email: 'jenn@x.com' }]),
   ),
   listAllTickets: vi.fn(),
+  listOrganizationMembers: vi.fn(() =>
+    Promise.resolve([
+      { display_name: 'Ann', email: 'ann@x.io', is_active: true },
+      { display_name: 'Bob', email: 'bob@x.io', is_active: true },
+    ]),
+  ),
+  listReviewerCandidates: vi.fn(() =>
+    Promise.resolve({ 'ann@x.io': 'ann', 'bob@x.io': 'bob' }),
+  ),
   listTicketTodo: vi.fn(),
   nudgeTicket: vi.fn(() => Promise.resolve(undefined)),
   rankTicket: vi.fn(() => Promise.resolve({})),
@@ -704,9 +713,8 @@ describe('TodoTab', () => {
     fireEvent.click(
       within(next).getByRole('button', { name: 'Request reviewer' }),
     )
-    fireEvent.change(screen.getByRole('textbox', { name: 'GitHub logins' }), {
-      target: { value: 'ann, bob' },
-    })
+    fireEvent.click(await screen.findByRole('option', { name: 'Ann' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Bob' }))
     fireEvent.click(screen.getByRole('button', { name: 'Request review' }))
     await waitFor(() =>
       expect(endpoints.requestPullRequestReviewers).toHaveBeenCalledWith(
