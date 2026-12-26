@@ -201,6 +201,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/pull-requests/activity',
         'GET /organizations/{org_slug}/pull-requests/counts',
         'GET /organizations/{org_slug}/pull-requests/pending-deploy',
+        'GET /organizations/{org_slug}/pull-requests/reviewer-candidates',
         'GET /organizations/{org_slug}/reports/problem-packages',
         'GET /organizations/{org_slug}/scores/history-by-team',
         'GET /organizations/{org_slug}/scores/history-feed',

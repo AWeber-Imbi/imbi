@@ -127,6 +127,8 @@ export const queryKeys = {
   releasePeriods: (orgSlug: string) => ['releasePeriods', orgSlug] as const,
   releasePeriodStatus: (orgSlug: string, projectId: string) =>
     ['releasePeriods', orgSlug, 'status', projectId] as const,
+  reviewerCandidates: (orgSlug: string) =>
+    ['reviewerCandidates', orgSlug] as const,
   // Every swarm query of an org is under this prefix: [slug, 'runs', id].
   swarms: (orgSlug: string, ...rest: (number | string)[]) =>
     ['swarms', orgSlug, ...rest] as const,

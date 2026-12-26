@@ -2,13 +2,15 @@ import { type ReactNode, useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check } from 'lucide-react'
 import { toast } from 'sonner'
 
 import {
   controlTicket,
   getTicket,
   handOffTicket,
+  listReviewerCandidates,
   nudgeTicket,
   rankTicket,
   requestPullRequestReviewers,
@@ -26,9 +28,17 @@ import {
   useTicketMutation,
 } from '@/components/agents/taskQueries'
 import { RequestCard } from '@/components/agents/TaskTabs'
+import { usePeople } from '@/components/agents/ticketAttributes'
 import { GateActions } from '@/components/initiatives/GateActions'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
 import {
   Popover,
   PopoverContent,
@@ -523,8 +533,8 @@ function RequestLoader({
 }
 
 /**
- * Ask GitHub logins to review the open pull request of a row.
- * ponytail: free-text logins; a picker needs team members' GitHub logins.
+ * Ask people to review the open pull request of a row. Only people with a
+ * connected GitHub identity can be chosen.
  */
 function ReviewerAction({
   number,
@@ -540,8 +550,11 @@ function ReviewerAction({
   variant: Variant
 }) {
   const [open, setOpen] = useState(false)
-  const [text, setText] = useState('')
-  const logins = text.split(/[\s,]+/).filter(Boolean)
+  const [logins, setLogins] = useState<string[]>([])
+  const toggle = (login: string) =>
+    setLogins((now) =>
+      now.includes(login) ? now.filter((l) => l !== login) : [...now, login],
+    )
   const request = useMutation({
     mutationFn: () =>
       requestPullRequestReviewers(orgSlug, projectId, number, logins),
@@ -552,7 +565,7 @@ function ReviewerAction({
       ),
     onSuccess: () => {
       setOpen(false)
-      setText('')
+      setLogins([])
       toast(`Review requested on ${ticketId} #${number}`)
     },
   })
@@ -571,13 +584,7 @@ function ReviewerAction({
             request.mutate()
           }}
         >
-          <Input
-            aria-label="GitHub logins"
-            autoFocus
-            onChange={(e) => setText(e.target.value)}
-            placeholder="GitHub logins, comma separated"
-            value={text}
-          />
+          <ReviewerList logins={logins} onToggle={toggle} orgSlug={orgSlug} />
           {request.error && (
             <span className="text-danger text-xs" role="alert">
               {errorMessage(request.error)}
@@ -595,6 +602,55 @@ function ReviewerAction({
         </form>
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** Mounted only in the open popover, so a closed row loads nothing. */
+function ReviewerList({
+  logins,
+  onToggle,
+  orgSlug,
+}: {
+  logins: string[]
+  onToggle: (login: string) => void
+  orgSlug: string
+}) {
+  const { isError, isLoading, people } = usePeople(orgSlug)
+  const candidates = useQuery({
+    queryFn: ({ signal }) => listReviewerCandidates(orgSlug, signal),
+    queryKey: queryKeys.reviewerCandidates(orgSlug),
+  })
+  return (
+    <Command label="Search reviewers">
+      <CommandInput autoFocus placeholder="Search people" />
+      <CommandList>
+        <CommandEmpty>
+          {isError || candidates.isError
+            ? 'Could not load people.'
+            : isLoading || candidates.isLoading
+              ? 'Loading people…'
+              : 'No people with a GitHub identity match.'}
+        </CommandEmpty>
+        <CommandGroup>
+          {people.map((p) => {
+            const login = candidates.data?.[p.email]
+            if (!login) return null
+            const picked = logins.includes(login)
+            return (
+              <CommandItem
+                aria-checked={picked}
+                key={p.email}
+                onSelect={() => onToggle(login)}
+                value={`${p.display_name ?? ''} ${p.email} ${login}`}
+              >
+                <Check aria-hidden className={cn(!picked && 'invisible')} />
+                <span className="truncate">{p.display_name || p.email}</span>
+              </CommandItem>
+            )
+          })}
+        </CommandGroup>
+      </CommandList>
+    </Command>
   )
 }
 

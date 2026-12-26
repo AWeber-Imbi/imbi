@@ -13369,6 +13369,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/pull-requests/reviewer-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pull Request Reviewer Candidates
+         * @description The GitHub login of each person who can be asked to review, by
+         *     email. Only active members of the organization that have an active
+         *     GitHub identity are in the result.
+         */
+        get: operations["pull_request_reviewer_candidates_api_organizations__org_slug__pull_requests_reviewer_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/components/": {
         parameters: {
             query?: never;
@@ -17515,6 +17537,8 @@ export interface components {
             workflow_run?: components["schemas"]["TicketWorkflowRun"] | null;
             /** Skipped Gates */
             skipped_gates?: string[] | null;
+            /** Parent Short Id */
+            parent_short_id?: string | null;
             /** Blocked Since */
             blocked_since?: string | null;
             /** Run Started At */
@@ -56079,6 +56103,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PRActivityResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    pull_request_reviewer_candidates_api_organizations__org_slug__pull_requests_reviewer_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

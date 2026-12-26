@@ -1274,6 +1274,12 @@ as written. Comparisons and lookups see each value as it is, so
 parameters (`channel`, `user`, `ticket`, `thread_ts`) are not escaped:
 Imbi checks their rendered form instead.
 
+To keep the Markdown of a value, such as a report that an agent wrote,
+add the `markdown` filter last: `{{ report.text | markdown }}`. Then only
+`&`, `<`, and `>` are escaped, so the value still cannot add a mention.
+It can add a link with any label, so use the filter only for a value
+that you trust.
+
 To mention a person, write their email address between `<@` and `>` in
 `text`, for example `<@{{ ask.result.person_email }}>`. Imbi looks up
 the person's Slack user before it posts and sends a mention. The lookup
