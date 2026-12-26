@@ -2,18 +2,19 @@ import { useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
-import { useQuery } from '@tanstack/react-query'
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { ApiError } from '@/api/client'
 import { getInitiativeCoverage, patchInitiative } from '@/api/endpoints'
+import { ProjectPicker } from '@/components/agents/ProjectPicker'
 import { isRunOpen } from '@/components/swarms/runs'
 import { StartSwarmRunDialog } from '@/components/swarms/StartSwarmRunDialog'
 import { useSwarmRuns, useSwarms } from '@/components/swarms/swarmQueries'
-import { TargetPicker } from '@/components/swarms/TargetPicker'
 import type { Swarm } from '@/components/swarms/types'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import {
   SegmentedControl,
@@ -29,6 +30,7 @@ import {
 import { StatCard } from '@/components/ui/stat-card'
 import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useProjectTypes } from '@/hooks/useOrgResources'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
@@ -60,9 +62,17 @@ export function InitiativeTargets({
   const state = params.get('state') as null | State
   const { data, error, isLoading } = useQuery({
     enabled: !!initiative.target,
+    // Not kept after a target change: see the query key.
+    gcTime: 0,
     queryFn: ({ signal }) =>
       getInitiativeCoverage(orgSlug, initiative.key, signal),
-    queryKey: queryKeys.initiatives(orgSlug, initiative.key, 'coverage'),
+    // Per target: a run must not start with the projects of an old one.
+    queryKey: queryKeys.initiatives(
+      orgSlug,
+      initiative.key,
+      'coverage',
+      JSON.stringify(initiative.target),
+    ),
   })
   const projects = data?.projects ?? []
   const count = (s: State) => projects.filter((p) => p.state === s).length
@@ -102,7 +112,12 @@ export function InitiativeTargets({
                 </SegmentedControlItem>
               ))}
             </SegmentedControl>
-            <RunSwarm initiative={initiative} orgSlug={orgSlug} />
+            {data && (
+              <RunSwarm
+                initiative={swarmTarget(initiative, data)}
+                orgSlug={orgSlug}
+              />
+            )}
           </div>
           <AdminTable
             columns={[
@@ -137,6 +152,44 @@ export function InitiativeTargets({
         </>
       )}
     </div>
+  )
+}
+
+function ProjectTypeList({
+  disabled,
+  onChange,
+  orgSlug,
+  value,
+}: {
+  disabled: boolean
+  onChange: (slugs: string[]) => void
+  orgSlug: string
+  value: string[]
+}) {
+  const { data: types = [] } = useProjectTypes(orgSlug)
+  return (
+    <fieldset className="flex max-h-60 max-w-sm flex-col gap-2 overflow-y-auto">
+      <legend className="sr-only">Project types</legend>
+      {types.map((t) => (
+        <label
+          className="text-primary flex items-center gap-2 text-sm"
+          key={t.slug}
+        >
+          <Checkbox
+            checked={value.includes(t.slug)}
+            disabled={disabled}
+            onCheckedChange={(checked) =>
+              onChange(
+                checked === true
+                  ? [...value, t.slug]
+                  : value.filter((slug) => slug !== t.slug),
+              )
+            }
+          />
+          {t.name}
+        </label>
+      ))}
+    </fieldset>
   )
 }
 
@@ -177,6 +230,9 @@ function RunSwarm({
   const { data: swarms = [], error } = useSwarms(orgSlug)
   const [slug, setSlug] = useState('')
   const [open, setOpen] = useState(false)
+  // During a save the coverage can be that of the other target.
+  const saving =
+    useIsMutating({ mutationKey: queryKeys.initiatives(orgSlug) }) > 0
   if (!canRun || initiative.status !== 'active') return null
   if (error instanceof ApiError && error.status === 403)
     return (
@@ -188,7 +244,7 @@ function RunSwarm({
   const swarm = runnable.find((s) => s.slug === slug)
   return (
     <div className="flex items-center gap-2">
-      <Select onValueChange={setSlug} value={slug}>
+      <Select disabled={saving} onValueChange={setSlug} value={slug}>
         <SelectTrigger aria-label="Swarm" className="h-9 w-56">
           <SelectValue placeholder="Select a swarm" />
         </SelectTrigger>
@@ -200,7 +256,11 @@ function RunSwarm({
           ))}
         </SelectContent>
       </Select>
-      <Button disabled={!swarm} onClick={() => setOpen(true)} size="sm">
+      <Button
+        disabled={!swarm || saving}
+        onClick={() => setOpen(true)}
+        size="sm"
+      >
         Run a swarm
       </Button>
       {open && swarm && (
@@ -215,7 +275,20 @@ function RunSwarm({
   )
 }
 
-/** Set the projects that the initiative covers: a project type or a list
+/** A swarm run takes one project type. With more, it starts with the
+ * covered projects. */
+function swarmTarget(
+  initiative: Initiative,
+  coverage: InitiativeCoverage,
+): Initiative {
+  if ((initiative.target?.project_types?.length ?? 0) < 2) return initiative
+  return {
+    ...initiative,
+    target: { project_ids: coverage.projects.map((p) => p.id) },
+  }
+}
+
+/** Set the projects that the initiative covers: project types or a list
  * of projects. */
 function TargetCard({
   initiative,
@@ -229,12 +302,12 @@ function TargetCard({
   const savedKey = JSON.stringify(saved ?? null)
   const draftOf = () =>
     [
-      saved?.project_type ? 'type' : saved?.project_ids ? 'projects' : 'none',
-      saved?.project_type ?? '',
+      saved?.project_types ? 'type' : saved?.project_ids ? 'projects' : 'none',
+      saved?.project_types ?? [],
       saved?.project_ids ?? [],
     ] as const
   const [kind, setKind] = useState<Kind>(draftOf()[0])
-  const [projectType, setProjectType] = useState<string>(draftOf()[1])
+  const [projectTypes, setProjectTypes] = useState<string[]>(draftOf()[1])
   const [projectIds, setProjectIds] = useState<string[]>(draftOf()[2])
   // The saved target that the draft started from, and if a person edited it.
   const [base, setBase] = useState(savedKey)
@@ -243,7 +316,7 @@ function TargetCard({
     const [k, t, ids] = draftOf()
     setBase(savedKey)
     setKind(k)
-    setProjectType(t)
+    setProjectTypes(t)
     setProjectIds(ids)
   }
   const edit =
@@ -252,23 +325,29 @@ function TargetCard({
       set(value)
       setDirty(true)
     }
-  const save = useInitiativeMutation(orgSlug, () =>
-    patchInitiative(orgSlug, initiative.key, [
+  const queryClient = useQueryClient()
+  const save = useInitiativeMutation(orgSlug, async () => {
+    const next = await patchInitiative(orgSlug, initiative.key, [
       {
         op: 'replace',
         path: '/target',
         value:
           kind === 'type'
-            ? { project_type: projectType }
+            ? { project_types: projectTypes }
             : kind === 'projects'
               ? { project_ids: projectIds }
               : null,
       },
-    ]),
-  )
+    ])
+    // The refetch can fail: the old target must not stay for a run.
+    queryClient.setQueryData(
+      queryKeys.initiatives(orgSlug, initiative.key),
+      next,
+    )
+  })
   const ready =
     kind === 'none' ||
-    (kind === 'type' && projectType !== '') ||
+    (kind === 'type' && projectTypes.length > 0) ||
     (kind === 'projects' && projectIds.length > 0)
   const disabled = !canWrite || save.isPending
   return (
@@ -289,25 +368,31 @@ function TargetCard({
           No target
         </SegmentedControlItem>
         <SegmentedControlItem disabled={disabled} value="type">
-          Project type
+          Project types
         </SegmentedControlItem>
         <SegmentedControlItem disabled={disabled} value="projects">
           Projects
         </SegmentedControlItem>
       </SegmentedControl>
-      {kind !== 'none' && (
+      {kind === 'projects' && (
         <div className="max-w-sm">
-          <TargetPicker
+          <ProjectPicker
             disabled={disabled}
             id="initiative-target"
-            kind={kind}
-            onProjectIds={edit(setProjectIds)}
-            onProjectType={edit(setProjectType)}
+            isOpen
+            onChange={edit(setProjectIds)}
             orgSlug={orgSlug}
-            projectIds={projectIds}
-            projectType={projectType}
+            value={projectIds}
           />
         </div>
+      )}
+      {kind === 'type' && (
+        <ProjectTypeList
+          disabled={disabled}
+          onChange={edit(setProjectTypes)}
+          orgSlug={orgSlug}
+          value={projectTypes}
+        />
       )}
       {dirty && savedKey !== base && (
         <p className="text-amber-text text-[12.5px]">

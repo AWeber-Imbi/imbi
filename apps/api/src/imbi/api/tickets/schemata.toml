@@ -440,6 +440,23 @@ sql = """
 ALTER TABLE tickets.tickets VALIDATE CONSTRAINT tickets_initiative_fkey;
 """
 
+# An initiative target named one project type (`project_type`). It now
+# names a list (`project_types`).
+[[steps]]
+name = "initiatives-target-project-types"
+after_tables = true
+when = """
+SELECT EXISTS (
+         SELECT 1 FROM tickets.initiatives
+          WHERE target->>'project_type' IS NOT NULL)
+"""
+sql = """
+UPDATE tickets.initiatives
+   SET target = jsonb_build_object(
+         'project_types', jsonb_build_array(target->>'project_type'))
+ WHERE target->>'project_type' IS NOT NULL;
+"""
+
 # Reopen (ADR 0028): the claim query finds a chain root by
 # `COALESCE(chain_id, id) = id`. A child ticket made before `chain_id`
 # existed has no `chain_id`, so it gets the chain of its origin ticket

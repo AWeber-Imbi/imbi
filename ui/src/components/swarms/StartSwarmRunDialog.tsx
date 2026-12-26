@@ -67,13 +67,13 @@ export function StartSwarmRunDialog({
   const detail = useSwarmVersion(orgSlug, swarm.slug, version)
 
   const [target, setTarget] = useState<Target>(
-    initiative?.target?.project_type ? 'type' : 'projects',
+    initiative?.target?.project_types ? 'type' : 'projects',
   )
   const [projectIds, setProjectIds] = useState<string[]>(
     initiative?.target?.project_ids ?? [],
   )
   const [projectType, setProjectType] = useState(
-    initiative?.target?.project_type ?? '',
+    initiative?.target?.project_types?.[0] ?? '',
   )
   const [repository, setRepository] = useState('')
   const [costLimit, setCostLimit] = useState('')

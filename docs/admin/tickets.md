@@ -1340,12 +1340,12 @@ GET /organizations/{org}/initiatives/pool-shares?team=platform&days=30
 ### Targets of an initiative
 
 A target names the projects that an initiative covers: all the projects of
-one project type, or a list of projects. Archived projects are not covered.
+one or more project types, or a list of projects. Archived projects are not covered.
 Set it on the **Targets** tab of the initiative, or in `target`:
 
 ```json
 [{"op": "replace", "path": "/target",
-  "value": {"project_type": "api"}}]
+  "value": {"project_types": ["api", "consumer"]}}]
 ```
 
 The **Targets** tab also shows how many covered projects are done. A project is
