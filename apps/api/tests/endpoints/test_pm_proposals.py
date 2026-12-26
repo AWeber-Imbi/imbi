@@ -269,6 +269,17 @@ class ApplyTests(PMProposalTestCase):
                 [t['short_id'] for t in relations['requires']], requires
             )
 
+    async def test_null_fields_are_not_sent(self) -> None:
+        # The structured output gives null for each field of another kind.
+        await self.turn(propose_only=True)
+        proposal = await self.propose(
+            _ticket(prerequisites=None, ticket=None, to_person=None)
+        )
+        self.assertEqual(proposal['actions'][0]['state'], 'pending')
+        response = await self.decide(proposal, 'accept')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['actions'][0]['state'], 'applied')
+
     async def test_the_same_spec_version_makes_one_ticket(self) -> None:
         basis = {'document': 'doc-1', 'version': 2, 'part': 'Part 3'}
         first = await self.propose(_ticket(**basis))
