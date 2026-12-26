@@ -105,7 +105,13 @@ export function TicketBoard({
     'initiative' in filter ? filter.initiative[0] : '',
   )
   const schema = useTicketFilterSchema(orgSlug)
-  const params = { ...filter, limit: 100, status: OPEN_STATUSES }
+  const params = {
+    ...filter,
+    limit: 100,
+    status: OPEN_STATUSES,
+    // The open count of an initiative includes these.
+    ...('initiative' in filter && { swarm_runs: true }),
+  }
   const queryKey = queryKeys.tickets(orgSlug, { all: true, ...params })
   const tickets = useQuery({
     queryFn: ({ signal }) => listAllTickets(orgSlug, params, signal),

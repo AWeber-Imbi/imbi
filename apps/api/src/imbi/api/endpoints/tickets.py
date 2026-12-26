@@ -756,6 +756,9 @@ class AgentTaskDetail(AgentTaskResponse):
 
 
 class AgentTaskListItem(AgentTaskDetail):
+    #: The short id of the parent of the task. ``None``: no parent, or a
+    #: ``group_by=run`` row.
+    parent_short_id: str | None = None
     #: When the oldest open request opened, for a task that waits on a
     #: person; ``null`` when the task is closed or has none open.
     blocked_since: datetime.datetime | None = None

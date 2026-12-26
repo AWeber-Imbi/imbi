@@ -90,6 +90,8 @@ export function useInitiativeMutation<T, R>(
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn,
+    // Pending until the refetches end, so a view can wait for them.
+    mutationKey: queryKeys.initiatives(orgSlug),
     onError: (error) => toast.error(extractApiErrorDetail(error)),
     onSettled: () =>
       Promise.all(
