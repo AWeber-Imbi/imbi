@@ -19,6 +19,7 @@ from imbi.api import (
     initiative_cadence,
     initiative_targets,
     initiatives,
+    pm_chat,
     pm_digest,
 )
 from imbi.api.preferences import availability
@@ -166,11 +167,24 @@ _CONTENT: typing.LiteralString = (
     'MATCH (d:Document {{id: {id}}}) RETURN d.content AS content'
 )
 
+# A run that commits while ``_WAKE_DONE`` waits for this row lock is not in
+# the snapshot of that statement. Lock first, so its snapshot has the run.
+_WAKE_LOCK: typing.LiteralString = (
+    'SELECT 1 FROM tickets.initiative_wakes'
+    ' WHERE organization_id = %(org)s AND claim = %(claim)s FOR UPDATE'
+)
+
 # The reasons that came after the claim stay, due again later.
 _WAKE_DONE: typing.LiteralString = (
-    'UPDATE tickets.initiative_wakes'
+    'UPDATE tickets.initiative_wakes AS w'
     " SET claim = NULL, claimed_at = NULL, claimed = '[]',"
-    ' due_at = now() + %(delay)s'
+    # Due now when a run came during the claim.
+    ' due_at = CASE WHEN EXISTS (SELECT 1 FROM tickets.pm_messages AS m'
+    ' WHERE m.organization_id = w.organization_id'
+    ' AND m.initiative_id = w.initiative_id'
+    " AND m.kind = 'person' AND NOT m.answered"
+    ' AND m.claim IS DISTINCT FROM %(claim)s)'
+    ' THEN now() ELSE now() + %(delay)s END'
     ' WHERE organization_id = %(org)s AND claim = %(claim)s'
     ' RETURNING initiative_id'
 )
@@ -279,6 +293,7 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
         pools = await numbers.pool_shares(
             conn, org_id, initiative_id, pm_digest.DAYS
         )
+        await pm_chat.take(conn, org_id, initiative_id, wake['claim'])
         holders = [*open_tickets, *([blocks_most] if blocks_most else [])]
         people = await availability.of(
             conn,
@@ -311,6 +326,17 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
             'questions': questions,
             'people': people,
             'coverage': await _coverage(db, org_id, wake),
+            'messages': [
+                {**m, 'waiting': m['claim'] == wake['claim']}
+                for m in await pm_chat.recent(
+                    db,
+                    org_id,
+                    initiative_id,
+                    pm_chat.MAX_CLAIMED,
+                    wake['claim'],
+                )
+                if m['kind'] != 'error'
+            ],
             **await _clock(db, org_id, wake),
         },
         'reasons': wake['claimed'],
@@ -403,6 +429,7 @@ async def done(
     """Mark a claim done, in the transaction of ``conn``. None: the
     organization has no such open claim."""
     params = {'org': org_id, 'claim': claim_id, 'delay': wakes.DELAY}
+    await conn.execute(_WAKE_LOCK, params)
     cursor = await conn.execute(_WAKE_DONE, params)
     if (row := await cursor.fetchone()) is not None:
         await conn.execute(

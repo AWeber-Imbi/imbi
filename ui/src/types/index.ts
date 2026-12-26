@@ -1629,6 +1629,7 @@ export interface PluginVertexLabel {
 
 export type PMAgent = Schemas['PMAgent']
 
+export type PMMessage = Schemas['PMMessage']
 export type PoolShares = Schemas['PoolShares']
 
 // `deprecated` is surfaced on the neighbour summary by the relationships

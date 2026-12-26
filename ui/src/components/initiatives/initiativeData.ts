@@ -65,11 +65,16 @@ export const initiativePath = (key: string, ...tab: string[]) =>
 export const progressOf = (i: Pick<Initiative, 'open_tickets' | 'tickets'>) =>
   i.tickets ? Math.round((100 * (i.tickets - i.open_tickets)) / i.tickets) : 0
 
-export function useInitiative(orgSlug: string, key: string) {
+export function useInitiative(
+  orgSlug: string,
+  key: string,
+  refetchInterval: false | number = false,
+) {
   return useQuery({
     enabled: !!orgSlug && !!key,
     queryFn: ({ signal }) => getInitiative(orgSlug, key, signal),
     queryKey: queryKeys.initiatives(orgSlug, key.toUpperCase()),
+    refetchInterval,
   })
 }
 

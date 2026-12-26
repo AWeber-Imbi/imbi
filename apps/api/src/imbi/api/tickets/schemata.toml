@@ -1344,6 +1344,9 @@ cycle_started_at = "TIMESTAMP WITH TIME ZONE"
 created_by = "TEXT NOT NULL"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+# The last PM run that failed; NULL after a run that did not.
+pm_failed_at = "TIMESTAMP WITH TIME ZONE"
+pm_failure_code = "TEXT"
 
 [tables.primary_key]
 columns = ["id"]
@@ -1476,6 +1479,36 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"
 
 [tables.primary_key]
 columns = ["project_id", "environment", "sha", "team"]
+
+# The conversation of an initiative with the PM agent (ADR 0040). `kind`
+# is `person`, `pm` (the reply, with the `reasoning` of the model), or
+# `error` (a model call that failed).
+[[tables]]
+name = "pm_messages"
+constraints = [
+  "CONSTRAINT pm_messages_initiative_fkey FOREIGN KEY (organization_id, initiative_id) REFERENCES tickets.initiatives (organization_id, id) ON DELETE CASCADE",
+  "CONSTRAINT pm_messages_kind_check CHECK (kind IN ('person', 'pm', 'error'))",
+]
+
+[tables.columns]
+id = "UUID NOT NULL DEFAULT gen_random_uuid()"
+organization_id = "TEXT NOT NULL"
+initiative_id = "UUID NOT NULL"
+kind = "TEXT NOT NULL"
+author = "TEXT NOT NULL"
+body = "TEXT NOT NULL"
+reasoning = "TEXT NOT NULL DEFAULT ''"
+# For a `person` row: the claim that has this run, and if it is answered.
+claim = "UUID"
+answered = "BOOLEAN NOT NULL DEFAULT FALSE"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "pm_messages_initiative_idx"
+columns = ["organization_id", "initiative_id", "created_at"]
 
 # The PM agent of each organization (ADR 0040). `agent_id` is the id of
 # an agent of the organization; NULL is no PM agent. When `paused`, the

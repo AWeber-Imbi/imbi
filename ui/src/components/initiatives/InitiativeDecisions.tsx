@@ -152,17 +152,12 @@ export function InitiativeDecisions({
                 {labelOf(p.status)}
               </StatusBadge>
             </Link>
-            <Decision proposal={p} />
-            {isOpen &&
-              (p.may_decide ? (
-                <Approval
-                  initiative={initiative}
-                  orgSlug={orgSlug}
-                  proposal={p}
-                />
-              ) : (
-                <Actions orgSlug={orgSlug} proposal={p} />
-              ))}
+            <ProposalBody
+              initiative={initiative}
+              open={isOpen}
+              orgSlug={orgSlug}
+              proposal={p}
+            />
           </Card>
         )
       })}
@@ -184,6 +179,31 @@ export function InitiativeDecisions({
         </div>
       )}
     </div>
+  )
+}
+
+/** The decision of a proposal and, when `open`, its actions. */
+export function ProposalBody({
+  initiative,
+  open,
+  orgSlug,
+  proposal: p,
+}: {
+  initiative: Initiative
+  open: boolean
+  orgSlug: string
+  proposal: InitiativeProposal
+}) {
+  return (
+    <>
+      <Decision proposal={p} />
+      {open &&
+        (p.may_decide ? (
+          <Approval initiative={initiative} orgSlug={orgSlug} proposal={p} />
+        ) : (
+          <Actions orgSlug={orgSlug} proposal={p} />
+        ))}
+    </>
   )
 }
 
@@ -307,6 +327,8 @@ function Approval({
       Promise.all(
         [
           queryKeys.initiatives(orgSlug, initiative.key, 'proposals'),
+          // The PM tab has its own list of the proposals.
+          queryKeys.initiatives(orgSlug, initiative.key, 'pm-proposals'),
           ...(accept
             ? [
                 queryKeys.initiatives(orgSlug, initiative.key),

@@ -52,6 +52,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/initiatives/{key}/coverage',
         'GET /organizations/{org_slug}/initiatives/{key}/documents/',
         'GET /organizations/{org_slug}/initiatives/{key}/events',
+        'GET /organizations/{org_slug}/initiatives/{key}/pm-agent/runs',
         'GET /organizations/{org_slug}/initiatives/{key}/proposals',
         'GET /organizations/{org_slug}/pm-agent',
         'GET /organizations/{org_slug}/initiatives/{key}/merge-checks',
@@ -323,6 +324,8 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PUT /organizations/{org_slug}/pm-agent',
         'POST /organizations/{org_slug}/pm-agent/claims',
         'POST /organizations/{org_slug}/pm-agent/claims/{claim_id}/done',
+        'POST /organizations/{org_slug}/pm-agent/claims/{claim_id}/failed',
+        'POST /organizations/{org_slug}/initiatives/{key}/pm-agent/runs',
         # The promotions of processes, for imbi-workflows (ADR 0039).
         'POST /promotions/claims',
         'POST /promotions/{promotion_id}/claims/{claim_id}/result',

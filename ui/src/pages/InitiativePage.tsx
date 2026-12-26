@@ -9,10 +9,12 @@ import { InitiativeDecisions } from '@/components/initiatives/InitiativeDecision
 import { InitiativeDocuments } from '@/components/initiatives/InitiativeDocuments'
 import { InitiativeNumbers } from '@/components/initiatives/InitiativeNumbers'
 import { InitiativeOverview } from '@/components/initiatives/InitiativeOverview'
+import { InitiativePM } from '@/components/initiatives/InitiativePM'
 import { InitiativeProcess } from '@/components/initiatives/InitiativeProcess'
 import { InitiativeSettings } from '@/components/initiatives/InitiativeSettings'
 import { InitiativeTargets } from '@/components/initiatives/InitiativeTargets'
 import { InitiativeTickets } from '@/components/initiatives/InitiativeTickets'
+import { PMFailure } from '@/components/initiatives/PMFailure'
 import { StatusActions } from '@/components/initiatives/StatusActions'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
@@ -21,6 +23,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 
 const TABS = [
   ['overview', 'Overview'],
+  ['pm', 'PM'],
   ['tickets', 'Tickets'],
   ['board', 'Board'],
   ['process', 'Process'],
@@ -45,7 +48,12 @@ export function InitiativePage() {
     tab?: string
   }>()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
-  const { data: initiative, error } = useInitiative(orgSlug, key)
+  // The PM agent records and clears its failures in the background.
+  const { data: initiative, error } = useInitiative(
+    orgSlug,
+    key,
+    tab === 'pm' && 30_000,
+  )
   if (!TABS.some(([id]) => id === tab))
     return <Navigate replace to={initiativePath(key)} />
   // A failed refresh keeps the page, with the edits in its form.
@@ -87,6 +95,14 @@ export function InitiativePage() {
               ),
             }))}
           />
+          <PMFailure initiative={initiative} />
+          {tab === 'pm' && (
+            <InitiativePM
+              initiative={initiative}
+              key={initiative.id}
+              orgSlug={orgSlug}
+            />
+          )}
           {tab === 'overview' && (
             <InitiativeOverview initiative={initiative} orgSlug={orgSlug} />
           )}

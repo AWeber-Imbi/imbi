@@ -35,6 +35,7 @@ from imbi.api import (
     clickhouse_orgs,
     initiative_cadence,
     initiatives,
+    pm_chat,
     pm_claims,
     teams,
     tickets,
@@ -548,10 +549,12 @@ async def record(
     actions: list[Row],
     cost_usd: decimal.Decimal | None,
     by: str,
+    reply: str = '',
+    reasoning: str = '',
 ) -> tuple[pm_claims.Done, Row | None]:
     """Mark the claim done, add its cost to the initiative, and store its
-    actions as a proposal, in one transaction. Return the claim and the
-    proposal; no proposal when there are no actions.
+    reply and its actions as a proposal, in one transaction. Return the
+    claim and the proposal; no proposal when there are no actions.
 
     Raises:
         ClaimNotOpen: The organization has no such open claim.
@@ -562,12 +565,23 @@ async def record(
         done = await pm_claims.done(conn, org_id, claim_id)
         if done is None:
             raise ClaimNotOpen(str(claim_id))
-        if done.initiative_id is not None and cost_usd:
+        if done.initiative_id is not None:
             # ponytail: the cost of the daily pass goes to no initiative.
-            await conn.execute(
-                'UPDATE tickets.initiatives SET pm_cost = pm_cost + %s'
-                ' WHERE organization_id = %s AND id = %s',
-                (cost_usd, org_id, done.initiative_id),
+            if cost_usd:
+                await conn.execute(
+                    'UPDATE tickets.initiatives SET pm_cost = pm_cost + %s'
+                    ' WHERE organization_id = %s AND id = %s',
+                    (cost_usd, org_id, done.initiative_id),
+                )
+            await pm_chat.finish(
+                conn,
+                org_id,
+                done.initiative_id,
+                claim_id,
+                by,
+                reply,
+                summary,
+                reasoning,
             )
         initiative = await _initiative(conn, org_id, done.initiative_id)
         now = datetime.datetime.now(datetime.UTC)
