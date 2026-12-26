@@ -45,10 +45,10 @@ _TICKETS: typing.LiteralString = (
     ' ON t.organization_id = tp.organization_id AND t.id = tp.ticket_id'
     ' WHERE tp.organization_id = %s AND t.initiative_id = %s'
     ' AND NOT t.hidden'
-    # An open ticket of an earlier cycle counts: its create can commit
-    # after the cycle advance.
+    # By close time: a create can commit after the cycle advance, with an
+    # earlier created_at. All other tickets of earlier cycles closed before.
     " AND (%s::timestamptz IS NULL OR t.status <> 'closed'"
-    ' OR t.created_at >= %s)'
+    ' OR t.closed_at >= %s)'
     ' GROUP BY tp.project_id'
 )
 
@@ -111,7 +111,7 @@ async def coverage(
 ) -> Row:
     """``{done, total, projects}``: each covered project with its
     ``state``. No target: no projects. With ``cycle_start``, a closed
-    ticket counts only if it was made from then."""
+    ticket counts only if it closed from then."""
     covered = await projects(db, org_id, target) if target else []
     states: dict[str, State] = {}
     if covered:
