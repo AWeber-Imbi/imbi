@@ -1,3 +1,5 @@
+import uuid
+
 from apps.api.tests.endpoints import test_pm_proposals
 from imbi.api import pm_chat
 from imbi.api.auth import permissions
@@ -60,6 +62,24 @@ class PMRunTests(test_pm_proposals.PMProposalTestCase):
             [(m['body'], m['waiting']) for m in claimed],
             [('Audit first', True)],
         )
+        # A claim that no longer holds the wake cannot take the run.
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT initiative_id FROM tickets.pm_messages'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+            found = await cursor.fetchone()
+            assert found is not None
+            await pm_chat.take(conn, self.org, found[0], uuid.uuid4())
+            cursor = await conn.execute(
+                'SELECT claim FROM tickets.pm_messages'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+            self.assertEqual(
+                await cursor.fetchone(), (uuid.UUID(claim['id']),)
+            )
         base = f'{self.pm()}/claims/{claim["id"]}'
         for _ in range(2):
             response = await self.client.post(

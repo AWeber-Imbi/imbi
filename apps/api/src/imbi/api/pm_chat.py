@@ -137,12 +137,15 @@ async def take(
     claim_id: uuid.UUID,
 ) -> None:
     """Give the runs that wait for an answer to this claim. A claim that
-    timed out gives them to the next one."""
+    timed out gives them to the next one, and cannot take them back."""
     await conn.execute(
-        'UPDATE tickets.pm_messages SET claim = %s'
-        ' WHERE organization_id = %s AND initiative_id = %s'
-        " AND kind = 'person' AND NOT answered",
-        (claim_id, org_id, initiative_id),
+        'UPDATE tickets.pm_messages SET claim = %(claim)s'
+        ' WHERE organization_id = %(org)s AND initiative_id = %(initiative)s'
+        " AND kind = 'person' AND NOT answered"
+        ' AND EXISTS (SELECT 1 FROM tickets.initiative_wakes'
+        ' WHERE initiative_id = %(initiative)s AND claim = %(claim)s'
+        ' FOR SHARE)',
+        {'claim': claim_id, 'org': org_id, 'initiative': initiative_id},
     )
 
 

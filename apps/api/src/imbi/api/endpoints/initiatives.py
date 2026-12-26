@@ -1661,8 +1661,9 @@ class PMInitiative(pydantic.BaseModel):
     )
     messages: list[PMMessage] = pydantic.Field(
         default_factory=list[PMMessage],
-        description='The newest messages between people and the PM agent, '
-        'oldest first, at most 20.',
+        description='The runs that wait for this answer, and the newest 20 '
+        'messages between people and the PM agent, oldest first. The list '
+        'can have more than 20 messages.',
     )
     now: datetime.datetime | None = pydantic.Field(
         default=None, description='The time of the claim.'
