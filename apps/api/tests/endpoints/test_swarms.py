@@ -7,6 +7,7 @@ agent ``triage``, its service account, and its ticket ``T-1``.
 
 import asyncio
 import contextlib
+import datetime
 import decimal
 import io
 import tarfile
@@ -21,7 +22,7 @@ import httpx
 import orjson
 
 from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
-from imbi.api import initiatives, swarms
+from imbi.api import initiative_targets, initiatives, swarms
 from imbi.api.endpoints import harness as harness_api
 from imbi.api.endpoints import swarms as swarms_api
 from imbi.api.endpoints.initiatives import InitiativeWrite
@@ -1249,6 +1250,31 @@ class RunTests(SwarmTestCase):
             )
         found = await self.coverage()
         self.assertEqual((found['done'], found['total']), (3, 3))
+
+        # A new cycle drops the closed tickets, but not an open one.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'open'"
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, short_ids[0]),
+            )
+        cycle = await initiative_targets.coverage(
+            self.graph,
+            self.org,
+            initiative_id,
+            {'project_types': [f'api-{self.org}']},
+            datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1),
+        )
+        self.assertEqual(
+            sorted(p['state'] for p in cycle['projects']),
+            ['none', 'none', 'open'],
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'closed'"
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, short_ids[0]),
+            )
         response = await self.client.get(
             f'/organizations/{self.org}/initiatives/FLEET'
         )
