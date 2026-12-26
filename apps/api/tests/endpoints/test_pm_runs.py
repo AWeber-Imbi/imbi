@@ -1,3 +1,4 @@
+import typing
 import uuid
 
 from apps.api.tests.endpoints import test_pm_proposals
@@ -70,8 +71,9 @@ class PMRunTests(test_pm_proposals.PMProposalTestCase):
                 (self.org,),
             )
             found = await cursor.fetchone()
-            assert found is not None
-            await pm_chat.take(conn, self.org, found[0], uuid.uuid4())
+            self.assertIsNotNone(found)
+            initiative_id = typing.cast('tuple[uuid.UUID]', found)[0]
+            await pm_chat.take(conn, self.org, initiative_id, uuid.uuid4())
             cursor = await conn.execute(
                 'SELECT claim FROM tickets.pm_messages'
                 ' WHERE organization_id = %s',
