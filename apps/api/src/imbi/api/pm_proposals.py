@@ -560,6 +560,11 @@ async def record(
         ClaimNotOpen: The organization has no such open claim.
 
     """
+    # The structured output gives null for each field of another kind.
+    actions = [
+        {k: v for k, v in action.items() if v is not None}
+        for action in actions
+    ]
     async with db.pool.connection() as conn, conn.transaction():
         await relational.lock_organization_shared(conn, org_id)
         done = await pm_claims.done(conn, org_id, claim_id)
