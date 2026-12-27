@@ -693,6 +693,32 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         # external_run_url field now.
         self.assertNotIn('https://gh/runs/42', call.kwargs['note'] or '')
 
+    def test_trigger_deploy_records_the_deployer_as_performed_by(
+        self,
+    ) -> None:
+        self.mocks['append_deployment_event'].return_value = mock.Mock()
+        self._start(
+            mock.patch(
+                f'{_MODULE}._release_id_for',
+                return_value='matched-release-id',
+            )
+        )
+        with testclient.TestClient(self.test_app) as client:
+            response = client.post(
+                '/organizations/myorg/projects/proj1/deployments',
+                json={
+                    'action': 'deploy',
+                    'environment': 'staging',
+                    'committish': 'abc1234',
+                    'ref_label': 'v6.4.0',
+                },
+            )
+        self.assertEqual(response.status_code, 202)
+        call = self.mocks['append_deployment_event'].call_args
+        self.assertEqual(
+            'admin@example.com', call.kwargs.get('performed_by')
+        )
+
     def test_trigger_deploy_uses_ref_label_as_ref_when_set(self) -> None:
         # When the user selects a tag, the frontend sends committish=SHA
         # and ref_label=tag_name.  trigger_deployment must receive the tag

@@ -3570,6 +3570,7 @@ async def _handle_deploy(
             note=note,
             external_run_id=str(run.run_id) if run.run_id else None,
             external_run_url=run.run_url,
+            performed_by=auth.principal_name,
             credential=ctx.credential_note,
         )
         return None if isinstance(appended, str) else appended
