@@ -13,7 +13,7 @@ import dataclasses
 
 from imbi.common import models
 from imbi.common.prompts import skills, system
-from imbi.slackbot import identity, links, settings
+from imbi.slackbot import agent, identity, links, settings
 
 
 def _variables(
@@ -30,6 +30,11 @@ def _variables(
             f'Work only in the organization `{user.org_slug}`: use it as '
             'the org_slug of every tool call.'
         )
+        if agent.TOOL_SEARCH_NAME in tool_names:
+            tools_section += (
+                ' The Imbi API tools load on demand: find the ones you '
+                f'need with `{agent.TOOL_SEARCH_NAME}` before you call them.'
+            )
     else:
         tools_section = (
             'You have NO tools available. You cannot look up live data '

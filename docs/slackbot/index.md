@@ -244,6 +244,12 @@ MFA, status, and thumbnail routes and the operations that imbi-api marks as
 not for AI. The bot reads the spec at startup. It does not remove the tools
 that you cannot use. A call without the permission gets `403`.
 
+The imbi-api tools load on demand. The model gets their names in its prompt
+and finds the definitions it needs with Claude's tool search tool, so a
+message does not send every tool definition to the model. Each model call
+also caches the request so far, so the next tool round reads it from the
+cache.
+
 The bot can call tools for up to `IMBI_SLACKBOT_MAX_TOOL_ROUNDS` rounds for
 one message. A tool result longer than `IMBI_SLACKBOT_MAX_TOOL_RESULT_CHARS`
 is replaced with an error.

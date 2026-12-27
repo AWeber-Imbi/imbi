@@ -266,7 +266,9 @@ async def _process(
     try:
         token = identity.mint_token(user)
         manager = mcp.get_manager()
-        tools = manager.get_tools() or None
+        # Hundreds of API tools: they load only when the model finds them.
+        deferred_tools = manager.get_tools()
+        tools: list[dict[str, typing.Any]] = []
         db = identity.get_graph()
         external = (
             await external_mcp.get_manager(db, user.org_id)
@@ -278,8 +280,8 @@ async def _process(
             skills.list_skills(db, org_id=user.org_id),
         )
         if skill_list:
-            tools = [*(tools or []), skills.TOOL]
-        tools = [*(tools or []), code_channels.TOOL]
+            tools.append(skills.TOOL)
+        tools.append(code_channels.TOOL)
         # The tools that the slackbot runs itself, by name.
         local_tools: agent.LocalTools = {
             code_channels.TOOL_NAME: functools.partial(
@@ -300,6 +302,7 @@ async def _process(
         prompt = await system_prompt.build_system_prompt(
             user,
             [
+                *([agent.TOOL_SEARCH_NAME] if deferred_tools else []),
                 *manager.get_tool_names(),
                 *external.get_tool_names(),
                 *(tool['name'] for tool in toolkit.anthropic()),
@@ -332,6 +335,7 @@ async def _process(
             messages=convo,
             system=prompt.text,
             tools=tools,
+            deferred_tools=deferred_tools,
             auth_token=token,
             model=model or slackbot_settings.model,
             api_client=api_client,
