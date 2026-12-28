@@ -75,6 +75,18 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Unreleased
+
+1. Behavior change: the default assistant and Slack bot model is now
+   `claude-sonnet-5-6`, not `claude-sonnet-4-6`. A deployment that sets
+   `IMBI_ASSISTANT_MODEL` or `IMBI_SLACKBOT_MODEL` does not change.
+2. Claude Sonnet 5.6 refuses a request that sets a temperature. Before you
+   deploy, remove the temperature from each assistant and Slack bot prompt
+   version that names Claude Sonnet 5.6 or no model.
+3. Deploy imbi-api, imbi-assistant and imbi-slackbot together. When the
+   model is not in the catalog, imbi-api accepts only the default model
+   that it has for the service.
+
 ## 2.90.0
 
 1. Run `imbi-api setup-prompts`. Then add a version of the `imbi-pm/plan`

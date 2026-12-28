@@ -24,7 +24,7 @@ class AssistantSettingsTestCase(unittest.TestCase):
         )
         self.assertFalse(s.enabled)
         self.assertEqual(s.api_token, '')
-        self.assertEqual(s.model, 'claude-sonnet-4-6')
+        self.assertEqual(s.model, 'claude-sonnet-5-6')
         self.assertEqual(s.max_tokens, 16384)
         self.assertEqual(s.max_conversation_turns, 100)
         self.assertIsNone(s.system_prompt)

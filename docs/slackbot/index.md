@@ -339,7 +339,7 @@ The full list is in [Configuration](../api/configuration.md).
 | `SLACK_APP_TOKEN` | none | The app-level token (`xapp-...`) for Socket Mode |
 | `IMBI_SLACKBOT_API_TOKEN` | none | The API key of the `imbi-slackbot` service account. The bot calls each model through imbi-api with it ([Imbi services](../admin/ai-models.md#imbi-services)) |
 | `IMBI_SLACKBOT_ENABLED` | `false` | Turns the bot on. When the three variables above are set, the bot turns on |
-| `IMBI_SLACKBOT_MODEL` | `claude-sonnet-4-6` | The model when the prompt names none |
+| `IMBI_SLACKBOT_MODEL` | `claude-sonnet-5-6` | The model when the prompt names none |
 | `IMBI_SLACKBOT_MAX_TOKENS` | `16384` | The maximum output tokens of one answer |
 | `IMBI_SLACKBOT_MAX_TOOL_ROUNDS` | `10` | The maximum tool rounds for one message |
 | `IMBI_SLACKBOT_MAX_TOOL_RESULT_CHARS` | `200000` | A longer tool result is replaced with an error |

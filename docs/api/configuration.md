@@ -264,8 +264,8 @@ unset.
 | `IMBI_AI_PROVIDER_API` | str | `''` | The Anthropic AI provider (workload identity) of the imbi-api client, as `<org-slug>/<provider-slug>`. Empty: `ANTHROPIC_API_KEY`. |
 | `IMBI_AI_PROVIDER_ASSISTANT` | str | `''` | The AI provider of the environment level of imbi-assistant model calls, as `<org-slug>/<provider-slug>`. Empty: `ANTHROPIC_API_KEY`. |
 | `IMBI_AI_PROVIDER_SLACKBOT` | str | `''` | The AI provider of the environment level of imbi-slackbot model calls, as `<org-slug>/<provider-slug>`. Empty: `ANTHROPIC_API_KEY`. |
-| `IMBI_ASSISTANT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
-| `IMBI_SLACKBOT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
+| `IMBI_ASSISTANT_MODEL` | str | `claude-sonnet-5-6` | Claude model |
+| `IMBI_SLACKBOT_MODEL` | str | `claude-sonnet-5-6` | Claude model |
 | `IMBI_HARNESS_EGRESS_PROXY_SECRET` | SecretStr | `''` | HS256 key that signs the proxy token of a runner claim. The egress proxy has the same key. Unset: no claim gets a proxy token, so host name egress destinations do not work. See [Agent runners](../deployment/agent-runners.md#host-name-destinations). |
 | `IMBI_WORKFLOW_HTTP_ALLOW_PRIVATE_ADDRESSES` | bool | `false` | `true` lets the [HTTP request step](../admin/workflows.md#http-request) of a workflow send to a host that is not a public address, such as an internal API. Default: imbi-api refuses such a request with `address_not_allowed`. |
 | `IMBI_DRIFT_CLASSIFIER_MODEL` | str | `''` | Slug or id of the TypeSafe decision model the drift classifier asks. Unset: the classifier is off. See [Drift](../user-guide/drift.md). |
@@ -296,7 +296,7 @@ unset.
 | `IMBI_INTERNAL_API_URL` | str | `http://localhost:8000` | In-cluster origin of imbi-api |
 | `IMBI_API_URL` | str | `''` | Public imbi-api URL with its path prefix, for example `https://imbi.example.com/api`. The path is the API route prefix. |
 | `IMBI_ASSISTANT_ENABLED` | bool | `false` | Turn the assistant on. `IMBI_ASSISTANT_API_TOKEN` turns it on too. |
-| `IMBI_ASSISTANT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
+| `IMBI_ASSISTANT_MODEL` | str | `claude-sonnet-5-6` | Claude model |
 | `IMBI_ASSISTANT_MAX_TOKENS` | int | `16384` | Maximum response tokens |
 | `IMBI_ASSISTANT_MAX_CONVERSATION_TURNS` | int | `100` | Maximum turns in one conversation |
 | `IMBI_ASSISTANT_MAX_TOOL_ROUNDS` | int | `10` | Maximum tool rounds for one message |
@@ -360,7 +360,7 @@ unset.
 | `IMBI_INTERNAL_API_URL` | str | `http://localhost:8000` | In-cluster origin of imbi-api |
 | `IMBI_API_URL` | str | `''` | Public imbi-api URL with its path prefix, for example `https://imbi.example.com/api`. The path is the API route prefix. |
 | `IMBI_SLACKBOT_ENABLED` | bool | `false` | Turn the bot on. `IMBI_SLACKBOT_API_TOKEN` and both Slack tokens turn it on too. |
-| `IMBI_SLACKBOT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
+| `IMBI_SLACKBOT_MODEL` | str | `claude-sonnet-5-6` | Claude model |
 | `IMBI_SLACKBOT_MAX_TOKENS` | int | `16384` | Maximum response tokens |
 | `IMBI_SLACKBOT_MAX_TOOL_ROUNDS` | int | `10` | Maximum tool rounds for one message |
 | `IMBI_SLACKBOT_MAX_TOOL_RESULT_CHARS` | int | `200000` | Longer tool results are replaced with an error |
