@@ -75,7 +75,7 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Unreleased
+## 2.91.0
 
 1. Behavior change: the default assistant and Slack bot model is now
    `claude-sonnet-5-6`, not `claude-sonnet-4-6`. A deployment that sets
@@ -106,6 +106,9 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    event. Update the app with the
    [manifest](../slackbot/slack-app-manifest.md#workflow-triggers-on-reactions)
    and reinstall it.
+6. Behavior change: the Slack bot loads the imbi-api tools with Claude's
+   tool search tool. A Slack bot model must be Claude 4.5 or later. Before
+   you deploy, change each Slack bot prompt or default model that is older.
 
 ## 2.90.0
 
