@@ -238,22 +238,25 @@ async def _channel_names(slack: SlackClient, channel: str) -> list[str]:
 
 async def _channel_type(slack: SlackClient, channel: str) -> str | None:
     """Return the ``channel_type`` of a message event of ``channel``. A
-    reaction event does not have it. ``None`` when Slack does not tell."""
+    reaction event does not have it. ``None`` when Slack does not tell.
 
-    async def call() -> list[str | None]:
+    It is not kept: a public channel can become private, and then the
+    activator must be a member."""
+    try:
         response = await slack.conversations_info(channel=channel)
-        found: dict[str, typing.Any] = response['channel']
-        # A group direct message is private too.
-        for flag, kind in (
-            ('is_im', 'im'),
-            ('is_mpim', 'mpim'),
-            ('is_private', 'group'),
-        ):
-            if found.get(flag):
-                return [kind]
-        return ['channel']
-
-    return next(iter(await _lookup(f'type:{channel}', call)), None)
+    except _SLACK_ERRORS:
+        LOGGER.warning('Could not look up %s in Slack', channel, exc_info=True)
+        return None
+    found: dict[str, typing.Any] = response['channel']
+    # A group direct message is private too.
+    for flag, kind in (
+        ('is_im', 'im'),
+        ('is_mpim', 'mpim'),
+        ('is_private', 'group'),
+    ):
+        if found.get(flag):
+            return kind
+    return 'channel'
 
 
 async def _is_member(
@@ -448,7 +451,7 @@ async def _message(
     """Read one message, also a reply in a thread. ``None`` when it is
     gone, or is a notice such as a join."""
     response = await slack.conversations_replies(
-        channel=channel, ts=ts, latest=ts, inclusive=True, limit=1
+        channel=channel, ts=ts, oldest=ts, latest=ts, inclusive=True
     )
     messages: list[dict[str, typing.Any]] = response['messages']
     for message in messages:

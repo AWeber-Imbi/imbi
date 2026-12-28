@@ -440,6 +440,14 @@ class ReactionTests(DispatchBase):
         payload = json.loads(self.requests[0].content)['payload']
         self.assertEqual(payload['thread_ts'], '1600000000.000100')
         self.assertTrue(payload['in_thread'])
+        # Only the message with the reaction, not the first of the thread.
+        self.slack.conversations_replies.assert_awaited_with(
+            channel=CHANNEL,
+            ts=EVENT['ts'],
+            oldest=EVENT['ts'],
+            latest=EVENT['ts'],
+            inclusive=True,
+        )
 
     async def test_a_message_that_cannot_start_a_run(self) -> None:
         for messages in (
@@ -472,6 +480,16 @@ class ReactionTests(DispatchBase):
         self.set_channel()
         self.slack.conversations_info.side_effect = TimeoutError
         self.assertEqual(await self.reacted({'channels': [CHANNEL]}), 0)
+
+    async def test_a_channel_that_becomes_private(self) -> None:
+        named = {'channels': [CHANNEL]}
+        self.members = []
+        self.assertEqual(await self.reacted(named), 1)
+        # The caches stay: the type must be read again.
+        self.slack.conversations_info.return_value = {
+            'channel': {'name': 'deploys', 'is_private': True}
+        }
+        self.assertEqual(await self.reacted(named), 0)
 
     async def test_a_failure_is_only_logged(self) -> None:
         self.slack.conversations_replies.side_effect = TimeoutError
