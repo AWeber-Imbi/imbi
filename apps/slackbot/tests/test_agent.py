@@ -216,6 +216,90 @@ class RunTurnTests(helpers.TestCase):
         names = [tool['name'] for tool in client.messages.calls[0]['tools']]
         self.assertEqual(['list', 'mcp_zoekt_search'], names)
 
+    async def test_deferred_tools_load_through_tool_search(self) -> None:
+        client = FakeClient([Response([_text('ok')], 'end_turn')])
+        await self._run(
+            client,
+            FakeManager([]),
+            tools=[{'name': 'create_code_channel'}],
+            deferred_tools=[{'name': 'list'}, {'name': 'get'}],
+        )
+        call = client.messages.calls[0]
+        self.assertEqual(
+            [
+                {
+                    'type': 'tool_search_tool_bm25_20251119',
+                    'name': 'tool_search_tool_bm25',
+                },
+                {'name': 'create_code_channel'},
+                {'name': 'list', 'defer_loading': True},
+                {'name': 'get', 'defer_loading': True},
+            ],
+            call['tools'],
+        )
+        self.assertEqual({'type': 'ephemeral'}, call['cache_control'])
+
+    async def test_no_deferred_tools_adds_no_tool_search(self) -> None:
+        client = FakeClient([Response([_text('ok')], 'end_turn')])
+        await self._run(client, FakeManager([]), tools=[{'name': 'list'}])
+        self.assertEqual([{'name': 'list'}], client.messages.calls[0]['tools'])
+
+    async def test_tool_search_blocks_go_back_unchanged(self) -> None:
+        search = anthropic.types.ServerToolUseBlock(
+            type='server_tool_use',
+            id='srv1',
+            name='tool_search_tool_bm25',
+            input={'query': 'list projects'},
+        )
+        found = anthropic.types.ToolSearchToolResultBlock.model_validate(
+            {
+                'type': 'tool_search_tool_result',
+                'tool_use_id': 'srv1',
+                'content': {
+                    'type': 'tool_search_tool_search_result',
+                    'tool_references': [
+                        {'type': 'tool_reference', 'tool_name': 'list'}
+                    ],
+                },
+            }
+        )
+        client = FakeClient(
+            [
+                Response([search, found, _tool('t1', 'list', {})], 'tool_use'),
+                Response([_text('3 projects')], 'end_turn'),
+            ]
+        )
+        manager = FakeManager([('{"count": 3}', False)])
+        answer = await self._run(
+            client, manager, deferred_tools=[{'name': 'list'}]
+        )
+        self.assertEqual('3 projects', answer)
+        self.assertEqual([('list', {}, 'tok')], manager.executed)
+        assistant = client.messages.calls[1]['messages'][1]['content']
+        self.assertEqual(
+            ['server_tool_use', 'tool_search_tool_result', 'tool_use'],
+            [block['type'] for block in assistant],
+        )
+        self.assertEqual(
+            'list',
+            assistant[1]['content']['tool_references'][0]['tool_name'],
+        )
+        # Only the client tool gets a result: never the server tool.
+        results = client.messages.calls[1]['messages'][2]['content']
+        self.assertEqual(['t1'], [r['tool_use_id'] for r in results])
+
+    async def test_pause_turn_resumes(self) -> None:
+        client = FakeClient(
+            [
+                Response([_text('searching')], 'pause_turn'),
+                Response([_text('done')], 'end_turn'),
+            ]
+        )
+        answer = await self._run(client, FakeManager([]))
+        self.assertEqual('searching\n\ndone', answer)
+        resumed = client.messages.calls[1]['messages']
+        self.assertEqual('assistant', resumed[-1]['role'])
+
     async def _run_skill(self, execute: mock.AsyncMock) -> dict:
         client = FakeClient(
             [

@@ -57,6 +57,17 @@ type LocalTools = dict[
     abc.Callable[[dict[str, typing.Any]], abc.Awaitable[tuple[str, bool]]],
 ]
 
+#: The server-side tool that loads deferred tools on demand, so their
+#: definitions reach the context only when the model finds them.
+TOOL_SEARCH_NAME = 'tool_search_tool_bm25'
+_TOOL_SEARCH = {
+    'type': 'tool_search_tool_bm25_20251119',
+    'name': TOOL_SEARCH_NAME,
+}
+#: Blocks of a server-side tool: the API runs them, and they go back in
+#: the assistant turn as they are.
+_SERVER_TOOL_BLOCKS = frozenset({'server_tool_use', 'tool_search_tool_result'})
+
 _TOOL_RESULT_TOO_LARGE = (
     'ERROR: the tool returned too much data to process. Narrow the '
     'request (filter, paginate, or ask for fewer fields) and try again.'
@@ -110,6 +121,10 @@ def _collect(
             }
             assistant_blocks.append(tool_block)
             tool_uses.append(tool_block)
+        elif block.type in _SERVER_TOOL_BLOCKS:
+            assistant_blocks.append(
+                block.model_dump(mode='json', exclude_none=True)
+            )
     return '\n'.join(text_parts), assistant_blocks, tool_uses
 
 
@@ -128,6 +143,47 @@ def _tool_result_block(
     if is_error:
         block['is_error'] = True
     return block
+
+
+def _tool_list(
+    tools: list[dict[str, typing.Any]],
+    deferred: list[dict[str, typing.Any]],
+) -> list[dict[str, typing.Any]]:
+    """Build the tools of a request: ``deferred`` ones load only when
+    the tool search tool finds them.
+
+    """
+    if not deferred:
+        return tools
+    return [
+        _TOOL_SEARCH,
+        *tools,
+        *({**tool, 'defer_loading': True} for tool in deferred),
+    ]
+
+
+def _tool_input(
+    tool_use: dict[str, typing.Any],
+    idempotency_prefix: str | None,
+    creates: collections.Counter[str],
+) -> dict[str, typing.Any]:
+    """The input of ``tool_use``, with the idempotency key of the turn
+    when it creates an agent task.
+
+    """
+    tool_input: dict[str, typing.Any] = tool_use['input']
+    if not idempotency_prefix or not str(tool_use['name']).startswith(
+        _CREATE_TICKET_TOOL
+    ):
+        return tool_input
+    agent_slug = str(tool_input.get('agent_slug', ''))
+    creates[agent_slug] += 1
+    return {
+        **tool_input,
+        'idempotency_key': (
+            f'{idempotency_prefix}:{agent_slug}:{creates[agent_slug]}'
+        ),
+    }
 
 
 async def _execute(
@@ -163,6 +219,7 @@ async def run_turn(
     system: str,
     tools: list[dict[str, typing.Any]] | None,
     auth_token: str,
+    deferred_tools: list[dict[str, typing.Any]] | None = None,
     model: str,
     max_tokens: int,
     max_rounds: int,
@@ -183,6 +240,9 @@ async def run_turn(
             final message must be the user's latest input.
         system: The system prompt.
         tools: Anthropic tool definitions, or ``None`` for no tools.
+        deferred_tools: Tool definitions that load only when the model
+            finds them with the tool search tool, which is added when
+            there are any.
         auth_token: Per-user bearer token forwarded on every tool call.
         model: Claude model id.
         max_tokens: Max output tokens per response.
@@ -220,7 +280,10 @@ async def run_turn(
     creates: collections.Counter[str] = collections.Counter()
     slack_tools = toolkit.anthropic() if toolkit else []
     slack_tool_names = {str(tool['name']) for tool in slack_tools}
-    tools = [*(tools or []), *external.get_tools(), *slack_tools]
+    tools = _tool_list(
+        [*(tools or []), *external.get_tools(), *slack_tools],
+        deferred_tools or [],
+    )
 
     for _round in range(max_rounds):
         kwargs: dict[str, typing.Any] = {
@@ -228,6 +291,8 @@ async def run_turn(
             'max_tokens': max_tokens,
             'system': system,
             'messages': messages,
+            # Each round resends the turn so far: cache it for the next.
+            'cache_control': {'type': 'ephemeral'},
             **(tracking or {}),
         }
         if tools:
@@ -254,6 +319,10 @@ async def run_turn(
                 'limit. Any tool calls in it did not run. Send "continue" '
                 'to resume, or ask for smaller steps.)_'
             )
+        if response.stop_reason == 'pause_turn':
+            # A long server-side tool run: send the turn back to resume.
+            messages.append({'role': 'assistant', 'content': assistant_blocks})
+            continue
         if response.stop_reason != 'tool_use' or not tool_uses:
             break
 
@@ -264,19 +333,7 @@ async def run_turn(
 
         tool_results: list[dict[str, typing.Any]] = []
         for tool_use in tool_uses:
-            tool_input = tool_use['input']
-            if idempotency_prefix and str(tool_use['name']).startswith(
-                _CREATE_TICKET_TOOL
-            ):
-                agent_slug = str(tool_input.get('agent_slug', ''))
-                creates[agent_slug] += 1
-                tool_input = {
-                    **tool_input,
-                    'idempotency_key': (
-                        f'{idempotency_prefix}:{agent_slug}:'
-                        f'{creates[agent_slug]}'
-                    ),
-                }
+            tool_input = _tool_input(tool_use, idempotency_prefix, creates)
             result_text, is_error = await _execute(
                 manager,
                 toolkit if tool_use['name'] in slack_tool_names else None,

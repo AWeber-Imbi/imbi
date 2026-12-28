@@ -36,6 +36,13 @@ class SystemPromptTests(helpers.TestCase):
         # The tools reach every org of the user; the workspace has one.
         self.assertIn('Work only in the organization `acme`', prompt)
 
+    async def test_deferred_tools_are_found_with_tool_search(self) -> None:
+        user = identity.ImbiUser('ada@example.com', 'Ada', 'acme', 'org-1')
+        plain = await self.build(user, ['list'])
+        self.assertNotIn('load on demand', plain)
+        prompt = await self.build(user, ['tool_search_tool_bm25', 'list'])
+        self.assertIn('load on demand', prompt)
+
     async def test_without_tools(self) -> None:
         user = identity.ImbiUser('ada@example.com', 'Ada', 'acme', 'org-1')
         prompt = await self.build(user, [])
