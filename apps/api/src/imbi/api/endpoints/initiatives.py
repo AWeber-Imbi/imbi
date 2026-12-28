@@ -1812,10 +1812,10 @@ async def finish_pm_work(
 ) -> None:
     """Mark a claim of the PM agent done, with its proposal. Imbi refuses
     and records each action that the PM agent cannot take. It applies
-    the others at once when the initiative has no approver and propose
-    only is off. Else the proposal waits for a person. After the daily
-    pass, Imbi posts the status digest of each initiative to its Slack
-    channel (PRD I4).
+    the others at once when the initiative has auto-approve on, or has
+    no approver and propose only is off. Else the proposal waits for a
+    person. After the daily pass, Imbi posts the status digest of each
+    initiative with daily digest on to its Slack channel (PRD I4).
 
     Raises:
         403: The caller does not have ``initiative:plan``.
@@ -1901,7 +1901,8 @@ class InitiativeProposal(pydantic.BaseModel):
     )
     decided_by: str | None = pydantic.Field(
         description='The person who decided. None with ``applied``: '
-        'the initiative has no approver, so Imbi applied it at once.'
+        'Imbi applied it at once, because the initiative has auto-approve '
+        'on or no approver.'
     )
     created_at: datetime.datetime
     decided_at: datetime.datetime | None

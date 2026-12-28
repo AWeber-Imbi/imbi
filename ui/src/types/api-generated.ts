@@ -11800,10 +11800,10 @@ export interface paths {
          * Finish Pm Work
          * @description Mark a claim of the PM agent done, with its proposal. Imbi refuses
          *     and records each action that the PM agent cannot take. It applies
-         *     the others at once when the initiative has no approver and propose
-         *     only is off. Else the proposal waits for a person. After the daily
-         *     pass, Imbi posts the status digest of each initiative to its Slack
-         *     channel (PRD I4).
+         *     the others at once when the initiative has auto-approve on, or has
+         *     no approver and propose only is off. Else the proposal waits for a
+         *     person. After the daily pass, Imbi posts the status digest of each
+         *     initiative with daily digest on to its Slack channel (PRD I4).
          *
          *     Raises:
          *         403: The caller does not have ``initiative:plan``.
@@ -22879,7 +22879,7 @@ export interface components {
             proposed_by: string;
             /**
              * Decided By
-             * @description The person who decided. None with ``applied``: the initiative has no approver, so Imbi applied it at once.
+             * @description The person who decided. None with ``applied``: Imbi applied it at once, because the initiative has auto-approve on or no approver.
              */
             decided_by: string | null;
             /**

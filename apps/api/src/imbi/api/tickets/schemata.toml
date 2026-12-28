@@ -1589,8 +1589,8 @@ columns = ["initiative_id"]
 # failed, and `ticket` is the short id that it made. `status` is
 # `pending`, `applied`, or `rejected`. `decided_by` is the person who
 # decided; NULL with `applied`: Imbi applied it at once, because the
-# initiative has no approver. The rows go with the initiative. A pass
-# over all the initiatives has no initiative.
+# initiative has auto-approve on or no approver. The rows go with the
+# initiative. A pass over all the initiatives has no initiative.
 [[tables]]
 name = "initiative_proposals"
 constraints = [
