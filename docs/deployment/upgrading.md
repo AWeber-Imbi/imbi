@@ -79,11 +79,20 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 
 1. Behavior change: the default assistant and Slack bot model is now
    `claude-sonnet-5-6`, not `claude-sonnet-4-6`. A deployment that sets
-   `IMBI_ASSISTANT_MODEL` or `IMBI_SLACKBOT_MODEL` does not change.
-2. Claude Sonnet 5.6 refuses a request that sets a temperature. Before you
+   `IMBI_ASSISTANT_MODEL` or `IMBI_SLACKBOT_MODEL` does not change. To
+   keep the old model, set the same value on imbi-api and on the service.
+2. An assistant conversation keeps the model it started with. If
+   `claude-sonnet-4-6` is not in the
+   [model catalog](../admin/ai-models.md) of an organization, its old
+   conversations refuse new messages. Before you deploy, add the model to
+   the catalog.
+3. Claude Sonnet 5.6 refuses a request that sets a temperature. Before you
    deploy, remove the temperature from each assistant and Slack bot prompt
-   version that names Claude Sonnet 5.6 or no model.
-3. Deploy imbi-api, imbi-assistant and imbi-slackbot together. When the
+   that uses Claude Sonnet 5.6 or names no model. A prompt version cannot
+   be edited: save a new version without the temperature, then move the
+   label that the service reads (by default `stable`) to it. Do this for
+   organization overrides too.
+4. Deploy imbi-api, imbi-assistant and imbi-slackbot together. When the
    model is not in the catalog, imbi-api accepts only the default model
    that it has for the service.
 
