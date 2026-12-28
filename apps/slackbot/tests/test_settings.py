@@ -23,7 +23,7 @@ class SettingsTests(helpers.TestCase):
             # popped variables resolve to their defaults, not .env values.
             cfg = settings.Slackbot(_env_file=None)
         self.assertFalse(cfg.enabled)
-        self.assertEqual('claude-sonnet-4-6', cfg.model)
+        self.assertEqual('claude-sonnet-5-6', cfg.model)
         self.assertEqual('http://localhost:8000', cfg.api_url)
         self.assertEqual('', cfg.slack_bot_token)
         self.assertEqual(900, cfg.identity_cache_ttl)

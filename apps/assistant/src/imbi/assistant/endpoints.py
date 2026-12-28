@@ -378,7 +378,8 @@ async def _generate_title(
             # Explicit, so the checker picks the non-streaming overload.
             stream=False,
             model=model,
-            max_tokens=50,
+            # Thinking counts against the limit, so leave room for it.
+            max_tokens=2048,
             messages=[
                 {
                     'role': 'user',
@@ -394,9 +395,11 @@ async def _generate_title(
                 },
             ],
         )
-        block = response.content[0]
-        title = str(getattr(block, 'text', '')).strip()
-        return title[:100]
+        # A thinking block can come before the text.
+        title = ''.join(
+            b.text for b in response.content if b.type == 'text'
+        ).strip()
+        return title[:100] or 'New conversation'
     except Exception:
         LOGGER.exception('Failed to generate conversation title')
         return 'New conversation'

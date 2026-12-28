@@ -244,7 +244,7 @@ two steps.
 | Field | Meaning |
 |---|---|
 | Provider | The provider that serves this model. Required. |
-| Model name or URL | The identifier Imbi sends to the provider, such as `claude-sonnet-4-5`. A self-hosted gateway accepts a full inference URL. Required. |
+| Model name or URL | The identifier Imbi sends to the provider, such as `claude-sonnet-5-6`. A self-hosted gateway accepts a full inference URL. Required. |
 | Display name | What engineers see in the model picker. Defaults to the model identifier. |
 | Model type | `Generative` (returns text) or `Decision` (returns typed judgments and probabilities). The driver sets the default; TypeSafe allows only `Decision`, every other driver only `Generative`. |
 | Interface | `Chat` or `Completion`. Generative models only. |
