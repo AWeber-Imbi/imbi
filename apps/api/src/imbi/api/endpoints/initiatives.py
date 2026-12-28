@@ -83,12 +83,14 @@ FIELD_PERMISSIONS = {
     'stages': 'initiative:process',
     'record_only': 'initiative:process',
     'propose_only': 'initiative:process',
+    'auto_approve': 'initiative:process',
     'agents_answer_requests': 'initiative:process',
     'spending_cap': 'initiative:process',
     'ticket_limit': 'initiative:process',
     'cadence': 'initiative:process',
     # The digest holds ticket titles, the cost, and the blockers.
     'slack_channel': 'initiative:process',
+    'daily_digest': 'initiative:process',
 }
 
 #: The fields that only a person can change: they say who approves.
@@ -99,11 +101,13 @@ _PERSON_FIELDS = {
     'stages': 'the stages',
     'record_only': 'the setting that only records',
     'propose_only': 'propose only',
+    'auto_approve': 'auto-approve',
     'agents_answer_requests': 'the setting that agents answer requests',
     'spending_cap': 'the spending cap',
     'ticket_limit': 'the ticket limit',
     'cadence': 'the cadence',
     'slack_channel': 'the Slack channel of the digest',
+    'daily_digest': 'the daily digest',
     # The PM agent reads the notes: text from an agent would go into
     # its prompt. The PM agent changes them by a proposal (ADR 0040).
     'notes': 'the notes',
@@ -441,7 +445,14 @@ class InitiativeWrite(pydantic.BaseModel):
     propose_only: bool = pydantic.Field(
         default=False,
         description='Each proposal of the PM agent for the initiative '
-        'waits for a person, whatever the approval setting is.',
+        'waits for a person, whatever the approval setting is. '
+        'An initiative with auto-approve on is the exception.',
+    )
+    auto_approve: bool = pydantic.Field(
+        default=False,
+        description='Imbi applies each proposal of the PM agent at once. '
+        'The approval setting and propose only, of the initiative and of '
+        'the org, do not apply. The limits of the PM agent still do.',
     )
     agents_answer_requests: bool = pydantic.Field(
         default=False,
@@ -473,6 +484,11 @@ class InitiativeWrite(pydantic.BaseModel):
         description='The Slack channel ID, such as C0123456789, of the '
         'daily status digest. Invite the Imbi bot to it. ``null``: no '
         'digest.',
+    )
+    daily_digest: bool = pydantic.Field(
+        default=True,
+        description='Imbi posts the daily status digest to '
+        '``slack_channel``. Off: no digest, and the channel stays.',
     )
     target: InitiativeTarget | None = pydantic.Field(
         default=None,
@@ -1404,7 +1420,8 @@ class PMAgent(pydantic.BaseModel):
     propose_only: bool = pydantic.Field(
         default=True,
         description='Each proposal of the PM agent waits for a person, '
-        'whatever the approval setting of the initiative is.',
+        'whatever the approval setting of the initiative is. An initiative '
+        'with auto-approve on is the exception.',
     )
     ticket_limit: int = pydantic.Field(
         default=initiatives.DEFAULT_TICKET_LIMIT,
@@ -1795,10 +1812,10 @@ async def finish_pm_work(
 ) -> None:
     """Mark a claim of the PM agent done, with its proposal. Imbi refuses
     and records each action that the PM agent cannot take. It applies
-    the others at once when the initiative has no approver and propose
-    only is off. Else the proposal waits for a person. After the daily
-    pass, Imbi posts the status digest of each initiative to its Slack
-    channel (PRD I4).
+    the others at once when the initiative has auto-approve on, or has
+    no approver and propose only is off. Else the proposal waits for a
+    person. After the daily pass, Imbi posts the status digest of each
+    initiative with daily digest on to its Slack channel (PRD I4).
 
     Raises:
         403: The caller does not have ``initiative:plan``.
@@ -1884,7 +1901,8 @@ class InitiativeProposal(pydantic.BaseModel):
     )
     decided_by: str | None = pydantic.Field(
         description='The person who decided. None with ``applied``: '
-        'the initiative has no approver, so Imbi applied it at once.'
+        'Imbi applied it at once, because the initiative has auto-approve '
+        'on or no approver.'
     )
     created_at: datetime.datetime
     decided_at: datetime.datetime | None

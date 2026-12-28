@@ -3,7 +3,8 @@
 imbi-pm sends the actions of a claim with its done call. Imbi checks each
 action against the limits on agents (PRD section H), and stores the
 proposal. It applies the proposal at once when the initiative has no
-approver and propose only is off. Else the proposal waits for a person,
+approver and propose only is off, or when the initiative has
+auto-approve on. Else the proposal waits for a person,
 who can clear single actions before they accept it. The rows are the
 decision log of the PM agent (PRD H8, O4).
 
@@ -416,7 +417,7 @@ def _conflict_refusal(
 
 _INITIATIVE: typing.LiteralString = (
     'SELECT i.id, i.organization_id, i.key, i.roles, i.approval, i.created_by,'
-    ' i.cadence, i.cycle, i.target,'
+    ' i.cadence, i.cycle, i.target, i.auto_approve,'
     ' i.propose_only OR coalesce(p.propose_only, TRUE) AS propose_only,'
     ' EXISTS (SELECT 1 FROM tickets.initiative_dependencies AS d'
     ' JOIN tickets.initiatives AS o ON o.id = d.depends_on_id'
@@ -532,7 +533,10 @@ def _state(action: Row, refusal: str | None) -> str:
 
 def waits(initiative: Row) -> bool:
     """Whether a proposal for the initiative waits for a decision: it
-    has an approver, or propose only is on (PRD F4, H4)."""
+    has an approver, or propose only is on (PRD F4, H4). Never with
+    auto-approve on."""
+    if initiative['auto_approve']:
+        return False
     approval = initiative['approval']
     return bool(
         initiative['propose_only']

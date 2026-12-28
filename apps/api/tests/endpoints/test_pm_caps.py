@@ -161,6 +161,14 @@ class DigestTests(test_pm_proposals.PMProposalTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    async def test_no_digest_when_it_is_off(self) -> None:
+        response = await self.patch(
+            'LEADS', slack_channel='C0123456789', daily_digest=False
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(await self.pass_done())
+        self.post.assert_not_awaited()
+
     async def test_a_digest_for_each_initiative_once_a_day(self) -> None:
         response = await self.patch('LEADS', slack_channel='C0123456789')
         self.assertEqual(response.status_code, 200, response.text)

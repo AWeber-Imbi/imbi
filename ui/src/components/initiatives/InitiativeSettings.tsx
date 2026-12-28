@@ -120,10 +120,12 @@ const limitsOf = (i: Initiative) => ({
   agents_answer_requests: i.agents_answer_requests,
   approver_agent: i.approval?.agent ?? '',
   approver_role: i.approval?.role ?? '',
+  auto_approve: i.auto_approve,
   cadence_limit: i.cadence?.limit.toString() ?? '',
   cadence_per: i.cadence?.per ?? 'day',
   cadence_timezone:
     i.cadence?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+  daily_digest: i.daily_digest,
   propose_only: i.propose_only,
   slack_channel: i.slack_channel ?? '',
   spending_cap: i.spending_cap ?? '',
@@ -207,9 +209,10 @@ function Approvers({
         The person in the approver role decides the proposals of the PM agent.
         With no person in that role, a person with initiative:process decides.
         With no role and no agent, Imbi applies them at once, unless{' '}
-        {PROPOSE_ONLY} is on here or for the organization. The approver agent
-        does not decide proposals yet. It answers agent requests when Agents
-        answer requests is on.
+        {PROPOSE_ONLY} is on here or for the organization. With Auto-approve
+        proposals on, Imbi always applies them at once. The approver agent does
+        not decide proposals yet. It answers agent requests when Agents answer
+        requests is on.
       </span>
     </div>
   )
@@ -382,14 +385,13 @@ function PMLimits({
     !/^(\d{1,8}(\.\d{1,6})?)?$/.test(draft.spending_cap.trim()) ||
     (draft.ticket_limit.trim() !== '' &&
       !isTicketLimit(draft.ticket_limit.trim()))
-  const id = useId()
-  const answerId = useId()
   const save = useInitiativeMutation(orgSlug, (operations: PatchOperation[]) =>
     patchInitiative(orgSlug, initiative.key, operations),
   )
   // A blank field is null: no cap, the limit of the org, no digest.
   const value = (d: typeof draft) => ({
     agents_answer_requests: d.agents_answer_requests,
+    auto_approve: d.auto_approve,
     cadence: d.cadence_limit.trim()
       ? {
           limit: Number(d.cadence_limit),
@@ -397,6 +399,7 @@ function PMLimits({
           timezone: d.cadence_timezone.trim(),
         }
       : null,
+    daily_digest: d.daily_digest,
     propose_only: d.propose_only,
     slack_channel: d.slack_channel.trim() || null,
     spending_cap: d.spending_cap.trim() || null,
@@ -426,17 +429,19 @@ function PMLimits({
             : 'Needs initiative:process.'}
         </p>
       </div>
-      <div className="flex items-center gap-2">
-        <Switch
-          checked={draft.propose_only}
-          disabled={disabled}
-          id={id}
-          onCheckedChange={(on) => setDraft({ ...draft, propose_only: on })}
-        />
-        <label className="text-primary text-sm" htmlFor={id}>
-          {PROPOSE_ONLY}
-        </label>
-      </div>
+      <SwitchRow
+        checked={draft.auto_approve}
+        disabled={disabled}
+        label={'Auto-approve proposals'}
+        onChange={(on) => setDraft({ ...draft, auto_approve: on })}
+        warning="Imbi applies each proposal of the PM agent at once. No person or agent reviews it, even when Propose only is on for the organization."
+      />
+      <SwitchRow
+        checked={draft.propose_only}
+        disabled={disabled || draft.auto_approve}
+        label={PROPOSE_ONLY}
+        onChange={(on) => setDraft({ ...draft, propose_only: on })}
+      />
       <Approvers
         agent={draft.approver_agent}
         disabled={disabled}
@@ -445,25 +450,13 @@ function PMLimits({
         role={draft.approver_role}
         roles={initiative.roles}
       />
-      <div className="flex items-start gap-2">
-        <Switch
-          checked={draft.agents_answer_requests}
-          className="mt-0.5"
-          disabled={disabled}
-          id={answerId}
-          onCheckedChange={(on) =>
-            setDraft({ ...draft, agents_answer_requests: on })
-          }
-        />
-        <label className="text-primary text-sm" htmlFor={answerId}>
-          Agents answer requests
-          <span className="text-warning block text-[12.5px]">
-            The approver agent, else the person in the approver role, then
-            answers the requests of agents. With no agent and no role, Imbi
-            approves an approval request at once.
-          </span>
-        </label>
-      </div>
+      <SwitchRow
+        checked={draft.agents_answer_requests}
+        disabled={disabled}
+        label={'Agents answer requests'}
+        onChange={(on) => setDraft({ ...draft, agents_answer_requests: on })}
+        warning="The approver agent, else the person in the approver role, then answers the requests of agents. With no agent and no role, Imbi approves an approval request at once."
+      />
       <CadenceFields
         disabled={disabled}
         invalid={cadenceInvalid}
@@ -478,6 +471,12 @@ function PMLimits({
         invalid={invalid && !cadenceInvalid}
         onChange={(change) => setDraft({ ...draft, ...change })}
       />
+      <SwitchRow
+        checked={draft.daily_digest}
+        disabled={disabled}
+        label={'Post the daily digest to Slack'}
+        onChange={(on) => setDraft({ ...draft, daily_digest: on })}
+      />
       {canProcess && (
         <Button
           className="self-end"
@@ -491,5 +490,39 @@ function PMLimits({
         </Button>
       )}
     </Card>
+  )
+}
+
+/** A switch with its label, and a warning under it. */
+function SwitchRow({
+  checked,
+  disabled,
+  label,
+  onChange,
+  warning,
+}: {
+  checked: boolean
+  disabled: boolean
+  label: string
+  onChange: (on: boolean) => void
+  warning?: string
+}) {
+  const id = useId()
+  return (
+    <div className={`flex gap-2 ${warning ? 'items-start' : 'items-center'}`}>
+      <Switch
+        checked={checked}
+        className={warning ? 'mt-0.5' : undefined}
+        disabled={disabled}
+        id={id}
+        onCheckedChange={onChange}
+      />
+      <label className="text-primary text-sm" htmlFor={id}>
+        {label}
+        {warning && (
+          <span className="text-warning block text-[12.5px]">{warning}</span>
+        )}
+      </label>
+    </div>
   )
 }

@@ -62,9 +62,11 @@ const initiative = (over: Partial<Initiative> = {}): Initiative => ({
   agents_answer_requests: false,
   approval: { agent: null, role: null },
   assignees: { agents: [], people: [], teams: [] },
+  auto_approve: false,
   cost_total: '12.50',
   created_at: '2026-12-01T00:00:00Z',
   created_by: 'ada@example.com',
+  daily_digest: true,
   depends_on: [],
   description: 'The outcome',
   guidance: '',
@@ -272,6 +274,22 @@ describe('InitiativeSettings', () => {
     await waitFor(() =>
       expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
         { op: 'replace', path: '/agents_answer_requests', value: true },
+      ]),
+    )
+  })
+
+  it('turns on auto-approve and turns off the digest', async () => {
+    held.permissions.add('initiative:process')
+    vi.mocked(patchInitiative).mockResolvedValue(initiative())
+    render(<InitiativeSettings initiative={initiative()} orgSlug="acme" />)
+    fireEvent.click(screen.getByLabelText(/^Auto-approve proposals/))
+    expect(screen.getByLabelText(/^Propose only/)).toBeDisabled()
+    fireEvent.click(screen.getByLabelText(/^Post the daily digest/))
+    fireEvent.click(screen.getByRole('button', { name: 'Save PM agent' }))
+    await waitFor(() =>
+      expect(patchInitiative).toHaveBeenCalledWith('acme', 'LEADS', [
+        { op: 'replace', path: '/auto_approve', value: true },
+        { op: 'replace', path: '/daily_digest', value: false },
       ]),
     )
   })

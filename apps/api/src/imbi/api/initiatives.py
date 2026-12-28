@@ -131,6 +131,7 @@ async def with_digest(db: graph.Graph, org_id: str) -> list[Row]:
         db,
         _SELECT + ' WHERE i.organization_id = %s'
         " AND i.status = 'active' AND i.slack_channel IS NOT NULL"
+        ' AND i.daily_digest'
         ' ORDER BY i.name, i.key',
         (org_id,),
     )

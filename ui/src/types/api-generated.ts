@@ -11800,10 +11800,10 @@ export interface paths {
          * Finish Pm Work
          * @description Mark a claim of the PM agent done, with its proposal. Imbi refuses
          *     and records each action that the PM agent cannot take. It applies
-         *     the others at once when the initiative has no approver and propose
-         *     only is off. Else the proposal waits for a person. After the daily
-         *     pass, Imbi posts the status digest of each initiative to its Slack
-         *     channel (PRD I4).
+         *     the others at once when the initiative has auto-approve on, or has
+         *     no approver and propose only is off. Else the proposal waits for a
+         *     person. After the daily pass, Imbi posts the status digest of each
+         *     initiative with daily digest on to its Slack channel (PRD I4).
          *
          *     Raises:
          *         403: The caller does not have ``initiative:plan``.
@@ -22590,10 +22590,16 @@ export interface components {
             notes: string;
             /**
              * Propose Only
-             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is.
+             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is. An initiative with auto-approve on is the exception.
              * @default false
              */
             propose_only: boolean;
+            /**
+             * Auto Approve
+             * @description Imbi applies each proposal of the PM agent at once. The approval setting and propose only, of the initiative and of the org, do not apply. The limits of the PM agent still do.
+             * @default false
+             */
+            auto_approve: boolean;
             /**
              * Agents Answer Requests
              * @description Agents and Imbi answer the requests of agent tickets: the approver agent, then the person in the approver role. With no approver, Imbi approves an approval request at once and the PM agent answers a question. Off: each request goes to the owner of the ticket.
@@ -22615,6 +22621,12 @@ export interface components {
              * @description The Slack channel ID, such as C0123456789, of the daily status digest. Invite the Imbi bot to it. ``null``: no digest.
              */
             slack_channel?: string | null;
+            /**
+             * Daily Digest
+             * @description Imbi posts the daily status digest to ``slack_channel``. Off: no digest, and the channel stays.
+             * @default true
+             */
+            daily_digest: boolean;
             /** @description The projects that the initiative covers. Its coverage counts the covered projects that are done. ``null``: no target. */
             target?: components["schemas"]["InitiativeTarget"] | null;
             /** @description How many tickets the PM agent creates in a day or a week. ``null``: no cadence. */
@@ -22867,7 +22879,7 @@ export interface components {
             proposed_by: string;
             /**
              * Decided By
-             * @description The person who decided. None with ``applied``: the initiative has no approver, so Imbi applied it at once.
+             * @description The person who decided. None with ``applied``: Imbi applied it at once, because the initiative has auto-approve on or no approver.
              */
             decided_by: string | null;
             /**
@@ -23088,10 +23100,16 @@ export interface components {
             notes: string;
             /**
              * Propose Only
-             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is.
+             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is. An initiative with auto-approve on is the exception.
              * @default false
              */
             propose_only: boolean;
+            /**
+             * Auto Approve
+             * @description Imbi applies each proposal of the PM agent at once. The approval setting and propose only, of the initiative and of the org, do not apply. The limits of the PM agent still do.
+             * @default false
+             */
+            auto_approve: boolean;
             /**
              * Agents Answer Requests
              * @description Agents and Imbi answer the requests of agent tickets: the approver agent, then the person in the approver role. With no approver, Imbi approves an approval request at once and the PM agent answers a question. Off: each request goes to the owner of the ticket.
@@ -23113,6 +23131,12 @@ export interface components {
              * @description The Slack channel ID, such as C0123456789, of the daily status digest. Invite the Imbi bot to it. ``null``: no digest.
              */
             slack_channel?: string | null;
+            /**
+             * Daily Digest
+             * @description Imbi posts the daily status digest to ``slack_channel``. Off: no digest, and the channel stays.
+             * @default true
+             */
+            daily_digest: boolean;
             /** @description The projects that the initiative covers. Its coverage counts the covered projects that are done. ``null``: no target. */
             target?: components["schemas"]["InitiativeTarget"] | null;
             /** @description How many tickets the PM agent creates in a day or a week. ``null``: no cadence. */
@@ -25503,7 +25527,7 @@ export interface components {
             paused: boolean;
             /**
              * Propose Only
-             * @description Each proposal of the PM agent waits for a person, whatever the approval setting of the initiative is.
+             * @description Each proposal of the PM agent waits for a person, whatever the approval setting of the initiative is. An initiative with auto-approve on is the exception.
              * @default true
              */
             propose_only: boolean;
