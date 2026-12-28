@@ -449,7 +449,8 @@ class AgentTaskOrigin(pydantic.BaseModel):
     ``release_recorded`` origin is a workflow run that a release of a
     releasable project started; it also has ``project_id`` and ``tag``. A
     ``slack_message`` origin is a workflow run that a Slack message
-    started; it also has ``channel`` and ``ts``. A
+    started, and a ``slack_reaction`` origin is one that a reaction to
+    a Slack message started; both also have ``channel`` and ``ts``. A
     ``workflow`` origin is a workflow run that a ``run_workflow`` step
     of another run started; it also has ``parent_run_id``. A
     ``swarm_run`` origin is a swarm run (ADR 0029); it also has
@@ -478,6 +479,7 @@ class AgentTaskOrigin(pydantic.BaseModel):
         'deployment_recorded',
         'release_recorded',
         'slack_message',
+        'slack_reaction',
         'service_account',
         'workflow',
         'swarm_run',
@@ -1569,6 +1571,7 @@ def task_origin(
     scheduled_org: str | None = None,
     *,
     slack_message: str | None = None,
+    slack_reaction: str | None = None,
     service_accounts: bool = False,
 ) -> TaskOrigin:
     """Return the origin of a new task, from the caller (CC9).
@@ -1582,8 +1585,9 @@ def task_origin(
     person cannot name an origin, so a person cannot forge one.
 
     The service account of the Slack bot starts only workflow runs, with
-    a ``slack_message`` origin: ``slack_message`` is
-    ``<channel>:<ts>``. The ticket routes do not take it.
+    a ``slack_message`` or a ``slack_reaction`` origin: each is the
+    ``<channel>:<ts>`` of the message. The ticket routes do not take
+    them.
 
     With ``service_accounts``, another service account starts a
     ``service_account`` origin, as a person does: it cannot name an
@@ -1604,6 +1608,7 @@ def task_origin(
             scheduled_by,
             scheduled_org,
             slack_message,
+            slack_reaction,
         )
     )
     if auth.user is not None:
@@ -1637,12 +1642,18 @@ def task_origin(
             {'kind': kind, 'webhook_id': webhook, 'delivery_id': delivery},
         )
     if kind == 'slack_message':
-        if slack_message is None:
-            raise _unprocessable('X-Imbi-Slack-Message is required')
-        channel, _, ts = slack_message.partition(':')
+        message = slack_message or slack_reaction
+        if message is None or (slack_message and slack_reaction):
+            raise _unprocessable(
+                'X-Imbi-Slack-Message or X-Imbi-Slack-Reaction is required'
+            )
+        slack_kind = 'slack_reaction' if slack_reaction else kind
+        channel, _, ts = message.partition(':')
         # The channel is the id, as the webhook is for a delivery.
         return TaskOrigin(
-            kind, channel, {'kind': kind, 'channel': channel, 'ts': ts}
+            slack_kind,
+            channel,
+            {'kind': slack_kind, 'channel': channel, 'ts': ts},
         )
     if service_accounts and slug:
         if named:

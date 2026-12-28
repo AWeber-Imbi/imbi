@@ -50,11 +50,11 @@ def _names(values: list[str]) -> list[str]:
 
 
 _Texts = typing.Annotated[list[str], pydantic.AfterValidator(_not_blank)]
-_Names = typing.Annotated[list[str], pydantic.AfterValidator(_names)]
+Names = typing.Annotated[list[str], pydantic.AfterValidator(_names)]
 
 
 class Params(pydantic.BaseModel):
-    channels: _Names = pydantic.Field(
+    channels: Names = pydantic.Field(
         default=[],
         description='Start a run only for a message in one of these '
         'channels: names, for example #deploys, or channel IDs. Invite '
@@ -68,7 +68,7 @@ class Params(pydantic.BaseModel):
         'for a message from a bot. A bot is each app that posts. The Imbi '
         'bot never starts a run.',
     )
-    users: _Names = pydantic.Field(
+    users: Names = pydantic.Field(
         default=[],
         description='Start a run only for a message from one of these '
         'senders: the name of a person or a bot in Slack, the email '

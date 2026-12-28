@@ -714,6 +714,29 @@ class RegistryTestCase(unittest.TestCase):
             ):
                 params.model_validate(bad)
 
+    def test_slack_reaction_params(self) -> None:
+        params = registry.STEP_TYPES['slack_reaction'].params
+        found = params.model_validate(
+            {
+                'reactions': [' :Ticket: ', '+1::skin-tone-2', ''],
+                'channels': ['#security'],
+            }
+        ).model_dump()
+        self.assertEqual(found['reactions'], ['ticket', '+1'])
+        self.assertEqual(found['channels'], ['security'])
+        for bad in (
+            {},
+            {'channels': ['security']},
+            {'reactions': []},
+            {'reactions': [' ', '::']},
+            {'reactions': ['ticket'], 'thread': 'nowhere'},
+        ):
+            with (
+                self.subTest(bad=bad),
+                self.assertRaises(pydantic.ValidationError),
+            ):
+                params.model_validate(bad)
+
     def test_describe(self) -> None:
         described = {
             name: step.describe() for name, step in registry.STEP_TYPES.items()
@@ -731,6 +754,7 @@ class RegistryTestCase(unittest.TestCase):
                 'deployment_recorded',
                 'release_recorded',
                 'slack_message',
+                'slack_reaction',
                 'wait',
                 'model_decision',
                 'script',

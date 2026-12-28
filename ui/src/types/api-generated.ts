@@ -10137,7 +10137,7 @@ export interface paths {
          *     trigger. Its run
          *     always starts, as a person's run does. The scheduler starts a schedule
          *     trigger, the gateway a webhook trigger, and the Slack bot a
-         *     ``slack_message`` trigger, with the origin in
+         *     ``slack_message`` or ``slack_reaction`` trigger, with the origin in
          *     headers (see :func:`tickets.task_origin`). The idempotency key
          *     is the ``Idempotency-Key`` header (the scheduler sends its run id),
          *     or the delivery id for a webhook. A repeat by the same origin
@@ -10157,10 +10157,10 @@ export interface paths {
          *             records.
          *         404: No such workflow.
          *         409: The workflow is not active, or its active version has no
-         *             such schedule, webhook, or Slack message trigger.
+         *             such schedule, webhook, or Slack trigger.
          *         422: No such manual trigger, the inputs do not match it,
-         *             ``concurrency_key_missing``, or a schedule or Slack message
-         *             run without an ``Idempotency-Key``.
+         *             ``concurrency_key_missing``, or a schedule or Slack run
+         *             without an ``Idempotency-Key``.
          */
         post: operations["start_run_api_organizations__org_slug__workflows__slug__runs_post"];
         delete?: never;
@@ -17636,7 +17636,8 @@ export interface components {
          *     ``release_recorded`` origin is a workflow run that a release of a
          *     releasable project started; it also has ``project_id`` and ``tag``. A
          *     ``slack_message`` origin is a workflow run that a Slack message
-         *     started; it also has ``channel`` and ``ts``. A
+         *     started, and a ``slack_reaction`` origin is one that a reaction to
+         *     a Slack message started; both also have ``channel`` and ``ts``. A
          *     ``workflow`` origin is a workflow run that a ``run_workflow`` step
          *     of another run started; it also has ``parent_run_id``. A
          *     ``swarm_run`` origin is a swarm run (ADR 0029); it also has
@@ -17648,7 +17649,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "slack_message" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed" | "pm_agent" | "pm_analysis" | "promotion_review";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "ticket_labels_changed" | "deployment_recorded" | "release_recorded" | "slack_message" | "slack_reaction" | "service_account" | "workflow" | "swarm_run" | "task_completed" | "ticket_closed" | "pm_agent" | "pm_analysis" | "promotion_review";
             /** User */
             user?: string | null;
         } & {
@@ -29708,7 +29709,7 @@ export interface components {
             };
             /**
              * Binding
-             * @description The trigger binding of the gateway rule that started a webhook run, or that a Slack message matched.
+             * @description The trigger binding of the gateway rule that started a webhook run, or that a Slack message or reaction matched.
              */
             binding?: string | null;
             /**
@@ -29718,7 +29719,7 @@ export interface components {
             project_id?: string | null;
             /**
              * Actor
-             * @description The email of the Imbi user who caused the webhook delivery, as the gateway resolved it. Only a webhook run uses it.
+             * @description The email of the Imbi user who caused the webhook delivery, as the gateway resolved it, or who reacted to the Slack message, as the Slack bot resolved it. Only a webhook run and a Slack reaction run use it.
              */
             actor?: string | null;
             /**
@@ -51732,6 +51733,7 @@ export interface operations {
                 "X-Imbi-Scheduled-Task-Accountable"?: string | null;
                 "X-Imbi-Scheduled-Task-Org"?: string | null;
                 "X-Imbi-Slack-Message"?: string | null;
+                "X-Imbi-Slack-Reaction"?: string | null;
             };
             path: {
                 slug: string;

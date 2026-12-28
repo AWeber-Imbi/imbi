@@ -27,6 +27,9 @@ The bot also needs `IMBI_SLACKBOT_API_TOKEN`, the shared `IMBI_AUTH_JWT_SECRET`,
   (`conversations.replies`) when mentioned in public/private channels.
 - `reactions:write` — add/remove the status-emoji reaction shown while a
   request is being processed.
+- `reactions:read` and `reaction_added` (event) — a reaction that matches a
+  Slack reaction trigger
+  [starts a workflow](index.md#start-a-workflow-from-a-message).
 - `files:read` — download files a user attaches (images, PDFs, text) so they
   can be passed to the model.
 - `files:write` — upload a single code block or table that is too long
@@ -78,6 +81,12 @@ The cards are Slack Work Objects. In the
 app settings, open **Work Object Previews**, turn it on, select the **Task**
 and **Item** entity types, and save. Without this, Slack shows no card.
 
+## Workflow triggers on reactions
+
+An app that you made from an older manifest does not send reactions to the
+bot. Update the app configuration with this manifest (*App Manifest* in the
+app settings), then reinstall the app to approve the `reactions:read` scope.
+
 ## Home tab
 
 The `features.app_home` block and the `app_home_opened` event turn on the
@@ -124,6 +133,7 @@ oauth_config:
       - im:read
       - channels:history
       - groups:history
+      - reactions:read
       - reactions:write
       - files:read
       - files:write
@@ -146,6 +156,7 @@ settings:
       - message.im
       - message.channels
       - message.groups
+      - reaction_added
       - agent_session_stopped
   interactivity:
     is_enabled: true

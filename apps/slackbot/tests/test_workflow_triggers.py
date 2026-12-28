@@ -6,7 +6,7 @@ from unittest import mock
 
 import httpx
 
-from imbi.common.workflows.registry import slack_message
+from imbi.common.workflows.registry import slack_message, slack_reaction
 from imbi.slackbot import identity, slack_handler, workflow_triggers
 
 CHANNEL = 'C0123456789'
@@ -32,7 +32,7 @@ def rule(**params: typing.Any) -> workflow_triggers.Rule:
     )
 
 
-class DispatchTests(unittest.IsolatedAsyncioTestCase):
+class DispatchBase(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.requests: list[httpx.Request] = []
         self.statuses: list[int] = []
@@ -91,6 +91,8 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
     async def _r(self) -> list[workflow_triggers.Rule]:
         return self.rules
 
+
+class DispatchTests(DispatchBase):
     async def started(
         self, params: dict[str, typing.Any], **changes: typing.Any
     ) -> int:
@@ -321,6 +323,162 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
                 await self.started({'pattern': '.'})
 
 
+class ReactionTests(DispatchBase):
+    MESSAGE: typing.ClassVar[dict[str, typing.Any]] = {
+        'type': 'message',
+        'subtype': 'bot_message',
+        'bot_id': 'B0123456789',
+        'text': 'New RDP Report',
+        'attachments': [{'text': 'Stored XSS'}],
+        'ts': EVENT['ts'],
+    }
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.slack.conversations_replies.return_value = {
+            'messages': [self.MESSAGE]
+        }
+
+    async def reacted(
+        self,
+        params: dict[str, typing.Any] | None = None,
+        channel: str = CHANNEL,
+        **changes: typing.Any,
+    ) -> int:
+        self.rules = [
+            # A message trigger never matches a reaction.
+            rule(pattern='.'),
+            workflow_triggers.Rule(
+                'b-2',
+                'reacted',
+                'rdp',
+                slack_reaction.Params.model_validate(
+                    {'reactions': ['ticket'], **(params or {})}
+                ),
+                'owner@example.com',
+            ),
+        ]
+        before = len(self.requests)
+        await workflow_triggers.dispatch_reaction(
+            self.slack,
+            {
+                'type': 'reaction_added',
+                'user': 'U0123456789',
+                'reaction': 'ticket',
+                'item': {
+                    'type': 'message',
+                    'channel': channel,
+                    'ts': EVENT['ts'],
+                },
+                **changes,
+            },
+            'UBOT',
+        )
+        return len(self.requests) - before
+
+    def set_channel(self, **flags: bool) -> None:
+        workflow_triggers.clear_cache()
+        self.slack.conversations_info.return_value = {
+            'channel': {'name': 'deploys', **flags}
+        }
+
+    async def test_a_match_starts_a_run_with_the_message(self) -> None:
+        self.assertEqual(await self.reacted(), 1)
+        [request] = self.requests
+        self.assertEqual(
+            request.url.path, '/organizations/acme/workflows/rdp/runs'
+        )
+        message = f'{CHANNEL}:{EVENT["ts"]}'
+        self.assertEqual(request.headers['X-Imbi-Slack-Reaction'], message)
+        self.assertNotIn('X-Imbi-Slack-Message', request.headers)
+        self.assertEqual(request.headers['Idempotency-Key'], f'{message}:b-2')
+        body = json.loads(request.content)
+        self.assertEqual(body['actor'], 'ada@example.com')
+        payload = body['payload']
+        slack_reaction.Output.model_validate(payload)
+        self.assertEqual(payload['message'], self.MESSAGE)
+        self.assertEqual(payload['text'], 'New RDP Report\n\nStored XSS')
+        self.assertEqual(payload['channel_name'], 'deploys')
+        self.assertEqual(payload['sender'], 'bot')
+        self.assertEqual(payload['user_name'], 'PagerDuty')
+        self.assertIsNone(payload['user_email'])
+        self.assertEqual(payload['thread_ts'], EVENT['ts'])
+        self.assertEqual(payload['reaction'], 'ticket')
+        self.assertEqual(payload['reactor'], 'U0123456789')
+        self.assertEqual(payload['reactor_name'], 'Countess')
+        self.assertEqual(payload['reactor_email'], 'ada@example.com')
+
+    async def test_filters(self) -> None:
+        for params, changes, expected in (
+            ({}, {'reaction': 'eyes'}, 0),
+            ({'reactions': ['+1']}, {'reaction': '+1::skin-tone-3'}, 1),
+            ({'channels': ['deploys']}, {}, 1),
+            ({'channels': ['other']}, {}, 0),
+            ({'users': ['ada@example.com']}, {}, 1),
+            # The sender of the message is not the reactor.
+            ({'users': ['PagerDuty']}, {}, 0),
+            ({'thread': 'standalone'}, {}, 1),
+            ({'thread': 'in_thread'}, {}, 0),
+            ({}, {'user': 'UBOT'}, 0),
+            ({}, {'item': {'type': 'file', 'file': 'F1'}}, 0),
+        ):
+            with self.subTest(params=params, changes=changes):
+                self.assertEqual(
+                    await self.reacted(params, **changes), expected
+                )
+
+    async def test_no_lookup_for_another_emoji(self) -> None:
+        await self.reacted(reaction='eyes')
+        self.assertEqual(self.slack.mock_calls, [])
+
+    async def test_a_reply_in_a_thread(self) -> None:
+        self.slack.conversations_replies.return_value = {
+            'messages': [{**self.MESSAGE, 'thread_ts': '1600000000.000100'}]
+        }
+        self.assertEqual(await self.reacted({'thread': 'standalone'}), 0)
+        self.assertEqual(await self.reacted({'thread': 'in_thread'}), 1)
+        payload = json.loads(self.requests[0].content)['payload']
+        self.assertEqual(payload['thread_ts'], '1600000000.000100')
+        self.assertTrue(payload['in_thread'])
+
+    async def test_a_message_that_cannot_start_a_run(self) -> None:
+        for messages in (
+            [],
+            [{**self.MESSAGE, 'ts': '1600000000.000100'}],
+            [{**self.MESSAGE, 'subtype': 'channel_join'}],
+        ):
+            with self.subTest(messages=messages):
+                self.slack.conversations_replies.return_value = {
+                    'messages': messages
+                }
+                self.assertEqual(await self.reacted(), 0)
+
+    async def test_channel_types(self) -> None:
+        named = {'channels': [PRIVATE]}
+        for flags in ({'is_im': True}, {'is_mpim': True, 'is_private': True}):
+            with self.subTest(flags=flags):
+                self.set_channel(**flags)
+                self.assertEqual(await self.reacted(named, PRIVATE), 0)
+        self.set_channel(is_private=True)
+        self.assertEqual(await self.reacted({}, PRIVATE), 0)
+        self.assertEqual(await self.reacted(named, PRIVATE), 1)
+        body = json.loads(self.requests[-1].content)
+        self.assertEqual(body['activated_by'], 'owner@example.com')
+        # The activator is not a member.
+        self.set_channel(is_private=True)
+        self.members = []
+        self.assertEqual(await self.reacted(named, PRIVATE), 0)
+        # Slack does not tell the type.
+        self.set_channel()
+        self.slack.conversations_info.side_effect = TimeoutError
+        self.assertEqual(await self.reacted({'channels': [CHANNEL]}), 0)
+
+    async def test_a_failure_is_only_logged(self) -> None:
+        self.slack.conversations_replies.side_effect = TimeoutError
+        with self.assertLogs(workflow_triggers.LOGGER, 'ERROR'):
+            self.assertEqual(await self.reacted(), 0)
+
+
 class RulesTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         workflow_triggers.clear_cache()
@@ -355,8 +513,13 @@ class LoadTests(unittest.IsolatedAsyncioTestCase):
         }
         cursor = mock.AsyncMock()
         cursor.fetchall.return_value = [
-            {**row, 'params': {}},
-            {**row, 'params': {'pattern': 'a'}},
+            {**row, 'type': 'slack_message', 'params': {}},
+            {**row, 'type': 'slack_message', 'params': {'pattern': 'a'}},
+            {
+                **row,
+                'type': 'slack_reaction',
+                'params': {'reactions': ['ticket']},
+            },
         ]
         conn = mock.Mock()
         conn.cursor.return_value = contextlib.nullcontext(cursor)
@@ -366,8 +529,9 @@ class LoadTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(identity, 'get_graph', return_value=db),
             mock.patch.object(identity, 'workspace_org_id', return_value='o'),
         ):
-            [found] = await workflow_triggers._load()
+            found, reaction = await workflow_triggers._load()
         self.assertEqual(found.params.pattern, 'a')
+        self.assertEqual(reaction.params.reactions, ['ticket'])
         self.assertEqual(cursor.execute.await_args.args[1][0], 'o')
 
     async def test_a_workspace_without_an_organization(self) -> None:
@@ -390,3 +554,18 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(workflow_triggers, 'dispatch') as dispatch:
             await listener(event=event, client=client)
         dispatch.assert_awaited_once_with(client, event, '', '')
+
+    async def test_a_reaction_reaches_the_triggers(self) -> None:
+        app = slack_handler._build_app('xoxb-test')
+        listener = next(
+            found.ack_function
+            for found in app._async_listeners
+            if found.ack_function.__name__ == '_on_reaction'
+        )
+        event = {'type': 'reaction_added'}
+        client = mock.Mock()
+        with mock.patch.object(
+            workflow_triggers, 'dispatch_reaction'
+        ) as dispatch:
+            await listener(event=event, client=client)
+        dispatch.assert_awaited_once_with(client, event, '')

@@ -134,6 +134,10 @@ trigger starts when a channel message matches its filters. The bot reads
 the triggers of the organization every 30 seconds, and calls Imbi only for
 a message that matches. Invite the bot to the channel first.
 
+A workflow with a
+[Slack reaction added](../admin/workflows.md#slack-reaction-added) trigger
+starts when a person reacts to a channel message with one of its emoji.
+
 ## Link previews
 
 When you post a link to an Imbi ticket

@@ -2096,9 +2096,10 @@ async def _shown(
 
 
 #: The origins whose ticket text can come from outside Imbi: a webhook
-#: payload, or a Slack message. Keep it the same as ``OUTSIDE_ORIGINS``
-#: of ``imbi.harness.task``, which does not import imbi-api.
-_OUTSIDE_ORIGINS = ('webhook', 'slack_message')
+#: payload, or a Slack message, also one that a person reacted to. Keep
+#: it the same as ``OUTSIDE_ORIGINS`` of ``imbi.harness.task``, which does
+#: not import imbi-api.
+_OUTSIDE_ORIGINS = ('webhook', 'slack_message', 'slack_reaction')
 
 
 def _linked_entry(

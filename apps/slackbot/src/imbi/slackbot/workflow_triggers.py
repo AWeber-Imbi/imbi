@@ -1,8 +1,10 @@
-"""Start the workflows whose Slack message trigger matches a message.
+"""Start the workflows whose Slack trigger matches a message or a
+reaction to a message.
 
-The bot keeps the ``slack_message`` trigger bindings of the workspace's
-organization for :data:`RULES_TTL` and compares each channel message
-with them, so imbi-api gets a call only for a message that matches.
+The bot keeps the ``slack_message`` and ``slack_reaction`` trigger
+bindings of the workspace's organization for :data:`RULES_TTL` and
+compares each channel message and reaction with them, so imbi-api gets a
+call only for one that matches.
 imbi-api checks the binding again and refuses a run of a workflow that
 is paused or changed.
 
@@ -14,6 +16,10 @@ These messages start no run:
 - A message in a private channel that the trigger does not name, or that
   the person who activated the workflow is not a member of.
 - An edit, a deletion, or a notice such as a join.
+
+A reaction to a message follows the same channel rules. A reaction of this
+bot starts no run, but a reaction of a person to a message of this bot
+does.
 """
 
 import asyncio
@@ -33,7 +39,7 @@ from slackwright import inflight, ingest
 
 from imbi.common import api
 from imbi.common.workflows.registry import slack as slack_step
-from imbi.common.workflows.registry import slack_message
+from imbi.common.workflows.registry import slack_message, slack_reaction
 from imbi.slackbot import identity, settings
 
 LOGGER = logging.getLogger(__name__)
@@ -57,12 +63,22 @@ _POSTED = frozenset(
 _SLACK_ID = re.compile(r'(?=[A-Z]*[0-9])[CGUWB][A-Z0-9]{8,}')
 
 _RULES_QUERY = """
-SELECT b.id::text AS binding, b.node_id, b.params, w.slug, w.activated_by
+SELECT b.id::text AS binding, b.node_id, b.type, b.params, w.slug,
+       w.activated_by
   FROM workflows.trigger_bindings AS b
   JOIN workflows.workflows AS w ON w.id = b.workflow_id
- WHERE b.organization_id = %s AND b.type = %s AND b.enabled
+ WHERE b.organization_id = %s AND b.type = ANY(%s) AND b.enabled
    AND NOT b.removed AND b.sync_state = 'synced' AND w.status = 'active'
 """
+
+
+#: The parameters of each trigger type.
+_PARAMS: dict[
+    str, type[slack_message.Params] | type[slack_reaction.Params]
+] = {
+    slack_message.TYPE: slack_message.Params,
+    slack_reaction.TYPE: slack_reaction.Params,
+}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -72,7 +88,7 @@ class Rule:
     binding: str
     node_id: str
     slug: str
-    params: slack_message.Params
+    params: slack_message.Params | slack_reaction.Params
     #: The email of the person who activated the workflow.
     activated_by: str | None
 
@@ -104,7 +120,7 @@ async def rules() -> list[Rule]:
             try:
                 _rules = await _load()
             except Exception:
-                LOGGER.exception('Could not read the Slack message triggers')
+                LOGGER.exception('Could not read the Slack triggers')
             _expires_at = time.monotonic() + RULES_TTL
         return _rules
 
@@ -118,15 +134,15 @@ async def _load() -> list[Rule]:
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cur,
     ):
-        await cur.execute(_RULES_QUERY, (org_id, slack_message.TYPE))
+        await cur.execute(_RULES_QUERY, (org_id, list(_PARAMS)))
         found = await cur.fetchall()
     loaded: list[Rule] = []
     for row in found:
         try:
-            params = slack_message.Params.model_validate(row['params'])
+            params = _PARAMS[row['type']].model_validate(row['params'])
         except pydantic.ValidationError:
             LOGGER.warning(
-                'Skipping the Slack message trigger %s of workflow %s: its '
+                'Skipping the Slack trigger %s of workflow %s: its '
                 'parameters are not valid',
                 row['node_id'],
                 row['slug'],
@@ -220,6 +236,26 @@ async def _channel_names(slack: SlackClient, channel: str) -> list[str]:
     return await _lookup(channel, call)
 
 
+async def _channel_type(slack: SlackClient, channel: str) -> str | None:
+    """Return the ``channel_type`` of a message event of ``channel``. A
+    reaction event does not have it. ``None`` when Slack does not tell."""
+
+    async def call() -> list[str | None]:
+        response = await slack.conversations_info(channel=channel)
+        found: dict[str, typing.Any] = response['channel']
+        # A group direct message is private too.
+        for flag, kind in (
+            ('is_im', 'im'),
+            ('is_mpim', 'mpim'),
+            ('is_private', 'group'),
+        ):
+            if found.get(flag):
+                return [kind]
+        return ['channel']
+
+    return next(iter(await _lookup(f'type:{channel}', call)), None)
+
+
 async def _is_member(
     slack: SlackClient, email: str | None, channel: str
 ) -> bool:
@@ -306,32 +342,19 @@ async def _dispatch(slack: SlackClient, event: dict[str, typing.Any]) -> None:
     in_thread = thread_ts != event['ts']
     # The free checks first: each lookup can call Slack.
     found = [
-        r for r in current if _matches_text(r.params, sender, in_thread, text)
+        r
+        for r in current
+        if isinstance(r.params, slack_message.Params)
+        and _matches_text(r.params, sender, in_thread, text)
     ]
     if not found:
         return
     channel = event['channel']
-    channel_names = await _channel_names(slack, channel)
-    found = [
-        r
-        for r in found
-        if _named(r.params.channels, [channel], channel_names)
-        or (not r.params.channels and event['channel_type'] == 'channel')
-    ]
     private = event['channel_type'] != 'channel'
-    if private:
-        # The run shows the message to the person who activated the
-        # workflow, so they must be able to read it in Slack.
-        found = [
-            r
-            for r in found
-            if await _is_member(slack, r.activated_by, channel)
-        ]
+    found = await _in_channel(slack, found, channel, private)
     if not found:
         return
-    sender_names, email = await asyncio.gather(
-        _sender_names(slack, event), _email(slack, event)
-    )
+    sender_names, email = await _sender(slack, event)
     ids = [event.get('user'), event.get('bot_id')]
     found = [
         r
@@ -339,29 +362,172 @@ async def _dispatch(slack: SlackClient, event: dict[str, typing.Any]) -> None:
         if not r.params.users
         or _named(r.params.users, ids, sender_names, email)
     ]
-    org_slug = await identity.workspace_org_slug()
-    if not found or org_slug is None:
+    if not found:
+        return
+    payload = await _payload(slack, channel, event, sender_names, email)
+    await _start_all(found, payload, private)
+
+
+async def dispatch_reaction(
+    slack: SlackClient, event: dict[str, typing.Any], bot_user_id: str
+) -> None:
+    """Start a run of each workflow with a trigger that matches the
+    reaction. A failure is only logged."""
+    item: dict[str, typing.Any] = event.get('item') or {}
+    if item.get('type') != 'message' or event.get('user') == bot_user_id:
+        return
+    async with inflight.track():
+        try:
+            await _dispatch_reaction(slack, event, item['channel'], item['ts'])
+        except Exception:
+            LOGGER.exception(
+                'Could not match a reaction to %s/%s with the workflow '
+                'triggers',
+                item.get('channel'),
+                item.get('ts'),
+            )
+
+
+async def _dispatch_reaction(
+    slack: SlackClient, event: dict[str, typing.Any], channel: str, ts: str
+) -> None:
+    reaction = slack_reaction.emoji_name(event['reaction'])
+    # The free check first: each lookup can call Slack.
+    found = [
+        r
+        for r in await rules()
+        if isinstance(r.params, slack_reaction.Params)
+        and reaction in r.params.reactions
+    ]
+    if not found:
+        return
+    channel_type = await _channel_type(slack, channel)
+    if channel_type not in ('channel', 'group'):
+        return
+    private = channel_type == 'group'
+    found = await _in_channel(slack, found, channel, private)
+    if not found:
+        return
+    reactor = {'user': event['user']}
+    names, email = await _sender(slack, reactor)
+    found = [
+        r
+        for r in found
+        if not r.params.users
+        or _named(r.params.users, [event['user']], names, email)
+    ]
+    if not found:
+        return
+    message = await _message(slack, channel, ts)
+    if message is None:
+        return
+    in_thread = message.get('thread_ts', ts) != ts
+    found = [
+        r
+        for r in found
+        if r.params.thread
+        in ('any', 'in_thread' if in_thread else 'standalone')
+    ]
+    if not found:
         return
     payload = {
-        'message': event,
-        'text': text,
+        **await _payload(
+            slack, channel, message, *await _sender(slack, message)
+        ),
+        'reaction': reaction,
+        'reactor': event['user'],
+        'reactor_name': next(iter(names), None),
+        'reactor_email': email,
+    }
+    await _start_all(found, payload, private, email)
+
+
+async def _message(
+    slack: SlackClient, channel: str, ts: str
+) -> dict[str, typing.Any] | None:
+    """Read one message, also a reply in a thread. ``None`` when it is
+    gone, or is a notice such as a join."""
+    response = await slack.conversations_replies(
+        channel=channel, ts=ts, latest=ts, inclusive=True, limit=1
+    )
+    messages: list[dict[str, typing.Any]] = response['messages']
+    for message in messages:
+        if message['ts'] == ts and message.get('subtype') in _POSTED:
+            return message
+    LOGGER.info('No message %s/%s for a reaction', channel, ts)
+    return None
+
+
+async def _in_channel(
+    slack: SlackClient, found: list[Rule], channel: str, private: bool
+) -> list[Rule]:
+    """Return the rules of ``found`` that match the channel."""
+    names = await _channel_names(slack, channel)
+    found = [
+        r
+        for r in found
+        if _named(r.params.channels, [channel], names)
+        or (not r.params.channels and not private)
+    ]
+    if not private:
+        return found
+    # The run shows the message to the person who activated the
+    # workflow, so they must be able to read it in Slack.
+    return [
+        r for r in found if await _is_member(slack, r.activated_by, channel)
+    ]
+
+
+async def _sender(
+    slack: SlackClient, event: dict[str, typing.Any]
+) -> tuple[list[str], str | None]:
+    """Return the names and the email of the sender."""
+    return await asyncio.gather(
+        _sender_names(slack, event), _email(slack, event)
+    )
+
+
+async def _payload(
+    slack: SlackClient,
+    channel: str,
+    message: dict[str, typing.Any],
+    sender_names: list[str],
+    email: str | None,
+) -> dict[str, typing.Any]:
+    """Return the :class:`slack_message.Output` of ``message``."""
+    thread_ts = message.get('thread_ts') or message['ts']
+    return {
+        'message': message,
+        'text': ingest.message_text(message),
         'channel': channel,
-        'channel_name': next(iter(channel_names), None),
-        'sender': sender,
-        'user': event.get('user'),
+        'channel_name': next(iter(await _channel_names(slack, channel)), None),
+        'sender': 'bot' if message.get('bot_id') else 'person',
+        'user': message.get('user'),
         'user_name': next(iter(sender_names), None),
         'user_email': email,
-        'ts': event['ts'],
+        'ts': message['ts'],
         'thread_ts': thread_ts,
-        'in_thread': in_thread,
+        'in_thread': thread_ts != message['ts'],
     }
+
+
+async def _start_all(
+    found: list[Rule],
+    payload: dict[str, typing.Any],
+    private: bool,
+    actor: str | None = None,
+) -> None:
+    """Start the run of each rule of ``found``."""
+    org_slug = await identity.workspace_org_slug()
+    if org_slug is None:
+        return
     config = settings.get_slackbot_settings()
     async with api.Imbi(
         base_url=config.api_base_url, token=config.api_token, timeout=10
     ) as client:
         await asyncio.gather(
             *(
-                _start(client, org_slug, rule, payload, private)
+                _start(client, org_slug, rule, payload, private, actor)
                 for rule in found
             )
         )
@@ -387,13 +553,20 @@ async def _start(
     rule: Rule,
     payload: dict[str, typing.Any],
     private: bool,
+    actor: str | None,
 ) -> None:
     """Start the run of ``rule``. The idempotency key is the message and
-    the trigger, so a repeat starts no second run.
+    the trigger, so a repeat, or a second reaction to the message, starts
+    no second run. ``actor`` is the email of the person who reacted.
 
     For a private channel, imbi-api refuses the run when the activator is
     no longer the person whose membership was checked."""
     message = f'{payload["channel"]}:{payload["ts"]}'
+    header = (
+        'X-Imbi-Slack-Reaction'
+        if isinstance(rule.params, slack_reaction.Params)
+        else 'X-Imbi-Slack-Message'
+    )
     error = ''
     for delay in (0.0, *RETRY_DELAYS):
         await asyncio.sleep(delay)
@@ -404,10 +577,11 @@ async def _start(
                     'trigger': rule.node_id,
                     'binding': rule.binding,
                     'payload': payload,
+                    'actor': actor,
                     'activated_by': rule.activated_by if private else None,
                 },
                 headers={
-                    'X-Imbi-Slack-Message': message,
+                    header: message,
                     'Idempotency-Key': f'{message}:{rule.binding}',
                 },
             )

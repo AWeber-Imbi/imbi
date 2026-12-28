@@ -75,6 +75,15 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Unreleased
+
+1. Before you activate a workflow with the new `slack_reaction` trigger,
+   deploy imbi-api, imbi-workflows, the harness image, and imbi-slackbot.
+   The Slack app needs the `reactions:read` scope and the `reaction_added`
+   event. Update the app with the
+   [manifest](../slackbot/slack-app-manifest.md#workflow-triggers-on-reactions)
+   and reinstall it.
+
 ## 2.90.0
 
 1. Run `imbi-api setup-prompts`. Then add a version of the `imbi-pm/plan`

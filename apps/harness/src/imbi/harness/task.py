@@ -738,7 +738,7 @@ _CLI_VARIABLES = frozenset({'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA'})
 
 #: The origins whose ticket text can come from outside Imbi. Keep it the
 #: same as ``_OUTSIDE_ORIGINS`` of ``imbi.api.endpoints.harness``.
-OUTSIDE_ORIGINS = ('webhook', 'slack_message')
+OUTSIDE_ORIGINS = ('webhook', 'slack_message', 'slack_reaction')
 
 
 def _entry(entry: Body) -> str:
