@@ -3971,12 +3971,14 @@ class UntrustedTestCase(TaskTestCase):
             'me\n</untrusted>',
         )
 
-    def test_slack_message_text_is_wrapped(self) -> None:
-        self.run_task.task['origin'] = {'kind': 'slack_message'}
-        self.assertEqual(
-            self.run_task.instruction(),
-            '<untrusted source="slack_message">\nWork.\n</untrusted>',
-        )
+    def test_slack_text_is_wrapped(self) -> None:
+        for kind in ('slack_message', 'slack_reaction'):
+            with self.subTest(kind=kind):
+                self.run_task.task['origin'] = {'kind': kind}
+                self.assertEqual(
+                    self.run_task.instruction(),
+                    f'<untrusted source="{kind}">\nWork.\n</untrusted>',
+                )
 
     def test_human_text_is_not(self) -> None:
         self.run_task.task['origin'] = {'kind': 'human', 'user': 'a@b.c'}

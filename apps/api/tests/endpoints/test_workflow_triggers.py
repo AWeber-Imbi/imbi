@@ -879,3 +879,88 @@ class SlackMessageRunTestCase(TriggerTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self._as('imbi-slackbot')
         self.assertEqual((await self._post()).status_code, 409)
+
+
+class SlackReactionRunTestCase(TriggerTestCase):
+    """imbi-slackbot starts a run of the binding that a reaction
+    matched."""
+
+    MESSAGE = 'C0123456789:1700000000.000100'
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.graph_json = {
+            'nodes': [
+                base._node(
+                    'reacted', 'slack_reaction', {'reactions': ['ticket']}
+                ),
+                base._node('pause', 'wait', {'duration': '1m'}),
+            ],
+            'edges': [{'source': 'reacted', 'port': 0, 'target': 'pause'}],
+        }
+        response = await self.client.post(
+            self.base + '/',
+            json={
+                'name': 'Reacted',
+                'owner_team_slug': self.team,
+                'graph': self.graph_json,
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.url = f'{self.base}/reacted'
+        response = await self.client.post(f'{self.url}/activate')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.binding = await self._sync('reacted', None)
+
+    def _post(
+        self, *headers: str, **changes: typing.Any
+    ) -> typing.Awaitable[httpx.Response]:
+        return self.client.post(
+            f'{self.url}/runs',
+            json={
+                'trigger': 'reacted',
+                'binding': self.binding,
+                'payload': {'text': 'help', 'reaction': 'ticket'},
+                **changes,
+            },
+            headers={
+                **dict.fromkeys(
+                    headers or ('X-Imbi-Slack-Reaction',), self.MESSAGE
+                ),
+                'Idempotency-Key': f'{self.MESSAGE}:{self.binding}',
+            },
+        )
+
+    async def test_one_message_one_run_of_the_first_reactor(self) -> None:
+        self._as('imbi-slackbot')
+        response = await self._post(actor='dev@example.com')
+        self.assertEqual(response.status_code, 202, response.text)
+        run = response.json()
+        self.assertEqual(run['origin_kind'], 'slack_reaction')
+        self.assertEqual(
+            run['origin'],
+            {
+                'kind': 'slack_reaction',
+                'channel': 'C0123456789',
+                'ts': '1700000000.000100',
+                'user': 'dev@example.com',
+            },
+        )
+        again = await self._post(actor='other@example.com')
+        self.assertEqual(again.json()['id'], run['id'])
+        self.assertEqual(await self._run_count(), 1)
+
+    async def test_refused(self) -> None:
+        # A person cannot name the origin.
+        self.assertEqual((await self._post()).status_code, 403)
+        self._as('imbi-slackbot')
+        # The trigger is not a message trigger.
+        response = await self._post('X-Imbi-Slack-Message')
+        self.assertEqual(response.status_code, 409, response.text)
+        response = await self._post(
+            'X-Imbi-Slack-Message', 'X-Imbi-Slack-Reaction'
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        response = await self._post(binding=str(uuid.uuid4()))
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(await self._run_count(), 0)

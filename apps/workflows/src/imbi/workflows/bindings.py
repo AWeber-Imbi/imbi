@@ -21,8 +21,8 @@ leaves nothing half made: the next pass tries again.
   to write: imbi-api reads the binding itself when a ticket changes, a
   person comments on it, its custom fields or labels change, a
   deployment finishes, or a releasable project is released. It is
-  marked ``synced``. A ``slack_message`` binding is the same, but
-  imbi-slackbot reads it.
+  marked ``synced``. A ``slack_message`` or ``slack_reaction`` binding
+  is the same, but imbi-slackbot reads it.
 
 A pass that leaves a binding ``failed`` schedules the next one early,
 after each of ``RETRY_DELAYS`` in turn. Once they run out, passes go back

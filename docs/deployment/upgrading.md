@@ -100,6 +100,12 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 4. Deploy imbi-api, imbi-assistant and imbi-slackbot together. When the
    model is not in the catalog, imbi-api accepts only the default model
    that it has for the service.
+5. Before you activate a workflow with the new `slack_reaction` trigger,
+   deploy imbi-api, imbi-workflows, the harness image, and imbi-slackbot.
+   The Slack app needs the `reactions:read` scope and the `reaction_added`
+   event. Update the app with the
+   [manifest](../slackbot/slack-app-manifest.md#workflow-triggers-on-reactions)
+   and reinstall it.
 
 ## 2.90.0
 

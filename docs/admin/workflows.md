@@ -211,6 +211,7 @@ with one output port has no port name.
 | `deployment_recorded` | Deployment recorded | Triggers | One |
 | `release_recorded` | Release recorded | Triggers | One |
 | `slack_message` | Slack message received | Triggers | One |
+| `slack_reaction` | Slack reaction added | Triggers | One |
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
 | `condition` | Condition | Logic | `True`, `False`, or one for each case and `No match` |
@@ -821,6 +822,49 @@ To reply in the thread, add a [Slack message](#slack-message) step with
 The person who activated the workflow owns the agent tasks of the run, not
 the sender. An agent gets the description of such a task as untrusted
 text, because each person in the channel can write it.
+
+### Slack reaction added
+
+A reaction to a message in a Slack channel starts a run. Use it when a
+person decides which messages need work, for example when a person reacts
+with `:ticket:` to a report that a bot posted.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `reactions` | The emoji names, for example `:ticket:`. One match is sufficient. A skin tone makes no difference. When an emoji has two names, such as `:+1:` and `:thumbsup:`, enter both | Required |
+| `channels` | The same as for [Slack message received](#slack-message-received) | None (every public channel that the bot is in) |
+| `users` | The people who can start a run with a reaction: the display name, full name, or handle, the email address of an Imbi user, or a Slack ID | None (any person in the channel) |
+| `thread` | `standalone` for reactions to messages in the channel, `in_thread` for reactions to replies in a thread. The first message of a thread is standalone | `any` |
+
+A reaction must match every parameter that you set. The rules for names,
+private channels, and direct messages are the same as for
+[Slack message received](#slack-message-received), and the same steps come
+first. The Slack app also needs the `reactions:read` scope and the
+`reaction_added` event. See the
+[manifest](../slackbot/slack-app-manifest.md#workflow-triggers-on-reactions).
+
+One message starts at most one run of each trigger. A second person who
+reacts, or a person who removes the reaction and adds it again, starts no
+second run. A reaction of the Imbi bot starts no run, but a reaction of a
+person to a message of the Imbi bot does. Imbi does not see a reaction that
+a person added before the workflow was active.
+
+**Output:** the fields of
+[Slack message received](#slack-message-received), for the message that has
+the reaction, and these fields:
+
+| Field | Value |
+|---|---|
+| `reaction` | The emoji name, without colons and skin tone |
+| `reactor` | The Slack user ID of the person who reacted |
+| `reactor_name` | Their name in Slack, or `null` when Slack does not give it |
+| `reactor_email` | Their email, or `null` when they are not an Imbi user of the organization |
+
+`message` is the message as Slack stores it now, so it includes later edits.
+
+The Imbi user who reacted owns the agent tasks of the run, if they can make
+agent tasks. See [Agent task](#agent-task). An agent gets the description of such a task as
+untrusted text, because another person can write the message.
 
 ### Wait
 
@@ -1981,7 +2025,8 @@ The step takes `Succeeded` when the outcome is `done_acted`,
 The person who started a manual run owns the task. For a webhook run, the
 Imbi user who caused the delivery owns the task, for example the author of a
 GitHub pull request. The gateway finds that user with the webhook's user
-subject selector and an identity connection. When there is no such person, or
+subject selector and an identity connection. For a Slack reaction run, the
+Imbi user who reacted owns the task. When there is no such person, or
 that person cannot make agent tasks, the service account of the agent owns the
 task. The service account also owns the task of a scheduled run. When the
 service account is not active or has no `ticket:create`, the person who

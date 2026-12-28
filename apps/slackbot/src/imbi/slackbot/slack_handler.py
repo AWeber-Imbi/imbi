@@ -474,6 +474,15 @@ def _build_app(bot_token: str) -> AsyncApp:
             _answer(event, client),
         )
 
+    @app.event('reaction_added')  # pyright: ignore[reportUnknownMemberType]
+    async def _on_reaction(  # pyright: ignore[reportUnusedFunction]
+        event: dict[str, typing.Any],
+        client: SlackClient,
+    ) -> None:
+        await workflow_triggers.dispatch_reaction(
+            client, event, _bot_user_id or ''
+        )
+
     async def _answer(
         event: dict[str, typing.Any], client: SlackClient
     ) -> None:

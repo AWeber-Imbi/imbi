@@ -7,6 +7,7 @@ import {
   PencilLine,
   Play,
   Rocket,
+  SmilePlus,
   Tag,
   Tags,
   Timer,
@@ -107,6 +108,7 @@ export const TRIGGERS = {
   schedule: { icon: Timer, label: 'Schedule' },
   service_account: { icon: Play, label: 'Service account' },
   slack_message: { icon: MessageSquare, label: 'Slack message' },
+  slack_reaction: { icon: SmilePlus, label: 'Slack reaction' },
   swarm_run: { icon: Boxes, label: 'Swarm run' },
   task: { icon: CornerDownRight, label: 'Delegation' },
   // The retired closed-ticket trigger; old tickets keep the kind.

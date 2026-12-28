@@ -91,6 +91,7 @@ from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.common.workflows.registry import (
     slack_message,
+    slack_reaction,
     ticket_commented,
     ticket_fields_changed,
     ticket_labels_changed,
@@ -116,6 +117,10 @@ RunStatus = typing.Literal[
 # --- Schemas -----------------------------------------------------------
 
 
+#: A Slack message: ``<channel>:<ts>``.
+_SLACK_MESSAGE_REF = r'^[CG][A-Z0-9]{8,}:[0-9]{10}\.[0-9]{6}$'
+
+
 class RunCreate(pydantic.BaseModel):
     inputs: dict[str, str | int | float | bool] = {}
     trigger: str | None = pydantic.Field(
@@ -131,7 +136,8 @@ class RunCreate(pydantic.BaseModel):
     binding: str | None = pydantic.Field(
         default=None,
         description='The trigger binding of the gateway rule that '
-        'started a webhook run, or that a Slack message matched.',
+        'started a webhook run, or that a Slack message or reaction '
+        'matched.',
     )
     project_id: str | None = pydantic.Field(
         default=None,
@@ -141,7 +147,9 @@ class RunCreate(pydantic.BaseModel):
     actor: str | None = pydantic.Field(
         default=None,
         description='The email of the Imbi user who caused the webhook '
-        'delivery, as the gateway resolved it. Only a webhook run uses it.',
+        'delivery, as the gateway resolved it, or who reacted to the Slack '
+        'message, as the Slack bot resolved it. Only a webhook run and a '
+        'Slack reaction run use it.',
     )
     activated_by: str | None = pydantic.Field(
         default=None,
@@ -500,16 +508,16 @@ async def _service_trigger(
     data: RunCreate,
     origin: tickets.TaskOrigin,
 ) -> wf.Node:
-    """Return the schedule, webhook, or Slack message trigger that the
-    service names.
+    """Return the schedule, webhook, Slack message, or Slack reaction
+    trigger that the service names.
 
     A schedule run must come from the scheduler task that the trigger's
     enabled and synced binding records, so a scheduler task that a
     person made cannot start the workflow. A webhook run must name, from
     its gateway rule, the enabled and synced binding of the trigger on
     that webhook, so a ``start_workflow`` rule that a person made cannot
-    start it. A Slack message run must name the enabled and synced
-    binding of the trigger.
+    start it. A Slack message or reaction run must name the enabled and
+    synced binding of the trigger.
 
     Raises:
         403: The scheduler task or the rule is not the binding's.
@@ -547,8 +555,11 @@ async def _service_trigger(
         and b['type'] == origin.kind
         and b['enabled']
         and b['sync_state'] == 'synced'
-        # A Slack message binding has no target.
-        and (origin.kind == slack_message.TYPE or b['target_id'] == origin.id)
+        # The binding of a Slack trigger has no target.
+        and (
+            origin.kind in (slack_message.TYPE, slack_reaction.TYPE)
+            or b['target_id'] == origin.id
+        )
         and (origin.kind == 'schedule' or str(b['id']) == data.binding)
         for b in await store.bindings(workflow['id'])
     )
@@ -767,7 +778,8 @@ async def _step_owner(
     so that removing their permission stops the workflow. The person of
     the run's origin (``origin['user']``) owns the tasks when they can
     also make agent tasks: the person who started a manual run, or the
-    person who caused a webhook delivery, as the gateway resolved them.
+    person who caused a webhook delivery or reacted to a Slack message,
+    as the gateway or the Slack bot resolved them.
     Otherwise the service account of the agent ``agent_id`` owns them,
     when it can make agent tasks, else the activator. With no
     ``agent_id`` (a ticket for a person), the activator owns them.
@@ -1225,7 +1237,14 @@ async def start_run(
         str | None,
         fastapi.Header(
             alias='X-Imbi-Slack-Message',
-            pattern=r'^[CG][A-Z0-9]{8,}:[0-9]{10}\.[0-9]{6}$',
+            pattern=_SLACK_MESSAGE_REF,
+        ),
+    ] = None,
+    slack_reaction_ref: typing.Annotated[
+        str | None,
+        fastapi.Header(
+            alias='X-Imbi-Slack-Reaction',
+            pattern=_SLACK_MESSAGE_REF,
         ),
     ] = None,
 ) -> workflows.Row:
@@ -1236,7 +1255,7 @@ async def start_run(
     trigger. Its run
     always starts, as a person's run does. The scheduler starts a schedule
     trigger, the gateway a webhook trigger, and the Slack bot a
-    ``slack_message`` trigger, with the origin in
+    ``slack_message`` or ``slack_reaction`` trigger, with the origin in
     headers (see :func:`tickets.task_origin`). The idempotency key
     is the ``Idempotency-Key`` header (the scheduler sends its run id),
     or the delivery id for a webhook. A repeat by the same origin
@@ -1256,10 +1275,10 @@ async def start_run(
             records.
         404: No such workflow.
         409: The workflow is not active, or its active version has no
-            such schedule, webhook, or Slack message trigger.
+            such schedule, webhook, or Slack trigger.
         422: No such manual trigger, the inputs do not match it,
-            ``concurrency_key_missing``, or a schedule or Slack message
-            run without an ``Idempotency-Key``.
+            ``concurrency_key_missing``, or a schedule or Slack run
+            without an ``Idempotency-Key``.
 
     """
     origin = tickets.task_origin(
@@ -1270,6 +1289,7 @@ async def start_run(
         scheduled_by,
         scheduled_org,
         slack_message=slack_message_ref,
+        slack_reaction=slack_reaction_ref,
         service_accounts=True,
     )
     workflow = await _workflow(store, org_id, slug)
@@ -1313,9 +1333,10 @@ async def start_run(
             )
             idempotency_key = f'{idempotency_key}:{data.project_id}'
             project_id = data.project_id
-        if origin.kind == 'webhook' and data.actor:
-            # The person who caused the delivery owns the tickets of the
-            # run, as the person who starts a manual run does.
+        if origin.kind in ('webhook', slack_reaction.TYPE) and data.actor:
+            # The person who caused the delivery, or who reacted, owns the
+            # tickets of the run, as the person who starts a manual run
+            # does.
             origin = origin._replace(
                 record={**origin.record, 'user': data.actor}
             )
