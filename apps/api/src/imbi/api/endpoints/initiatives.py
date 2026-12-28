@@ -445,7 +445,8 @@ class InitiativeWrite(pydantic.BaseModel):
     propose_only: bool = pydantic.Field(
         default=False,
         description='Each proposal of the PM agent for the initiative '
-        'waits for a person, whatever the approval setting is.',
+        'waits for a person, whatever the approval setting is. '
+        'An initiative with auto-approve on is the exception.',
     )
     auto_approve: bool = pydantic.Field(
         default=False,

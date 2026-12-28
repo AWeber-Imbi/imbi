@@ -22590,7 +22590,7 @@ export interface components {
             notes: string;
             /**
              * Propose Only
-             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is.
+             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is. An initiative with auto-approve on is the exception.
              * @default false
              */
             propose_only: boolean;
@@ -23100,7 +23100,7 @@ export interface components {
             notes: string;
             /**
              * Propose Only
-             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is.
+             * @description Each proposal of the PM agent for the initiative waits for a person, whatever the approval setting is. An initiative with auto-approve on is the exception.
              * @default false
              */
             propose_only: boolean;
