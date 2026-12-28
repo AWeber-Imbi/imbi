@@ -91,8 +91,10 @@ These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    that uses Claude Sonnet 5.6 or names no model. A prompt version cannot
    be edited: save a new version without the temperature, then move the
    label that the service reads (by default `stable`) to it. Do this for
-   organization overrides too. A reference that names a version number,
-   such as `imbi-assistant/system@1`, reads no label: change
+   organization overrides too. A prompt or override that does not have
+   that label uses its own default label: move the default label. A
+   reference that names a version number, such as
+   `imbi-assistant/system@1`, reads no label: change
    `IMBI_ASSISTANT_PROMPT_REF` or `IMBI_SLACKBOT_PROMPT_REF` to name a
    label.
 4. Deploy imbi-api, imbi-assistant and imbi-slackbot together. When the
