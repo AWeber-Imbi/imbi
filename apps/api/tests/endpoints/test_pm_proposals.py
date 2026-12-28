@@ -362,6 +362,21 @@ class ApprovalTests(PMProposalTestCase):
         proposal = await self.propose(_ticket())
         self.assertEqual(proposal['status'], 'pending')
 
+    async def test_auto_approve_applies_at_once(self) -> None:
+        await self.turn(propose_only=True)
+        response = await self.patch(
+            'LEADS', propose_only=True, auto_approve=True
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        proposal = await self.propose(_ticket())
+        self.assertEqual(proposal['status'], 'applied')
+        self.assertEqual(await self.pm_tickets(), 1)
+
+    async def test_auto_approve_needs_process(self) -> None:
+        self.permissions -= {'initiative:process'}
+        response = await self.patch('LEADS', auto_approve=True)
+        self.assertEqual(response.status_code, 403, response.text)
+
     async def test_reject(self) -> None:
         await self.turn(propose_only=True)
         proposal = await self.propose(

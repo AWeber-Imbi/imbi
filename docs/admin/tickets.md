@@ -1074,6 +1074,7 @@ itself.
   `{"enabled": true, "paused": false, "propose_only": true}`.
 - **Propose only** makes each proposal wait for a person, whatever the
   approval setting of the initiative is. It is on for a new organization.
+  An initiative with `auto_approve` on is the exception.
   An initiative also has `propose_only`, which only a person with
   `initiative:process` can change.
 - The PM agent, its pause, and propose only are limits on agents. Only a
@@ -1177,6 +1178,13 @@ itself.
     or act as a person. Imbi checks each action again when it applies
     it, so a ticket that moved to another initiative after the proposal
     is refused.
+- **Auto-approve:** with `auto_approve` on (**Auto-approve proposals** in
+  the **PM agent** card), Imbi applies each proposal at once. The approver
+  role, the approver agent, and propose only of the initiative and of the
+  organization do not apply. The pause, the spending cap, the ticket
+  limit, and the cadence still apply. It is off by default. Only a person
+  with `initiative:process` can change it. A proposal that already waits
+  continues to wait.
 - **Approval:** set **Approver role** and **Approver agent** in the **PM
   agent** card on the **Settings** tab of the initiative. You need
   `initiative:process`. With no approver on the initiative and propose only off
@@ -1234,10 +1242,12 @@ itself.
   stop the next one. The ticket limit still applies.
 
   Only a person with `initiative:process` can change the cap, the
-  cadence, the limits, and the Slack channel of the digest.
+  cadence, the limits, the Slack channel of the digest, and the digest
+  switch.
 - **Status digest (PRD I4):** after the daily pass of the PM agent, Imbi
   posts a digest of each active initiative that has a `slack_channel` (a
-  channel ID, such as `C0123456789`). The digest has the progress, the
+  channel ID, such as `C0123456789`) and `daily_digest` on. It is on by
+  default; turn it off to keep the channel and post nothing. The digest has the progress, the
   share of the starts in 7 days against the due share in each pool, the
   blocked tickets and who must act on them, the flags, and the agent
   cost. Imbi builds it from its own data, so it costs no model call.
