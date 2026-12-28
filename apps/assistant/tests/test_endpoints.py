@@ -115,9 +115,10 @@ class GenerateTitleTestCase(
     async def test_generate_title_success(self) -> None:
         mock_client = mock.AsyncMock()
         mock_response = mock.MagicMock()
-        mock_block = mock.MagicMock()
+        thinking = mock.MagicMock(type='thinking')
+        mock_block = mock.MagicMock(type='text')
         mock_block.text = 'Short Title'
-        mock_response.content = [mock_block]
+        mock_response.content = [thinking, mock_block]
         mock_client.messages.create.return_value = mock_response
         title = await endpoints._generate_title(
             mock_client,
@@ -132,7 +133,7 @@ class GenerateTitleTestCase(
     ) -> None:
         mock_client = mock.AsyncMock()
         mock_response = mock.MagicMock()
-        mock_block = mock.MagicMock()
+        mock_block = mock.MagicMock(type='text')
         mock_block.text = 'A' * 150
         mock_response.content = [mock_block]
         mock_client.messages.create.return_value = mock_response
@@ -456,7 +457,7 @@ class CreateConversationEndpointTestCase(
         request_model.assert_awaited_once_with(
             mock.ANY,
             'test@example.com',
-            'claude-sonnet-4-6',
+            'claude-sonnet-5-6',
             admin=False,
             org_id='org-1',
         )
@@ -464,7 +465,7 @@ class CreateConversationEndpointTestCase(
             mock.ANY,
             user_email='test@example.com',
             org_id='org-1',
-            model='claude-sonnet-4-6',
+            model='claude-sonnet-5-6',
             ai_model_id=None,
         )
 
@@ -528,7 +529,7 @@ class CreateConversationEndpointTestCase(
         for prompt_model, default, expected in (
             (prompt, default_, 'claude-opus-5-5'),
             (None, default_, 'claude-org'),
-            (None, None, 'claude-sonnet-4-6'),
+            (None, None, 'claude-sonnet-5-6'),
         ):
             mock_create.reset_mock()
             with (
@@ -683,7 +684,7 @@ class CreateConversationEndpointTestCase(
         mock_create.return_value = _make_conversation()
         for requested, refused in (
             ('claude-unknown', True),
-            ('claude-sonnet-4-6', False),
+            ('claude-sonnet-5-6', False),
         ):
             mock_create.reset_mock()
             with (
@@ -1337,7 +1338,7 @@ class SendMessageEndpointTestCase(
         # The configured model, not in the catalog: the environment level
         # of imbi-api (no AIModel id).
         conv = _make_conversation()
-        conv.model = 'claude-sonnet-4-6'
+        conv.model = 'claude-sonnet-5-6'
         with (
             mock.patch.object(
                 endpoints, '_build_tools_and_system', mock.AsyncMock()
@@ -1350,7 +1351,7 @@ class SendMessageEndpointTestCase(
         ):
             build.return_value = (None, prompt_system.SystemPrompt('x', 'cms'))
             _add, client_for, result = await self._send(
-                None, conversation=conv, vendor_id='claude-sonnet-4-6'
+                None, conversation=conv, vendor_id='claude-sonnet-5-6'
             )
         client_for.assert_called_once_with('test@example.com', 'acme', None)
         self.assertNotIsInstance(result, fastapi.HTTPException)

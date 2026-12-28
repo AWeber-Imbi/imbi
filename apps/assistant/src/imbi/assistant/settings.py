@@ -5,6 +5,7 @@ import urllib.parse
 
 import pydantic
 
+from imbi.common import llm
 from imbi.common import settings as common_settings
 
 LOGGER = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ class Assistant(common_settings.InternalApi):
     )
 
     enabled: bool = False
-    model: str = 'claude-sonnet-4-6'
+    model: str = llm.DEFAULT_CHAT_MODEL
     max_tokens: int = 16384
     max_conversation_turns: int = 100
     max_tool_rounds: int = 10

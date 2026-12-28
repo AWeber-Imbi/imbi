@@ -139,7 +139,7 @@ The full list is in [Configuration](../api/configuration.md).
 |---|---|---|
 | `IMBI_ASSISTANT_API_TOKEN` | none | The API key of the `imbi-assistant` service account. The assistant calls each model through imbi-api with it ([Imbi services](../admin/ai-models.md#imbi-services)). When it is set, the assistant turns on |
 | `IMBI_ASSISTANT_ENABLED` | `false` | Turns the assistant on. A set `IMBI_ASSISTANT_API_TOKEN` also turns it on |
-| `IMBI_ASSISTANT_MODEL` | `claude-sonnet-4-6` | The model when the prompt names none |
+| `IMBI_ASSISTANT_MODEL` | `claude-sonnet-5-6` | The model when the prompt names none |
 | `IMBI_ASSISTANT_MAX_TOKENS` | `16384` | The maximum output tokens of one answer |
 | `IMBI_ASSISTANT_MAX_CONVERSATION_TURNS` | `100` | The maximum messages in one conversation |
 | `IMBI_ASSISTANT_MAX_TOOL_ROUNDS` | `10` | The maximum tool rounds for one message |

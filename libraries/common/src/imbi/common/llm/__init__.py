@@ -42,6 +42,9 @@ LOGGER = logging.getLogger(__name__)
 # Default to a fast, cheap model.  Release-note drafting and similar
 # structured-output tasks don't need Opus.
 DEFAULT_MODEL = 'claude-haiku-5-5'
+#: The default model of the assistant and the Slack bot. imbi-api accepts
+#: the same model from them when it is not in the catalog.
+DEFAULT_CHAT_MODEL = 'claude-sonnet-5-6'
 # The output cap of DEFAULT_MODEL. A ceiling, not a cost: billing counts
 # the tokens returned. A lower cap cut off long release-note drafts.
 DEFAULT_MAX_TOKENS = 128_000

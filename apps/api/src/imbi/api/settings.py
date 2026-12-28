@@ -310,10 +310,10 @@ class AIProviders(pydantic_settings.BaseSettings):
     assistant: str = ''
     slackbot: str = ''
     assistant_model: str = pydantic.Field(
-        default='claude-sonnet-4-6', validation_alias='IMBI_ASSISTANT_MODEL'
+        default=llm.DEFAULT_CHAT_MODEL, validation_alias='IMBI_ASSISTANT_MODEL'
     )
     slackbot_model: str = pydantic.Field(
-        default='claude-sonnet-4-6', validation_alias='IMBI_SLACKBOT_MODEL'
+        default=llm.DEFAULT_CHAT_MODEL, validation_alias='IMBI_SLACKBOT_MODEL'
     )
 
     def for_service(self, slug: str) -> str:

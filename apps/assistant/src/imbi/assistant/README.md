@@ -102,7 +102,7 @@ credentials.
 | --------------------------------------- | ----------------------- | ----------------------------------------------------------------- |
 | `IMBI_ASSISTANT_API_TOKEN`              | _(none)_                | API key of the `imbi-assistant` service account; the assistant calls its models through imbi-api with it, and turns on when it is set |
 | `IMBI_ASSISTANT_ENABLED`                | `false`                 | Force-enable/disable independent of the API key                   |
-| `IMBI_ASSISTANT_MODEL`                  | `claude-sonnet-4-6`     | Default model for new conversations                               |
+| `IMBI_ASSISTANT_MODEL`                  | `claude-sonnet-5-6`     | Default model for new conversations                               |
 | `IMBI_ASSISTANT_MAX_TOKENS`             | `16384`                 | Max output tokens per response                                    |
 | `IMBI_ASSISTANT_MAX_TOOL_ROUNDS`        | `10`                    | Max tool-use rounds per message                                   |
 | `IMBI_ASSISTANT_MAX_CONVERSATION_TURNS` | `100`                   | Max messages before a conversation is closed                      |
