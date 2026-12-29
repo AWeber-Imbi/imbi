@@ -23,6 +23,12 @@ concurrency:
   group: "pages"
   cancel-in-progress: false
 
+env:
+  # moonrepo renamed to titon, and ghcr.io/moonrepo refuses pulls. moon
+  # 2.6.10 has that namespace built in. Remove after a moon upgrade.
+  MOON_BUILTIN_REGISTRY_NAMESPACE: "titon"
+  PROTO_BUILTIN_REGISTRY_NAMESPACE: "titon"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -40,7 +46,7 @@ jobs:
           # 0.13.5+: no eMudhra root in uv's bundled CA store.
           version: "0.13.5"
       - name: Install moon toolchain
-        uses: moonrepo/setup-toolchain@v0
+        uses: titon/setup-toolchain@v0
       - name: Build documentation
         run: moon run root:docs-build
         env:
