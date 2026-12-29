@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 env:
+  # moonrepo renamed to titon, and ghcr.io/moonrepo refuses pulls. moon
+  # 2.6.10 has that namespace built in. Remove after a moon upgrade.
+  MOON_BUILTIN_REGISTRY_NAMESPACE: "titon"
+  PROTO_BUILTIN_REGISTRY_NAMESPACE: "titon"
   # On a pull request, the base that the change is diffed against:
   # root:coverage runs only the tests of the affected members
   # (scripts/ci-test.sh), and the Changes job gates the jobs below.
