@@ -208,7 +208,11 @@ class TicketRequirement(pydantic.BaseModel):
 
 
 class AgentTaskCreate(pydantic.BaseModel):
-    assignee_kind: AssigneeKind = 'agent'
+    assignee_kind: AssigneeKind = pydantic.Field(
+        default='agent',
+        description='``agent`` starts the agent in ``agent_slug``. '
+        '``person`` is for a person, or for nobody yet.',
+    )
     agent_slug: str | None = pydantic.Field(
         default=None,
         min_length=1,
@@ -251,9 +255,19 @@ class AgentTaskCreate(pydantic.BaseModel):
         description='A repeat with the same key returns the first task.',
     )
     priority: Priority = 'normal'
-    type: TicketType = 'task'
+    type: TicketType = pydantic.Field(
+        default='task',
+        description='``bug``: something is broken. ``feature``: new or '
+        'changed behavior. ``task``: other work, such as a review, '
+        'research, or tracking. Workflows can use the type to choose '
+        'what they pick up.',
+    )
     due_date: datetime.date | None = None
-    labels: Labels = pydantic.Field(default_factory=list[str])
+    labels: Labels = pydantic.Field(
+        default_factory=list[str],
+        description='Labels can start workflows. Add one only when the '
+        'user or your instructions name it.',
+    )
     roles: Roles = pydantic.Field(
         default_factory=dict[str, pydantic.EmailStr],
         description='The people in named roles, as {role: email}. Each '
@@ -2273,8 +2287,13 @@ async def create_agent_task(
         str | None, _header('Idempotency-Key')
     ] = None,
 ) -> dict[str, typing.Any]:
-    """Make a ticket for an agent or, with ``assignee_kind`` ``person``,
-    for a person (ADR 0028).
+    """Make a ticket for a person, for an agent, or for nobody yet
+    (ADR 0028).
+
+    Name an agent only when the user asks for that agent, or when your
+    instructions say to. Otherwise set ``assignee_kind`` to ``person``,
+    with no ``assignee`` if nobody has the work yet. An agent ticket
+    starts at once, and workflows that pick up new tickets can skip it.
 
     An agent ticket starts ``queued`` and a person ticket ``open``; an
     open gating prerequisite in ``requires`` makes it start ``held``.
