@@ -43,6 +43,9 @@ class Message(pydantic.BaseModel):
     content: str
     tool_use: list[dict[str, typing.Any]] | None = None
     tool_results: list[dict[str, typing.Any]] | None = None
+    #: The blocks of server-side tools (the tool search) in an assistant
+    #: message, sent back to the model as they are.
+    server_tool_blocks: list[dict[str, typing.Any]] | None = None
     created_at: datetime.datetime
     sequence: int
     token_usage: dict[str, int] | None = None

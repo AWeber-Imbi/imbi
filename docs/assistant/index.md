@@ -44,6 +44,12 @@ message. So imbi-api applies that person's permissions to each tool call.
 The assistant does not remove the tools that the person cannot use. A call
 without the permission gets `403` from imbi-api.
 
+The imbi-api tools load on demand. The model gets their names in its prompt
+and finds the definitions it needs with Claude's tool search tool, so a
+message does not send every tool definition to the model. Each model call
+also caches the request so far, so the next tool round reads it from the
+cache.
+
 The system prompt tells the model the name and the permissions of the
 person, the names of the tools, and the URL patterns of the UI. The
 assistant reads the URL patterns from `llms.txt` of the UI at startup.

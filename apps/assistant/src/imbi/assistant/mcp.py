@@ -38,6 +38,14 @@ REFRESH_TOOL: dict[str, typing.Any] = {
     },
 }
 
+#: The server-side tool that loads deferred tools on demand, so their
+#: definitions reach the context only when the model finds them.
+TOOL_SEARCH_NAME = 'tool_search_tool_bm25'
+TOOL_SEARCH: dict[str, typing.Any] = {
+    'type': 'tool_search_tool_bm25_20251119',
+    'name': TOOL_SEARCH_NAME,
+}
+
 
 # Request-meta key that carries a tool call's bearer token to the
 # in-process server. The token must travel with the call, not on the

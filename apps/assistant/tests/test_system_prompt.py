@@ -51,6 +51,15 @@ class BuildSystemPromptTestCase(unittest.IsolatedAsyncioTestCase):
         return result.text
 
     @mock.patch.dict(os.environ, {}, clear=True)
+    async def test_deferred_tools_are_found_with_tool_search(self) -> None:
+        plain = await self.build(_make_auth_context(), ['list_projects'])
+        self.assertNotIn('load on demand', plain)
+        prompt = await self.build(
+            _make_auth_context(), ['tool_search_tool_bm25', 'list_projects']
+        )
+        self.assertIn('load on demand', prompt)
+
+    @mock.patch.dict(os.environ, {}, clear=True)
     async def test_packaged_prompt_without_cms(self) -> None:
         with _no_cms():
             result = await system_prompt.build_system_prompt(

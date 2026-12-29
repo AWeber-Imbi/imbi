@@ -7,7 +7,7 @@ version, the template packaged in :mod:`imbi.common.prompts` is used.
 for example ``{{ display_name }}``.
 """
 
-from imbi.assistant import auth, links, settings
+from imbi.assistant import auth, links, mcp, settings
 from imbi.common import graph
 from imbi.common.prompts import system
 
@@ -27,6 +27,11 @@ def _variables(
             'Use them to look up real data when answering '
             'questions.'
         )
+        if mcp.TOOL_SEARCH_NAME in tool_names:
+            tools_section += (
+                ' The Imbi API tools load on demand: find the ones you '
+                f'need with `{mcp.TOOL_SEARCH_NAME}` before you call them.'
+            )
     else:
         tools_section = (
             'You have NO tools available. You cannot look up '
