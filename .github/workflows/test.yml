@@ -39,7 +39,7 @@ jobs:
         with:
           # 0.13.5+: no eMudhra root in uv's bundled CA store.
           version: "0.13.5"
-      - uses: "moonrepo/setup-toolchain@v0"
+      - uses: "titon/setup-toolchain@v0"
       - run: "moon ci"
         env:
           # apache-iggy ships as an sdist only, and it makes some lints

@@ -40,7 +40,7 @@ jobs:
           # 0.13.5+: no eMudhra root in uv's bundled CA store.
           version: "0.13.5"
       - name: Install moon toolchain
-        uses: moonrepo/setup-toolchain@v0
+        uses: titon/setup-toolchain@v0
       - name: Build documentation
         run: moon run root:docs-build
         env:
