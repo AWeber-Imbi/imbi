@@ -276,6 +276,21 @@ class TicketTodoTests(test_agent_tasks.AgentTaskTestCase):
             ['go_no_go'],
         )
 
+    async def test_review_is_for_the_person_assignee(self) -> None:
+        """The owner of a ticket that another person reviews does not
+        have it."""
+        await self.create_task()
+        await self.store.set_outcome(
+            self.org, 'T-1', 'done_acted', 'done', self.agent
+        )
+        await self.sql(
+            "UPDATE tickets.tickets SET assignee_kind = 'person',"
+            " assignee = 'x@example.com'"
+            " WHERE organization_id = %s AND short_id = 'T-1'",
+            self.org,
+        )
+        self.assertEqual((await self.todo())['tickets'], [])
+
     async def test_service_account_has_none(self) -> None:
         await self.act_as_service_account(member=True)
         self.assertEqual((await self.todo())['tickets'], [])
