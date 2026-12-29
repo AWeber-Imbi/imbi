@@ -7,6 +7,7 @@ import typing
 import unittest
 from unittest import mock
 
+import anthropic
 import fastapi
 
 from imbi.assistant import (
@@ -192,6 +193,57 @@ class BuildApiMessageTestCase(unittest.TestCase):
         self.assertEqual(result['content'][0]['type'], 'text')
         self.assertEqual(result['content'][1]['type'], 'tool_use')
 
+    def test_assistant_with_server_tool_blocks(self) -> None:
+        search = {
+            'type': 'server_tool_use',
+            'id': 'srv1',
+            'name': 'tool_search_tool_bm25',
+            'input': {'query': 'list projects'},
+        }
+        found = {
+            'type': 'tool_search_tool_result',
+            'tool_use_id': 'srv1',
+            'content': {
+                'type': 'tool_search_tool_search_result',
+                'tool_references': [
+                    {'type': 'tool_reference', 'tool_name': 'list_projects'}
+                ],
+            },
+        }
+        msg = models.Message(
+            conversation_id='c1',
+            role='assistant',
+            content='Let me check.',
+            tool_use=[{'id': 't1', 'name': 'list_projects', 'input': {}}],
+            server_tool_blocks=[search, found],
+            created_at=datetime.datetime.now(datetime.UTC),
+            sequence=1,
+        )
+        result = endpoints._build_api_message(msg)
+        self.assertEqual(
+            ['text', 'server_tool_use', 'tool_search_tool_result', 'tool_use'],
+            [block['type'] for block in result['content']],
+        )
+        self.assertEqual(found, result['content'][2])
+
+    def test_assistant_with_only_server_tool_blocks(self) -> None:
+        search = {
+            'type': 'server_tool_use',
+            'id': 'srv1',
+            'name': 'tool_search_tool_bm25',
+            'input': {'query': 'x'},
+        }
+        msg = models.Message(
+            conversation_id='c1',
+            role='assistant',
+            content='',
+            server_tool_blocks=[search],
+            created_at=datetime.datetime.now(datetime.UTC),
+            sequence=1,
+        )
+        result = endpoints._build_api_message(msg)
+        self.assertEqual([search], result['content'])
+
     def test_user_with_tool_results(self) -> None:
         now = datetime.datetime.now(datetime.UTC)
         tool_results = [
@@ -277,6 +329,82 @@ class ProcessStreamEventsTestCase(
         self.assertEqual(len(tool_blocks), 1)
         self.assertEqual(tool_blocks[0]['name'], 'list_projects')
         self.assertEqual(tool_blocks[0]['input'], {'limit': 10})
+
+    async def test_tool_search_blocks_are_kept(self) -> None:
+        search = mock.MagicMock()
+        search.type = 'content_block_start'
+        search.content_block = anthropic.types.ServerToolUseBlock(
+            type='server_tool_use',
+            id='srv1',
+            name='tool_search_tool_bm25',
+            input={},
+        )
+
+        query = mock.MagicMock()
+        query.type = 'content_block_delta'
+        query.delta.type = 'input_json_delta'
+        query.delta.partial_json = '{"query": "list projects"}'
+
+        stop = mock.MagicMock()
+        stop.type = 'content_block_stop'
+
+        found = mock.MagicMock()
+        found.type = 'content_block_start'
+        found.content_block = (
+            anthropic.types.ToolSearchToolResultBlock.model_validate(
+                {
+                    'type': 'tool_search_tool_result',
+                    'tool_use_id': 'srv1',
+                    'content': {
+                        'type': 'tool_search_tool_search_result',
+                        'tool_references': [
+                            {
+                                'type': 'tool_reference',
+                                'tool_name': 'list_projects',
+                            }
+                        ],
+                    },
+                }
+            )
+        )
+
+        async def fake_stream() -> typing.AsyncIterator[mock.MagicMock]:
+            for event in (search, query, stop, found, stop):
+                yield event
+
+        state: dict[str, typing.Any] = {
+            'text': '',
+            'stop_reason': None,
+            'usage': {},
+            'server_blocks': [],
+        }
+        tool_blocks: list[dict[str, typing.Any]] = []
+        chunks = [
+            chunk
+            async for chunk in endpoints._process_stream_events(
+                fake_stream(), tool_blocks, state
+            )
+        ]
+        self.assertEqual([], tool_blocks)
+        self.assertEqual(
+            {
+                'type': 'server_tool_use',
+                'id': 'srv1',
+                'name': 'tool_search_tool_bm25',
+                'input': {'query': 'list projects'},
+            },
+            state['server_blocks'][0],
+        )
+        self.assertEqual(
+            'list_projects',
+            state['server_blocks'][1]['content']['tool_references'][0][
+                'tool_name'
+            ],
+        )
+        # The search is not a tool call of the UI.
+        self.assertFalse(
+            any('tool_use_start' in c or 'tool_input' in c for c in chunks)
+        )
 
     async def test_message_delta_with_stop_reason(
         self,
@@ -1568,6 +1696,111 @@ class StreamResponseTestCase(
         self.assertTrue(any('event: text' in c for c in chunks))
         self.assertTrue(any('event: done' in c for c in chunks))
 
+    async def test_stream_caches_each_round(self) -> None:
+        done = mock.MagicMock()
+        done.type = 'message_delta'
+        done.delta.stop_reason = 'end_turn'
+        done.usage = None
+        mock_api_client = mock.MagicMock()
+        mock_api_client.messages.stream.return_value = self._make_stream_ctx(
+            [done]
+        )
+        msg = models.Message(
+            id='msg-resp',
+            conversation_id='conv-123',
+            role='assistant',
+            content='',
+            created_at=datetime.datetime.now(datetime.UTC),
+            sequence=1,
+        )
+        with mock.patch(
+            'imbi.assistant.age_ops.add_message', return_value=msg
+        ):
+            async for _ in endpoints._stream_response(
+                org_id='org-1',
+                api_client=mock_api_client,
+                trace_id='turn',
+                db=mock.AsyncMock(),
+                conversation_id='conv-123',
+                auth_ctx=_make_auth_context(),
+                api_messages=[{'role': 'user', 'content': 'Hi'}],
+                system='System prompt',
+                model='claude-sonnet-4-20250514',
+                max_tokens=4096,
+                is_first_exchange=False,
+                user_message_content='Hi',
+            ):
+                pass
+        self.assertEqual(
+            {'type': 'ephemeral'},
+            mock_api_client.messages.stream.call_args.kwargs['cache_control'],
+        )
+
+    async def test_stream_pause_turn_resumes(self) -> None:
+        """A paused turn is stored and sent back to resume it."""
+
+        def text_round(text: str, stop_reason: str) -> mock.MagicMock:
+            delta = mock.MagicMock()
+            delta.type = 'content_block_delta'
+            delta.delta.type = 'text_delta'
+            delta.delta.text = text
+            done = mock.MagicMock()
+            done.type = 'message_delta'
+            done.delta.stop_reason = stop_reason
+            done.usage = None
+            return self._make_stream_ctx([delta, done])
+
+        sent: list[list[dict[str, typing.Any]]] = []
+        rounds = [
+            text_round('searching', 'pause_turn'),
+            text_round('done', 'end_turn'),
+        ]
+
+        def stream(**kwargs: typing.Any) -> mock.MagicMock:
+            sent.append(list(kwargs['messages']))
+            return rounds.pop(0)
+
+        mock_api_client = mock.MagicMock()
+        mock_api_client.messages.stream.side_effect = stream
+        msg = models.Message(
+            id='msg-resp',
+            conversation_id='conv-123',
+            role='assistant',
+            content='',
+            created_at=datetime.datetime.now(datetime.UTC),
+            sequence=1,
+        )
+        with mock.patch(
+            'imbi.assistant.age_ops.add_message', return_value=msg
+        ) as add:
+            async for _ in endpoints._stream_response(
+                org_id='org-1',
+                api_client=mock_api_client,
+                trace_id='turn',
+                db=mock.AsyncMock(),
+                conversation_id='conv-123',
+                auth_ctx=_make_auth_context(),
+                api_messages=[{'role': 'user', 'content': 'Hi'}],
+                system='System prompt',
+                model='claude-sonnet-4-20250514',
+                max_tokens=4096,
+                is_first_exchange=False,
+                user_message_content='Hi',
+            ):
+                pass
+        self.assertEqual(2, len(sent))
+        self.assertEqual(
+            {
+                'role': 'assistant',
+                'content': [{'type': 'text', 'text': 'searching'}],
+            },
+            sent[1][-1],
+        )
+        self.assertEqual(
+            ['searching', 'done'],
+            [c.kwargs['content'] for c in add.call_args_list],
+        )
+
     async def test_stream_with_first_exchange_title(
         self,
     ) -> None:
@@ -1785,7 +2018,7 @@ class StreamResponseTestCase(
             await endpoints._persist_tool_round(
                 db,
                 'conv-abc',
-                {'text': 'thinking...', 'usage': None},
+                {'text': 'thinking...', 'usage': None, 'server_blocks': []},
                 [{'id': 't1', 'name': 'list', 'input': {}}],
                 [
                     {
@@ -1837,7 +2070,7 @@ class StreamResponseTestCase(
                 endpoints._persist_tool_round(
                     db,
                     'conv-xyz',
-                    {'text': '', 'usage': None},
+                    {'text': '', 'usage': None, 'server_blocks': []},
                     [{'id': 't1', 'name': 'list', 'input': {}}],
                     [
                         {
@@ -1943,6 +2176,48 @@ class BuildToolsAndSystemTestCase(unittest.IsolatedAsyncioTestCase):
         names = [t['name'] for t in tools]
         self.assertIn('mcp_svc_thing', names)
         self.assertIn('mcp_svc_thing', system.text)
+
+    async def test_api_tools_load_through_tool_search(self) -> None:
+        mcp_manager = _make_mock_mcp_manager()
+        mcp_manager.get_tools.return_value = [{'name': 'list_projects'}]
+        mcp_manager.get_tool_names.return_value = ['list_projects']
+        mcp._manager = mcp_manager
+        external_mcp._managers['org-1'] = _make_mock_external_manager()
+        missing = mock.AsyncMock(side_effect=resolve.PromptNotFound('x'))
+        with (
+            mock.patch.dict('os.environ', {}, clear=True),
+            mock.patch.object(resolve, 'resolve', missing),
+        ):
+            tools, system = await endpoints._build_tools_and_system(
+                mock.AsyncMock(), mcp_manager, _make_auth_context(), 'org-1'
+            )
+        assert tools is not None
+        self.assertEqual(mcp.TOOL_SEARCH, tools[0])
+        self.assertEqual(
+            {'name': 'list_projects', 'defer_loading': True}, tools[-1]
+        )
+        # Only the API tools are deferred.
+        self.assertEqual(
+            ['list_projects'],
+            [t['name'] for t in tools if t.get('defer_loading')],
+        )
+        self.assertIn('load on demand', system.text)
+
+    async def test_no_api_tools_adds_no_tool_search(self) -> None:
+        mcp_manager = _make_mock_mcp_manager()
+        mcp._manager = mcp_manager
+        external_mcp._managers['org-1'] = _make_mock_external_manager()
+        missing = mock.AsyncMock(side_effect=resolve.PromptNotFound('x'))
+        with (
+            mock.patch.dict('os.environ', {}, clear=True),
+            mock.patch.object(resolve, 'resolve', missing),
+        ):
+            tools, system = await endpoints._build_tools_and_system(
+                mock.AsyncMock(), mcp_manager, _make_auth_context(), 'org-1'
+            )
+        assert tools is not None
+        self.assertNotIn(mcp.TOOL_SEARCH, tools)
+        self.assertNotIn('load on demand', system.text)
 
     async def test_uses_the_manager_of_the_conversations_org(self) -> None:
         mcp_manager = _make_mock_mcp_manager()
