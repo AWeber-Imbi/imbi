@@ -17250,10 +17250,7 @@ export interface components {
             type: "bug" | "task" | "feature";
             /** Due Date */
             due_date?: string | null;
-            /**
-             * Labels
-             * @description Workflows can use the labels to choose what they pick up. Add one only when the user or your instructions name it.
-             */
+            /** Labels */
             labels?: string[];
             /**
              * Roles

@@ -264,12 +264,7 @@ class AgentTaskCreate(pydantic.BaseModel):
         'what they pick up.',
     )
     due_date: datetime.date | None = None
-    labels: Labels = pydantic.Field(
-        default_factory=list[str],
-        description='Workflows can use the labels to choose what they '
-        'pick up. Add one only when the user or your instructions name '
-        'it.',
-    )
+    labels: Labels = pydantic.Field(default_factory=list[str])
     roles: Roles = pydantic.Field(
         default_factory=dict[str, pydantic.EmailStr],
         description='The people in named roles, as {role: email}. Each '
