@@ -23,6 +23,17 @@ TICKET = {
     'assignee': 'fixer',
     'team': {'name': 'Core'},
 }
+INITIATIVE = {
+    'key': 'SEC',
+    'name': 'Security',
+    'status': 'active',
+    'level': 'high',
+    'health': 'at_risk',
+    'target_date': '2026-12-31',
+    'tickets': 10,
+    'open_tickets': 4,
+    'description': '',
+}
 PROJECT: dict[str, typing.Any] = {
     'id': 'p1',
     'name': 'Admin v1',
@@ -82,6 +93,11 @@ class ParseTests(SettingsTestCase):
             with self.subTest(url=url):
                 self.assertEqual(unfurl.Project(project_id), unfurl.parse(url))
 
+    def test_initiative(self) -> None:
+        for url in (f'{UI}/initiatives/SEC', f'{UI}/initiatives/SEC/pm'):
+            with self.subTest(url=url):
+                self.assertEqual(unfurl.Initiative('SEC'), unfurl.parse(url))
+
     def test_not_imbi(self) -> None:
         for url in (
             'https://other.example.com/projects/p1',
@@ -89,6 +105,8 @@ class ParseTests(SettingsTestCase):
             f'{UI}/tickets/acme',
             f'{UI}/tickets/acme/new',
             f'{UI}/projects',
+            f'{UI}/initiatives',
+            f'{UI}/initiatives/..%2Fx',
         ):
             with self.subTest(url=url):
                 self.assertIsNone(unfurl.parse(url))
@@ -261,6 +279,25 @@ class ProjectEntityTests(SettingsTestCase):
                 )
 
 
+class InitiativeEntityTests(SettingsTestCase):
+    def test_initiative(self) -> None:
+        url = f'{UI}/initiatives/SEC/pm'
+        entity = unfurl.initiative_entity(INITIATIVE, url, 'acme')
+        self.assertEqual(
+            {'id': 'acme/SEC', 'type': 'initiative'}, entity['external_ref']
+        )
+        self.assertEqual(f'{UI}/initiatives/SEC', entity['url'])
+        fields = fields_by_key(entity)
+        self.assertEqual(
+            ['status', 'health', 'level', 'target', 'tickets'], list(fields)
+        )
+        self.assertEqual(
+            ('At Risk', 'red'),
+            (fields['health']['value'], fields['health']['tag_color']),
+        )
+        self.assertEqual('4 open of 10', fields['tickets']['value'])
+
+
 class DriftTests(helpers.TestCase):
     def chips(self, project: dict[str, typing.Any]) -> list[tuple[str, str]]:
         return [
@@ -355,6 +392,16 @@ class HandleTests(SettingsTestCase, test_create_ticket.ApiTestCase):
         self.assertEqual(
             {'slim': 'true', 'include_archived': 'true', 'project_id': 'p1'},
             dict(self.calls[-1].url.params),
+        )
+
+    async def test_initiative_in_the_workspace_org(self) -> None:
+        self.ok('/organizations/acme/initiatives/SEC', INITIATIVE)
+        url = f'{UI}/initiatives/SEC'
+        with self.api():
+            await unfurl.handle(self.event(url), self.slack)
+        self.assertEqual(
+            {'entities': [unfurl.initiative_entity(INITIATIVE, url, 'acme')]},
+            self.slack.chat_unfurl.await_args.kwargs['metadata'],
         )
 
     async def test_ticket_of_another_org_is_skipped(self) -> None:

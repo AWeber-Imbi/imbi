@@ -142,7 +142,8 @@ starts when a person reacts to a channel message with one of its emoji.
 
 When you post a link to an Imbi ticket
 (`/tickets/{org}/{short_id}`) or project (`/projects/{slug}/{id}`, or the
-older `/projects/{id}`), the bot adds a
+older `/projects/{id}`), or an initiative (`/initiatives/{key}`), the bot
+adds a
 preview card: a Slack Work Object. A ticket card shows the title, the type
 and ID, the status, the priority, and the assignee. A project card shows
 the name, the slug, the description, the team, the project types, the
@@ -152,7 +153,9 @@ environment, in pipeline order. An environment that is behind the one
 before it is red, with the number of days that its oldest change has
 waited; the others are green. A red **Release** chip shows unreleased
 commits for a releasable project. The drift uses the same rule as the
-**Projects** page. Each card has an **Open in Imbi** button; a project
+**Projects** page. An initiative card shows the name, the key, the
+description, the status, the health, the level, the target date, and the
+number of open tickets. Each card has an **Open in Imbi** button; a project
 with a deployment plugin also has a **Deployments** button.
 
 The bot reads the item as you, so the card shows only what you can read.

@@ -41,8 +41,8 @@ The bot also needs `IMBI_SLACKBOT_API_TOKEN`, the shared `IMBI_AUTH_JWT_SECRET`,
 - `commands` — the `/create-ticket` slash command. It opens the New ticket
   dialog of the UI as a modal and creates the ticket as the Slack user who
   ran it. The text after the command fills in the description.
-- `links:read`, `links:write` — receive `link_shared` for Imbi ticket and
-  project URLs and add a preview card (`chat.unfurl`). The bot reads each
+- `links:read`, `links:write` — receive `link_shared` for Imbi ticket,
+  project, and initiative URLs and add a preview card (`chat.unfurl`). The bot reads each
   item as the Slack user who posted the link.
 - `code_channels:manage` — make the Slack code channel of a ticket
   (`agents.conversations.create`), and archive it when the ticket
