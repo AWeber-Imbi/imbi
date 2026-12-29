@@ -5,9 +5,10 @@ applies:
 
 - ``answer``: a ticket that the caller owns has an open request. The
   clock starts when the oldest open request opened.
-- ``review``: the ticket is ``needs_review``. The clock starts at the
-  last change to ``needs_review`` in the event log (the last update when
-  the log has no such event).
+- ``review``: the ticket is ``needs_review`` and the caller is its
+  person assignee, or owns it and no person is assigned. The clock
+  starts at the last change to ``needs_review`` in the event log (the
+  last update when the log has no such event).
 - ``verify`` / ``merge``: a person ticket that the caller handed to
   another person with a ``return_step`` came back to them (the other
   person closed it as done). The clock starts when it came back. The
@@ -363,7 +364,10 @@ def _classify(
         # The PM agent gave it to this person: its question, or work
         # that waits on them until they start it (PRD I3).
         return 'answer', row['assigned_since']
-    if row['review_since'] is not None:
+    reviewer = (
+        row['assignee'] if row['assignee_kind'] == 'person' else None
+    ) or row['owner']
+    if row['review_since'] is not None and reviewer.lower() == email.lower():
         return 'review', row['review_since']
     if row['return_step'] and row['assignee'] == row['owner']:
         return row['return_step'], row['assigned_since']

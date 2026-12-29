@@ -177,7 +177,9 @@ The ticket page has no button for `needs_review`. Ticket workflows set
 it with the `status` of an [Update ticket](workflows.md#update-ticket)
 step, for example when the pull requests of a ticket wait on its
 person's review. A ticket in `needs_review` has the action **Review**
-in its person's To do list from the moment it moved there.
+in its person's To do list from the moment it moved there. Its owner does
+not have that action when another person is the assignee. When no person
+is the assignee, the owner has it.
 
 The outcome of a person ticket is `done_acted`, `done_nothing_to_act_on`,
 `superseded`, or `cancelled_by_human`. Pause, resume, cancel, and retry
