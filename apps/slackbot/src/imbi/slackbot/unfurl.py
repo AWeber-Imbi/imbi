@@ -1,11 +1,12 @@
-"""Unfurl Imbi ticket and project links that people post in Slack.
+"""Unfurl Imbi ticket, project, and initiative links that people post in Slack.
 
 Slack sends ``link_shared`` when a message holds a URL on a domain of
 the app's ``unfurl_domains``. The bot reads each item from imbi-api as
 the Slack user who posted the link, so the card shows only what that
 person can read, and answers with ``chat.unfurl``: a Slack Work
-Object (a task for a ticket, an item for a project). No card is made in
-a Slack Connect channel or from the composer (docs/slackbot/index.md).
+Object (a task for a ticket, an item for a project or an initiative). No
+card is made in a Slack Connect channel or from the composer
+(docs/slackbot/index.md).
 
 """
 
@@ -43,6 +44,9 @@ _TICKET = re.compile(
 _PROJECT = re.compile(
     r'^/projects/(?:[^/]+/(?=[\w-]{21}(?:/|$)))?(?P<project_id>[^/]+)'
 )
+_INITIATIVE = re.compile(
+    r'^/initiatives/(?P<key>[A-Za-z][A-Za-z0-9]{1,9})(?=/|$)'
+)
 
 #: The prefix of the card buttons' ``action_id``.  The buttons open a
 #: URL; Slack still sends ``block_actions``, which the bot only acks.
@@ -69,7 +73,15 @@ class Project:
     project_id: str
 
 
-def parse(url: str) -> Ticket | Project | None:
+@dataclasses.dataclass(frozen=True)
+class Initiative:
+    key: str
+
+
+Item = Ticket | Project | Initiative
+
+
+def parse(url: str) -> Item | None:
     """Return the Imbi item that ``url`` links to, or ``None``."""
     ui_url = settings.get_slackbot_settings().ui_url
     if not ui_url:
@@ -81,6 +93,8 @@ def parse(url: str) -> Ticket | Project | None:
         return Ticket(match['org'], match['short_id'])
     if match := _PROJECT.match(parsed.path):
         return Project(match['project_id'])
+    if match := _INITIATIVE.match(parsed.path):
+        return Initiative(match['key'])
     return None
 
 
@@ -157,6 +171,45 @@ def project_entity(project: Json, url: str) -> Json:
         display_type='Project',
         display_id=project.get('slug') or '',
         buttons=buttons,
+    )
+
+
+def initiative_entity(initiative: Json, url: str, org: str) -> Json:
+    """Build the Work Object for an initiative of ``org``."""
+    key: str = initiative['key']
+    health = initiative.get('health')
+    counts = (
+        f'{initiative.get("open_tickets", 0)} open of '
+        f'{initiative.get("tickets", 0)}'
+    )
+    fields = [
+        _string(
+            'description',
+            'Description',
+            initiative.get('description'),
+            long=True,
+        ),
+        _string('status', 'Status', _title_case(initiative.get('status'))),
+        _string(
+            'health',
+            'Health',
+            _title_case(health),
+            'green' if health == 'on_track' else 'red',
+        ),
+        _string('level', 'Level', _title_case(initiative.get('level'))),
+        _string('target', 'Target date', initiative.get('target_date')),
+        _string('tickets', 'Tickets', counts),
+    ]
+    return _entity(
+        url,
+        {'id': f'{org}/{key}', 'type': 'initiative'},
+        f'{settings.get_slackbot_settings().ui_url}/initiatives/{key}',
+        'slack#/entities/item',
+        {'custom_fields': [f for f in fields if f]},
+        title=initiative.get('name') or key,
+        display_type='Initiative',
+        display_id=key,
+        buttons=[_button('Open in Imbi', url, primary=True)],
     )
 
 
@@ -318,7 +371,7 @@ async def _ack(ack: typing.Any) -> None:
 async def handle(event: Json, client: SlackClient) -> None:
     """Answer a ``link_shared`` event with cards for the Imbi links."""
     links: list[Json] = event.get('links') or []
-    urls: list[tuple[str, Ticket | Project]] = [
+    urls: list[tuple[str, Item]] = [
         (link['url'], item)
         for link in links
         if (item := parse(link.get('url') or '')) is not None
@@ -333,12 +386,7 @@ async def handle(event: Json, client: SlackClient) -> None:
     # Only links of the workspace's organization unfurl.
     async with identity.api_client(user) as imbi:
         cards = await asyncio.gather(
-            *(
-                _ticket_card(imbi, item, url, user.org_slug)
-                if isinstance(item, Ticket)
-                else _project_card(imbi, item, url, user.org_slug)
-                for url, item in urls
-            )
+            *(_card(imbi, item, url, user.org_slug) for url, item in urls)
         )
     entities = [card for card in cards if card]
     if not entities:
@@ -367,6 +415,16 @@ async def _external(client: SlackClient, channel: str) -> bool:
     return bool(info.get('is_ext_shared') or info.get('is_pending_ext_shared'))
 
 
+async def _card(imbi: api.Imbi, item: Item, url: str, org: str) -> Json | None:
+    match item:
+        case Ticket():
+            return await _ticket_card(imbi, item, url, org)
+        case Project():
+            return await _project_card(imbi, item, url, org)
+        case Initiative():
+            return await _initiative_card(imbi, item, url, org)
+
+
 async def _ticket_card(
     imbi: api.Imbi, item: Ticket, url: str, org: str
 ) -> Json | None:
@@ -390,6 +448,15 @@ async def _project_card(
     }
     found = await _get(imbi, f'/organizations/{org}/projects/', params)
     return project_entity(found[0], url) if found else None
+
+
+async def _initiative_card(
+    imbi: api.Imbi, item: Initiative, url: str, org: str
+) -> Json | None:
+    # As for projects, the URL carries no org.
+    path = f'/organizations/{org}/initiatives/{item.key}'
+    found = await _get(imbi, path)
+    return initiative_entity(found, url, org) if found else None
 
 
 async def _get(
