@@ -163,7 +163,7 @@ class TodoTicket(pydantic.BaseModel):
 
 class TodoTargets(models.StageTargets):
     #: ``None`` for a caller without ``initiative:read``.
-    by_level: models.TargetFactors | None = pydantic.Field(  # pyright: ignore[reportIncompatibleVariableOverride]
+    by_level: models.TargetFactors | None = pydantic.Field(  # type: ignore[assignment]  # pyright: ignore[reportIncompatibleVariableOverride]
         default_factory=models.TargetFactors
     )
 
