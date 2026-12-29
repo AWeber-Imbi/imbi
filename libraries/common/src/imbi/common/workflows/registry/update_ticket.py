@@ -1,6 +1,6 @@
-"""Update ticket: change the stage, other custom fields, labels, roles,
-or due date of a ticket, comment on it, reopen it, hand it to someone,
-or set the status of a person ticket.
+"""Update ticket: change the type, the stage, other custom fields,
+labels, roles, or due date of a ticket, comment on it, reopen it, hand
+it to someone, or set the status of a person ticket.
 
 imbi-api makes each change for the engine
 (``POST .../steps/{node_id}/update-ticket``) through the same ticket
@@ -15,7 +15,7 @@ import typing
 import pydantic
 
 from imbi.common.workflows import step_type
-from imbi.common.workflows.registry import slack
+from imbi.common.workflows.registry import slack, ticket_state_changed
 
 #: The custom field that holds the delivery stage of a ticket.
 STAGE_FIELD = 'stage'
@@ -93,6 +93,12 @@ class Params(pydantic.BaseModel):
         pattern=slack.TICKET,
         description='The ticket: a short id, for example T-12, or a '
         'reference such as {{ trigger.task_id }}.',
+    )
+    type: ticket_state_changed.TicketType | None = pydantic.Field(
+        default=None,
+        description='The new type: bug, task, or feature. The Ticket '
+        'blueprints that match the new type check the stage and the '
+        'custom fields of the same step.',
     )
     stage: str | None = pydantic.Field(
         default=None,
