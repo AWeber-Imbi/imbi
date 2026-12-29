@@ -388,6 +388,8 @@ async def _plan(
 
     """
     changes: dict[str, typing.Any] = {}
+    if params.type is not None:
+        changes['type'] = params.type
     labels: list[str] = list(task['labels'] or [])
     if params.labels_add or params.labels_remove:
         removed = set(normalize_labels(params.labels_remove))
@@ -437,7 +439,7 @@ async def _plan(
         values[STAGE_FIELD] = params.stage
     if values:
         matches = await custom_fields.matched(
-            db, task['type'], task['priority'], labels
+            db, params.type or task['type'], task['priority'], labels
         )
         changes['custom_fields'] = custom_fields.validate(
             matches,

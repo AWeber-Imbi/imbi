@@ -965,6 +965,39 @@ class UpdateTicketTestCase(TicketStepTestCase):
             ([], {'added': ['ticket-flow'], 'removed': ['old']}),
         )
 
+    async def test_type(self) -> None:
+        """The blueprints of the new type check the stage that the same
+        step sets."""
+        label = f'type-{uuid.uuid4().hex[:8]}'
+        bp = models.Blueprint(
+            name=f'Type {label}',
+            type='Ticket',
+            filter={'label': [label], 'ticket_type': ['feature']},
+            json_schema=models.Schema.model_validate(
+                {
+                    'type': 'object',
+                    'properties': {'stage': {'type': 'string'}},
+                }
+            ),
+        )
+        await self.graph.create(bp)
+        self.nodes.append(bp.id)
+        task = await self.ticket(labels=[label])
+        self.assertEqual(task['type'], 'task')
+        params = {'ticket': task['short_id'], 'stage': 'analysis'}
+        response = await self.update(params)
+        self.assertEqual(response.status_code, 422, response.text)
+        response = await self.update({**params, 'type': 'feature'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['stage'], 'analysis')
+        self.assertEqual((await self.get(task['short_id']))['type'], 'feature')
+        [event] = [
+            e
+            for e in await self.events(task['short_id'])
+            if e['type'] == 'type.changed'
+        ]
+        self.assertEqual(event['payload'], {'from': 'task', 'to': 'feature'})
+
     async def test_stage_needs_a_blueprint(self) -> None:
         task = await self.ticket()
         response = await self.update(
