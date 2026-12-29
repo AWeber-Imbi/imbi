@@ -2063,11 +2063,12 @@ def _without_initiatives(result: typing.Any) -> typing.Any:
     """Apply :func:`hide_initiative` to the ticket rows of a route
     result, in the shapes that :func:`_add_teams` reads."""
     if isinstance(result, list):
+        rows = typing.cast(abc.Sequence[typing.Any], result)
         return [
             hide_initiative(typing.cast(dict[str, typing.Any], row))
             if isinstance(row, dict)
             else row
-            for row in typing.cast(list[typing.Any], result)
+            for row in rows
         ]
     if isinstance(result, dict):
         row = typing.cast(dict[str, typing.Any], result)

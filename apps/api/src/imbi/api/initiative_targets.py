@@ -92,7 +92,8 @@ def since(row: Row) -> datetime.datetime | None:
     its target does not repeat, or it is in its first cycle."""
     target: Row = row['target'] or {}
     if target.get('repeat'):
-        return row['cycle_started_at']
+        started: datetime.datetime | None = row['cycle_started_at']
+        return started
     return None
 
 
