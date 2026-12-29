@@ -211,7 +211,8 @@ class AgentTaskCreate(pydantic.BaseModel):
     assignee_kind: AssigneeKind = pydantic.Field(
         default='agent',
         description='``agent`` queues the ticket for the agent in '
-        '``agent_slug``. ``person`` is for a person, or for nobody yet.',
+        '``agent_slug``, or holds it while a gating prerequisite is '
+        'open. ``person`` is for a person, or for nobody yet.',
     )
     agent_slug: str | None = pydantic.Field(
         default=None,

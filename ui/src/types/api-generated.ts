@@ -17193,7 +17193,7 @@ export interface components {
         AgentTaskCreate: {
             /**
              * Assignee Kind
-             * @description ``agent`` queues the ticket for the agent in ``agent_slug``. ``person`` is for a person, or for nobody yet.
+             * @description ``agent`` queues the ticket for the agent in ``agent_slug``, or holds it while a gating prerequisite is open. ``person`` is for a person, or for nobody yet.
              * @default agent
              * @enum {string}
              */
