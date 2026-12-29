@@ -210,8 +210,8 @@ class TicketRequirement(pydantic.BaseModel):
 class AgentTaskCreate(pydantic.BaseModel):
     assignee_kind: AssigneeKind = pydantic.Field(
         default='agent',
-        description='``agent`` starts the agent in ``agent_slug``. '
-        '``person`` is for a person, or for nobody yet.',
+        description='``agent`` queues the ticket for the agent in '
+        '``agent_slug``. ``person`` is for a person, or for nobody yet.',
     )
     agent_slug: str | None = pydantic.Field(
         default=None,
@@ -265,8 +265,9 @@ class AgentTaskCreate(pydantic.BaseModel):
     due_date: datetime.date | None = None
     labels: Labels = pydantic.Field(
         default_factory=list[str],
-        description='Labels can start workflows. Add one only when the '
-        'user or your instructions name it.',
+        description='Workflows can use the labels to choose what they '
+        'pick up. Add one only when the user or your instructions name '
+        'it.',
     )
     roles: Roles = pydantic.Field(
         default_factory=dict[str, pydantic.EmailStr],
@@ -2292,8 +2293,9 @@ async def create_agent_task(
 
     Name an agent only when the user asks for that agent, or when your
     instructions say to. Otherwise set ``assignee_kind`` to ``person``,
-    with no ``assignee`` if nobody has the work yet. An agent ticket
-    starts at once, and workflows that pick up new tickets can skip it.
+    with no ``assignee`` if nobody has the work yet. The agent takes an
+    agent ticket from the queue with no further step from a person, and
+    workflows that pick up new tickets can skip it.
 
     An agent ticket starts ``queued`` and a person ticket ``open``; an
     open gating prerequisite in ``requires`` makes it start ``held``.

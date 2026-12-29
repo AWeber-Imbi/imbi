@@ -8226,8 +8226,9 @@ export interface paths {
          *
          *     Name an agent only when the user asks for that agent, or when your
          *     instructions say to. Otherwise set ``assignee_kind`` to ``person``,
-         *     with no ``assignee`` if nobody has the work yet. An agent ticket
-         *     starts at once, and workflows that pick up new tickets can skip it.
+         *     with no ``assignee`` if nobody has the work yet. The agent takes an
+         *     agent ticket from the queue with no further step from a person, and
+         *     workflows that pick up new tickets can skip it.
          *
          *     An agent ticket starts ``queued`` and a person ticket ``open``; an
          *     open gating prerequisite in ``requires`` makes it start ``held``.
@@ -17192,7 +17193,7 @@ export interface components {
         AgentTaskCreate: {
             /**
              * Assignee Kind
-             * @description ``agent`` starts the agent in ``agent_slug``. ``person`` is for a person, or for nobody yet.
+             * @description ``agent`` queues the ticket for the agent in ``agent_slug``. ``person`` is for a person, or for nobody yet.
              * @default agent
              * @enum {string}
              */
@@ -17251,7 +17252,7 @@ export interface components {
             due_date?: string | null;
             /**
              * Labels
-             * @description Labels can start workflows. Add one only when the user or your instructions name it.
+             * @description Workflows can use the labels to choose what they pick up. Add one only when the user or your instructions name it.
              */
             labels?: string[];
             /**
