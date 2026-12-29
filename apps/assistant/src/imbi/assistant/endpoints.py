@@ -342,20 +342,13 @@ def _build_api_message(
 ) -> dict[str, typing.Any]:
     """Reconstruct Anthropic API message format."""
     if msg.role == 'assistant' and (msg.tool_use or msg.server_tool_blocks):
-        content: list[dict[str, typing.Any]] = []
-        if msg.content:
-            content.append({'type': 'text', 'text': msg.content})
-        content.extend(msg.server_tool_blocks or [])
-        content.extend(
+        return _build_assistant_message(
             {
-                'type': 'tool_use',
-                'id': tb['id'],
-                'name': tb['name'],
-                'input': tb['input'],
-            }
-            for tb in msg.tool_use or []
+                'text': msg.content,
+                'server_blocks': msg.server_tool_blocks or [],
+            },
+            msg.tool_use or [],
         )
-        return {'role': 'assistant', 'content': content}
     if msg.role == 'user' and msg.tool_results:
         return {
             'role': 'user',
@@ -429,19 +422,17 @@ async def _process_stream_events(
     The blocks of server-side tools go to ``state['server_blocks']``,
     to be sent back to the model as they are.
     """
-    # The tool call whose input is streaming, and whether the model
-    # calls it on the server (the tool search).
+    # The tool call whose input is streaming. A server tool call is a
+    # dumped block, so it has a ``type``.
     current: dict[str, typing.Any] | None = None
-    current_on_server = False
     current_tool_input = ''
 
     async for event in stream:
         if event.type == 'content_block_start':
             block = event.content_block
+            current_tool_input = ''
             if block.type == 'tool_use':
                 current = {'id': block.id, 'name': block.name, 'input': {}}
-                current_on_server = False
-                current_tool_input = ''
                 tool_use_blocks.append(current)
                 yield _sse_event(
                     'tool_use_start',
@@ -454,8 +445,6 @@ async def _process_stream_events(
                 kept = block.model_dump(mode='json', exclude_none=True)
                 state['server_blocks'].append(kept)
                 current = kept if block.type == 'server_tool_use' else None
-                current_on_server = True
-                current_tool_input = ''
         elif event.type == 'content_block_delta':
             delta = event.delta
             if delta.type == 'text_delta':
@@ -463,7 +452,7 @@ async def _process_stream_events(
                 yield _sse_event('text', {'text': delta.text})
             elif delta.type == 'input_json_delta':
                 current_tool_input += delta.partial_json
-                if not current_on_server:
+                if current is None or 'type' not in current:
                     yield _sse_event(
                         'tool_input',
                         {
@@ -474,7 +463,6 @@ async def _process_stream_events(
             if current is not None:
                 current['input'] = _parse_tool_input(current_tool_input)
                 current = None
-                current_tool_input = ''
             yield _sse_event('content_block_stop', {})
         elif event.type == 'message_delta':
             state['stop_reason'] = event.delta.stop_reason
@@ -522,17 +510,13 @@ async def _build_tools_and_system(
     ext_manager = await external_mcp.get_manager(db, org_id)
     await ext_manager.sync_enabled(db)
     deferred = mcp_manager.get_tools()
-    all_tools = (
-        mcp.get_server_tools()
-        + client_tools.get_tools()
-        + ext_manager.get_tools()
-    )
-    if deferred:
-        all_tools = [
-            mcp.TOOL_SEARCH,
-            *all_tools,
-            *({**tool, 'defer_loading': True} for tool in deferred),
-        ]
+    all_tools = [
+        *([mcp.TOOL_SEARCH] if deferred else []),
+        *mcp.get_server_tools(),
+        *client_tools.get_tools(),
+        *ext_manager.get_tools(),
+        *({**tool, 'defer_loading': True} for tool in deferred),
+    ]
     system = await system_prompt.build_system_prompt(
         db,
         auth_ctx,
@@ -787,6 +771,9 @@ async def _persist_tool_round(
     the conversation with an orphan ``tool_use`` — which would make
     every future ``send_message`` 400 with "tool_use ids were found
     without tool_result blocks immediately after".
+
+    A paused turn (``pause_turn``) has no tool results: only the
+    assistant message is written.
     """
     await age_ops.add_message(
         db,
@@ -797,13 +784,14 @@ async def _persist_tool_round(
         server_tool_blocks=state['server_blocks'] or None,
         token_usage=(state['usage'] or None),
     )
-    await age_ops.add_message(
-        db,
-        conversation_id=conversation_id,
-        role='user',
-        content='',
-        tool_results=tool_results,
-    )
+    if tool_results:
+        await age_ops.add_message(
+            db,
+            conversation_id=conversation_id,
+            role='user',
+            content='',
+            tool_results=tool_results,
+        )
 
 
 async def _stream_response(
@@ -889,14 +877,7 @@ async def _stream_response(
             # A long server-side tool run: send the turn back to resume.
             api_messages.append(_build_assistant_message(state, []))
             await asyncio.shield(
-                age_ops.add_message(
-                    db,
-                    conversation_id=conversation_id,
-                    role='assistant',
-                    content=state['text'],
-                    server_tool_blocks=state['server_blocks'] or None,
-                    token_usage=(state['usage'] or None),
-                )
+                _persist_tool_round(db, conversation_id, state, [], [])
             )
             continue
 

@@ -1,6 +1,7 @@
 """Tests for assistant endpoints module."""
 
 import asyncio
+import collections.abc
 import datetime
 import json
 import typing
@@ -368,7 +369,9 @@ class ProcessStreamEventsTestCase(
             )
         )
 
-        async def fake_stream() -> typing.AsyncIterator[mock.MagicMock]:
+        async def fake_stream() -> collections.abc.AsyncIterator[
+            mock.MagicMock
+        ]:
             for event in (search, query, stop, found, stop):
                 yield event
 
@@ -1696,46 +1699,6 @@ class StreamResponseTestCase(
         self.assertTrue(any('event: text' in c for c in chunks))
         self.assertTrue(any('event: done' in c for c in chunks))
 
-    async def test_stream_caches_each_round(self) -> None:
-        done = mock.MagicMock()
-        done.type = 'message_delta'
-        done.delta.stop_reason = 'end_turn'
-        done.usage = None
-        mock_api_client = mock.MagicMock()
-        mock_api_client.messages.stream.return_value = self._make_stream_ctx(
-            [done]
-        )
-        msg = models.Message(
-            id='msg-resp',
-            conversation_id='conv-123',
-            role='assistant',
-            content='',
-            created_at=datetime.datetime.now(datetime.UTC),
-            sequence=1,
-        )
-        with mock.patch(
-            'imbi.assistant.age_ops.add_message', return_value=msg
-        ):
-            async for _ in endpoints._stream_response(
-                org_id='org-1',
-                api_client=mock_api_client,
-                trace_id='turn',
-                db=mock.AsyncMock(),
-                conversation_id='conv-123',
-                auth_ctx=_make_auth_context(),
-                api_messages=[{'role': 'user', 'content': 'Hi'}],
-                system='System prompt',
-                model='claude-sonnet-4-20250514',
-                max_tokens=4096,
-                is_first_exchange=False,
-                user_message_content='Hi',
-            ):
-                pass
-        self.assertEqual(
-            {'type': 'ephemeral'},
-            mock_api_client.messages.stream.call_args.kwargs['cache_control'],
-        )
-
     async def test_stream_pause_turn_resumes(self) -> None:
         """A paused turn is stored and sent back to resume it."""
 
@@ -1750,14 +1713,14 @@ class StreamResponseTestCase(
             done.usage = None
             return self._make_stream_ctx([delta, done])
 
-        sent: list[list[dict[str, typing.Any]]] = []
+        sent: list[dict[str, typing.Any]] = []
         rounds = [
             text_round('searching', 'pause_turn'),
             text_round('done', 'end_turn'),
         ]
 
         def stream(**kwargs: typing.Any) -> mock.MagicMock:
-            sent.append(list(kwargs['messages']))
+            sent.append({**kwargs, 'messages': list(kwargs['messages'])})
             return rounds.pop(0)
 
         mock_api_client = mock.MagicMock()
@@ -1794,8 +1757,10 @@ class StreamResponseTestCase(
                 'role': 'assistant',
                 'content': [{'type': 'text', 'text': 'searching'}],
             },
-            sent[1][-1],
+            sent[1]['messages'][-1],
         )
+        # Each round resends the turn so far, so it is cached.
+        self.assertEqual({'type': 'ephemeral'}, sent[1]['cache_control'])
         self.assertEqual(
             ['searching', 'done'],
             [c.kwargs['content'] for c in add.call_args_list],
