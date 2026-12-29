@@ -1160,6 +1160,20 @@ class RegistryTestCase(unittest.TestCase):
         )
         self.assertEqual(issues, [])
 
+    def test_slack_text_may_use_the_markdown_filter(self) -> None:
+        text = 'Shipped {{ ship.deployment_id | markdown }}'
+        issues = _check(
+            [
+                _node('start', 'manual'),
+                _node('ship', 'deploy', DEPLOY),
+                _node(
+                    'tell', 'slack', {'channel': 'C0123456789', 'text': text}
+                ),
+            ],
+            [('start', 0, 'ship'), ('ship', 0, 'tell')],
+        )
+        self.assertEqual(issues, [])
+
     def test_sample_outputs_match_output_schema(self) -> None:
         for step in registry.STEP_TYPES.values():
             step.output.model_validate(step.sample_output)

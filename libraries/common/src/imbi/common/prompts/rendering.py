@@ -806,6 +806,11 @@ def _parse(source: str, env: _Sandbox = _ENV) -> jinja2.nodes.Template:
     return tree
 
 
+def parse(source: str) -> jinja2.nodes.Template:
+    """Parse ``source`` with the filters and tests of the render sandbox."""
+    return _ENV.parse(source)
+
+
 def check_syntax(
     version_fields: collections.abc.Mapping[str, str],
 ) -> None:
