@@ -15,6 +15,7 @@ import jinja2.meta
 import jinja2.nodes
 import pydantic
 
+from imbi.common.prompts import rendering
 from imbi.common.workflows import graph, registry, walk
 from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import condition, for_each
@@ -50,9 +51,6 @@ _TRIGGER_REFERENCE = re.compile(
 )
 #: Template syntax that a key template cannot have outside a reference.
 _TEMPLATE_SYNTAX = ('{{', '}}', '{%', '%}', '{#', '#}')
-
-#: Only parses templates, to find the names they refer to.
-_JINJA = jinja2.Environment(autoescape=False)  # noqa: S701
 
 #: A branch that a run takes: (branching node id, port). A node with
 #: no input is a branch ``('', node id)`` of a virtual root, because a
@@ -91,7 +89,7 @@ def _references(value: typing.Any) -> set[str]:
     if isinstance(value, str):
         if '{{' not in value and '{%' not in value:
             return set()
-        return jinja2.meta.find_undeclared_variables(_JINJA.parse(value))
+        return jinja2.meta.find_undeclared_variables(rendering.parse(value))
     if isinstance(value, list):
         items: list[typing.Any] = value
         return set().union(*(_references(v) for v in items))
@@ -192,7 +190,7 @@ def _attribute_paths(value: typing.Any) -> list[list[str]]:
     if isinstance(value, str):
         if '{{' not in value and '{%' not in value:
             return []
-        parsed = _JINJA.parse(value)
+        parsed = rendering.parse(value)
         assigned = _names(
             typing.cast('jinja2.nodes.Assign', n).target
             for n in parsed.find_all(
