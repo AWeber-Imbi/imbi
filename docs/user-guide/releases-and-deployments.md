@@ -119,7 +119,9 @@ On a promote stage, the card **Promote from \<upstream\>** shows the commits
 that wait.
 
 1. Select the environment in **Pipeline**.
-2. Select the newest commit to include. Newer commits stay behind.
+2. Select the newest commit to include. Newer commits stay behind. Imbi
+   drafts the tag and the release notes again for each commit you select.
+   A tag or notes that you edited stay as they are.
 3. Check **New tag**. Imbi suggests the next version after the newest tag of
    the project.
 4. Check the release notes. Click **Regenerate with AI** to draft them
@@ -159,7 +161,8 @@ On the **Releases** tab (for a project that is only released, not
 deployed):
 
 1. The card shows **N commits ready to release**. Select the newest commit
-   to include.
+   to include. Imbi drafts the tag and the release notes again for each
+   commit you select. A tag or notes that you edited stay as they are.
 2. Check **New tag**. The hint shows the suggested bump (major, minor, or
    patch).
 3. Check the release notes. Click **Regenerate with AI** or **Reset**.

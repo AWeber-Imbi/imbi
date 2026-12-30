@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,7 +7,7 @@ import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
 import * as releases from '@/api/releases'
 import { render } from '@/test/utils'
-import type { ReleaseDrift } from '@/types'
+import type { DraftReleaseNotesResponse, ReleaseDrift } from '@/types'
 
 import { RELEASE_IDLE, type ReleaseInFlightState } from './releaseInFlight'
 import { ReleaseReadyCard } from './ReleaseReadyCard'
@@ -573,5 +573,199 @@ describe('ReleaseReadyCard — a refused dispatch', () => {
     // "Left to the toast" means the toast actually fires — without this a
     // regression that swallows the failure entirely would still pass.
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('boom'))
+  })
+})
+
+describe('ReleaseReadyCard — selecting another commit', () => {
+  const draftOf = (
+    version: string,
+    notes: string,
+  ): DraftReleaseNotesResponse => ({
+    bump: 'minor',
+    commits_considered: 1,
+    degraded: false,
+    notes_markdown: notes,
+    reasoning: 'a change landed',
+    version,
+  })
+  const TIP_DRAFT = draftOf('v1.1.0', 'Notes for the tip')
+  const OLDER_DRAFT = draftOf('v1.0.1', 'Notes for the older commit')
+  const DRIFT: ReleaseDrift = {
+    ...FIRST_RELEASE,
+    latest_tag: 'v1.0.0',
+    latest_tag_sha: 'tagsha',
+    suggested_tag: 'v1.2.0',
+  }
+
+  const notesField = () => screen.getByLabelText('Release notes')
+  const releaseButton = () => screen.getByRole('button', { name: /& release/i })
+  const tagField = () => screen.getByPlaceholderText('vX.Y.Z')
+  const selectOlder = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByText('fix: a bug'))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(endpoints.getTagFormats).mockResolvedValue([])
+    vi.mocked(endpoints.getCommitCheckStatus).mockResolvedValue({
+      ci_status: 'pass',
+      committish: 'aaa1111',
+    })
+    vi.mocked(endpoints.draftReleaseNotes).mockImplementation(
+      async (_org, _project, body) =>
+        body.head_sha === 'aaa1111' ? TIP_DRAFT : OLDER_DRAFT,
+    )
+    vi.mocked(releases.cutRelease).mockResolvedValue({
+      committish: 'bbb2222',
+      recorded: true,
+      release_url: null,
+      tag: 'v1.0.1',
+    })
+  })
+
+  it('drafts the tag and notes again for that commit', async () => {
+    const user = userEvent.setup()
+    renderCard(DRIFT)
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+
+    await selectOlder(user)
+
+    await waitFor(() =>
+      expect(notesField()).toHaveValue('Notes for the older commit'),
+    )
+    expect(tagField()).toHaveValue('v1.0.1')
+    await waitFor(() => expect(releaseButton()).toBeEnabled())
+    await user.click(releaseButton())
+    await waitFor(() =>
+      expect(releases.cutRelease).toHaveBeenCalledWith(
+        'acme',
+        'p1',
+        expect.objectContaining({
+          committish: 'bbb2222',
+          release_notes_markdown: 'Notes for the older commit',
+          tag: 'v1.0.1',
+        }),
+      ),
+    )
+  })
+
+  it('keeps a tag and notes the user edited', async () => {
+    const user = userEvent.setup()
+    renderCard(DRIFT)
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    await user.clear(tagField())
+    await user.type(tagField(), 'v9.9.9')
+    await user.clear(notesField())
+    await user.type(notesField(), 'My own words')
+
+    await selectOlder(user)
+
+    // The hint line shows that the new draft did arrive.
+    await waitFor(() => expect(screen.getByText('v1.0.1')).toBeInTheDocument())
+    expect(tagField()).toHaveValue('v9.9.9')
+    expect(notesField()).toHaveValue('My own words')
+  })
+
+  it('keeps the editor open for notes the user cleared', async () => {
+    const user = userEvent.setup()
+    renderCard(DRIFT)
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    await user.clear(notesField())
+
+    vi.mocked(endpoints.draftReleaseNotes).mockReturnValue(
+      new Promise(() => {}),
+    )
+    await selectOlder(user)
+
+    await user.type(notesField(), 'My own words')
+    expect(notesField()).toHaveValue('My own words')
+  })
+
+  it('keeps a tag the user typed while the draft was loading', async () => {
+    const user = userEvent.setup()
+    let resolveTip!: (draft: DraftReleaseNotesResponse) => void
+    vi.mocked(endpoints.draftReleaseNotes).mockReturnValue(
+      new Promise((resolve) => {
+        resolveTip = resolve
+      }),
+    )
+    renderCard(DRIFT)
+    await user.clear(tagField())
+    await user.type(tagField(), 'v9.9.9')
+
+    await act(async () => resolveTip(TIP_DRAFT))
+
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    expect(tagField()).toHaveValue('v9.9.9')
+  })
+
+  it('ignores a slower reply for a commit no longer selected', async () => {
+    const user = userEvent.setup()
+    let resolveTip!: (draft: DraftReleaseNotesResponse) => void
+    vi.mocked(endpoints.draftReleaseNotes).mockImplementation(
+      (_org, _project, body) =>
+        body.head_sha === 'aaa1111'
+          ? new Promise((resolve) => {
+              resolveTip = resolve
+            })
+          : Promise.resolve(OLDER_DRAFT),
+    )
+    renderCard(DRIFT)
+    await waitFor(() =>
+      expect(endpoints.draftReleaseNotes).toHaveBeenCalledTimes(1),
+    )
+    await selectOlder(user)
+    await waitFor(() =>
+      expect(notesField()).toHaveValue('Notes for the older commit'),
+    )
+
+    await act(async () => resolveTip(TIP_DRAFT))
+
+    expect(notesField()).toHaveValue('Notes for the older commit')
+    expect(tagField()).toHaveValue('v1.0.1')
+  })
+
+  it('drops the old notes and holds the release while it drafts', async () => {
+    const user = userEvent.setup()
+    renderCard(DRIFT)
+    await waitFor(() => expect(releaseButton()).toBeEnabled())
+
+    vi.mocked(endpoints.draftReleaseNotes).mockReturnValue(
+      new Promise(() => {}),
+    )
+    await selectOlder(user)
+
+    expect(
+      screen.getByText(/Imbi Assistant is drafting release notes/),
+    ).toBeInTheDocument()
+    expect(tagField()).toHaveValue('v1.2.0')
+    expect(releaseButton()).toBeDisabled()
+  })
+
+  it('does not fall back to the old notes when the draft fails', async () => {
+    const user = userEvent.setup()
+    renderCard(DRIFT)
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+
+    vi.mocked(endpoints.draftReleaseNotes).mockRejectedValue(new Error('boom'))
+    await selectOlder(user)
+
+    await waitFor(() => expect(notesField()).toHaveValue(''))
+    expect(tagField()).toHaveValue('v1.2.0')
+  })
+
+  it('drafts for the tip again on reset', async () => {
+    const user = userEvent.setup()
+    renderCard(DRIFT)
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    await selectOlder(user)
+    await waitFor(() =>
+      expect(notesField()).toHaveValue('Notes for the older commit'),
+    )
+    await user.type(notesField(), ' plus an edit')
+
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    expect(tagField()).toHaveValue('v1.1.0')
   })
 })

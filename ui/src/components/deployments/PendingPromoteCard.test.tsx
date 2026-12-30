@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +6,7 @@ import * as endpoints from '@/api/endpoints'
 import { render } from '@/test/utils'
 import type {
   CurrentReleaseEnvironment,
+  DraftReleaseNotesResponse,
   Environment,
   RecentCommit,
 } from '@/types'
@@ -354,5 +355,175 @@ describe('PendingPromoteCard — tag formats and first promotes', () => {
     expect(actions.promote).toHaveBeenCalledWith(
       expect.objectContaining({ tag: '2026.09.17-0' }),
     )
+  })
+})
+
+describe('PendingPromoteCard — selecting another commit', () => {
+  const draftOf = (
+    version: string,
+    notes: string,
+  ): DraftReleaseNotesResponse => ({
+    bump: 'patch',
+    commits_considered: 1,
+    degraded: false,
+    notes_markdown: notes,
+    reasoning: 'a fix landed',
+    version,
+  })
+  const TIP_DRAFT = draftOf('0.2.0', 'Notes for the tip')
+  const OLDER_DRAFT = draftOf('0.1.14', 'Notes for the older commit')
+
+  const notesField = () => screen.getByLabelText('Release notes')
+  const tagField = () => screen.getByPlaceholderText('vX.Y.Z')
+  const selectOlder = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByText('feat: an earlier change'))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(endpoints.getTagFormats).mockResolvedValue([])
+    vi.mocked(endpoints.getCommitCheckStatus).mockResolvedValue({
+      ci_status: 'pass',
+      committish: TIP.short_sha,
+    })
+    vi.mocked(endpoints.draftReleaseNotes).mockImplementation(
+      async (_org, _project, body) =>
+        body.head_sha === TIP.sha ? TIP_DRAFT : OLDER_DRAFT,
+    )
+  })
+
+  it('drafts the tag and notes again for that commit', async () => {
+    const user = userEvent.setup()
+    const actions = renderCard()
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+
+    await selectOlder(user)
+
+    await waitFor(() =>
+      expect(notesField()).toHaveValue('Notes for the older commit'),
+    )
+    expect(tagField()).toHaveValue('0.1.14')
+    await waitFor(() => expect(promoteButton()).toBeEnabled())
+    await user.click(promoteButton())
+    expect(actions.promote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notes: 'Notes for the older commit',
+        sha: OLDER.sha,
+        tag: '0.1.14',
+      }),
+    )
+  })
+
+  it('keeps a tag and notes the user edited', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    await user.clear(tagField())
+    await user.type(tagField(), '9.9.9')
+    await user.clear(notesField())
+    await user.type(notesField(), 'My own words')
+
+    let resolveOlder!: (draft: DraftReleaseNotesResponse) => void
+    vi.mocked(endpoints.draftReleaseNotes).mockReturnValue(
+      new Promise((resolve) => {
+        resolveOlder = resolve
+      }),
+    )
+    await selectOlder(user)
+
+    // Still on screen, not behind the drafting placeholder.
+    expect(notesField()).toHaveValue('My own words')
+    resolveOlder(OLDER_DRAFT)
+    // The hint line shows that the new draft did arrive.
+    await waitFor(() => expect(screen.getByText('0.1.14')).toBeInTheDocument())
+    expect(tagField()).toHaveValue('9.9.9')
+    expect(notesField()).toHaveValue('My own words')
+  })
+
+  it('ignores a slower reply for a commit no longer selected', async () => {
+    const user = userEvent.setup()
+    let resolveTip!: (draft: DraftReleaseNotesResponse) => void
+    vi.mocked(endpoints.draftReleaseNotes).mockImplementation(
+      (_org, _project, body) =>
+        body.head_sha === TIP.sha
+          ? new Promise((resolve) => {
+              resolveTip = resolve
+            })
+          : Promise.resolve(OLDER_DRAFT),
+    )
+    renderCard()
+    await waitFor(() =>
+      expect(endpoints.draftReleaseNotes).toHaveBeenCalledTimes(1),
+    )
+    await selectOlder(user)
+    await waitFor(() =>
+      expect(notesField()).toHaveValue('Notes for the older commit'),
+    )
+
+    await act(async () => resolveTip(TIP_DRAFT))
+
+    expect(notesField()).toHaveValue('Notes for the older commit')
+    expect(tagField()).toHaveValue('0.1.14')
+  })
+
+  it('drops the old notes and holds the promote while it drafts', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    await waitFor(() => expect(promoteButton()).toBeEnabled())
+
+    vi.mocked(endpoints.draftReleaseNotes).mockReturnValue(
+      new Promise(() => {}),
+    )
+    await selectOlder(user)
+
+    expect(
+      screen.getByText(/Imbi Assistant is drafting release notes/),
+    ).toBeInTheDocument()
+    expect(tagField()).toHaveValue('')
+    expect(promoteButton()).toBeDisabled()
+  })
+
+  it('does not fall back to the old notes when the draft fails', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+
+    vi.mocked(endpoints.draftReleaseNotes).mockRejectedValue(new Error('boom'))
+    await selectOlder(user)
+
+    await waitFor(() => expect(notesField()).toHaveValue(''))
+    expect(tagField()).toHaveValue('')
+  })
+
+  it('does not bring back the old draft when the reset draft fails', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    await selectOlder(user)
+    await waitFor(() =>
+      expect(notesField()).toHaveValue('Notes for the older commit'),
+    )
+    await user.type(notesField(), ' plus an edit')
+
+    vi.mocked(endpoints.draftReleaseNotes).mockRejectedValue(new Error('boom'))
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+
+    await waitFor(() => expect(notesField()).toHaveValue(''))
+    expect(tagField()).toHaveValue('')
+  })
+
+  it('drafts for the tip again on reset', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    await selectOlder(user)
+    await waitFor(() =>
+      expect(notesField()).toHaveValue('Notes for the older commit'),
+    )
+    await user.type(notesField(), ' plus an edit')
+
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    expect(tagField()).toHaveValue('0.2.0')
   })
 })

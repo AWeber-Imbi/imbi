@@ -18,11 +18,7 @@ import { MarkdownEditor } from '@/components/ui/markdown-editor/MarkdownEditor'
 import { SkText } from '@/components/ui/skeleton'
 import { plural } from '@/lib/plural'
 import { isTagAllowed, tagFormatHint } from '@/lib/versionFormats'
-import type {
-  DraftReleaseNotesResponse,
-  ReleaseDrift,
-  SemverBump,
-} from '@/types'
+import type { DraftReleaseNotesResponse, ReleaseDrift } from '@/types'
 
 import { ReleaseCommitPicker } from './ReleaseCommitPicker'
 import {
@@ -78,10 +74,7 @@ export function ReleaseReadyCard({
   // What the AI draft actually proposed, once it has run. Drives the hint
   // line so it reflects the real draft rather than the server's keyword
   // heuristic (drift.suggested_*), which can disagree.
-  const [aiSuggestion, setAiSuggestion] = useState<null | {
-    bump: SemverBump
-    version: string
-  }>(null)
+  const [draft, setDraft] = useState<DraftReleaseNotesResponse | null>(null)
 
   // With a prior tag the draft diffs against it; for the first-ever
   // release the API drafts from the synced history up to the commit.
@@ -101,18 +94,24 @@ export function ReleaseReadyCard({
         regenerate,
       }),
   })
-  const seedFromDraft = (data: DraftReleaseNotesResponse) => {
-    setAiSuggestion({ bump: data.bump, version: data.version })
-    if (!tagDirty) setTag(data.version)
-    if (!notesDirty) setNotes(data.notes_markdown)
-  }
 
-  // Auto-draft once on mount when a diff against the prior tag exists.
+  // Auto-draft for each selected commit.
   useEffect(() => {
-    if (!canDraft || !selectedSha) return
-    draftMutation.mutate({ headSha: selectedSha }, { onSuccess: seedFromDraft })
+    if (!selectedSha) return
+    // Cleared first, so a failed draft cannot leave the old commit's notes.
+    setDraft(null)
+    if (!tagDirty) setTag(drift.suggested_tag)
+    if (!notesDirty) setNotes('')
+    // A newer ``mutate`` drops this callback, so a slow reply is ignored.
+    draftMutation.mutate({ headSha: selectedSha }, { onSuccess: setDraft })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [selectedSha])
+
+  useEffect(() => {
+    if (!draft) return
+    if (!tagDirty) setTag(draft.version)
+    if (!notesDirty) setNotes(draft.notes_markdown)
+  }, [draft, tagDirty, notesDirty])
 
   // ``inFlight`` is the one state this form cannot see for itself: the
   // mutation settles as soon as the build is dispatched, so ``isPending``
@@ -189,7 +188,7 @@ export function ReleaseReadyCard({
     setNotes('')
     setTagDirty(false)
     setNotesDirty(false)
-    setAiSuggestion(null)
+    setDraft(null)
     setCiAcknowledged(false)
     clearCutError()
   }
@@ -299,13 +298,13 @@ export function ReleaseReadyCard({
           {canDraft ? (
             <div className="flex items-center justify-between">
               <span className="text-tertiary text-xs">
-                {aiSuggestion
-                  ? `AI suggests a ${aiSuggestion.bump} bump → `
+                {draft
+                  ? `AI suggests a ${draft.bump} bump → `
                   : drift.suggested_bump
                     ? `Suggested ${drift.suggested_bump} bump → `
                     : ''}
                 <span className="font-mono">
-                  {aiSuggestion?.version ?? drift.suggested_tag}
+                  {draft?.version ?? drift.suggested_tag}
                 </span>
               </span>
               <Button
@@ -316,10 +315,7 @@ export function ReleaseReadyCard({
                     { headSha: selectedSha, regenerate: true },
                     {
                       onSuccess: (data) => {
-                        setAiSuggestion({
-                          bump: data.bump,
-                          version: data.version,
-                        })
+                        setDraft(data)
                         setTagDirty(false)
                         setNotesDirty(false)
                         setTag(data.version)
@@ -341,7 +337,7 @@ export function ReleaseReadyCard({
               </Button>
             </div>
           ) : null}
-          {isDrafting && !notes ? (
+          {isDrafting && !notes && !notesDirty ? (
             <DraftingNotes />
           ) : (
             <MarkdownEditor
