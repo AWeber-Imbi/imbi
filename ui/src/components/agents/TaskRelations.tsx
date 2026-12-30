@@ -26,6 +26,7 @@ import {
   setTicketParent,
   setTicketProject,
 } from '@/api/endpoints'
+import { PullRequestStateBadge } from '@/components/PullRequestStateBadge'
 import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -46,6 +47,7 @@ import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn, sanitizeHttpUrl } from '@/lib/utils'
 import type {
+  ListedTicketLink,
   Ticket,
   TicketLink,
   TicketProject,
@@ -176,7 +178,7 @@ export function TicketLinksTab({
     removeLink.error,
   ].filter((e) => e !== null)
   const loaded = projects.data && relations.data && links.data
-  const linkRow = (l: TicketLink) => (
+  const linkRow = (l: ListedTicketLink) => (
     <UrlRow
       key={l.url}
       link={l}
@@ -996,7 +998,7 @@ function UrlRow({
   orgSlug,
   pending,
 }: {
-  link: TicketLink
+  link: ListedTicketLink
   onRemove?: () => void
   orgSlug: string
   pending: boolean
@@ -1015,6 +1017,7 @@ function UrlRow({
   return (
     <LinkRow
       added={<AddedBy at={l.added_at} by={l.added_by} kind={l.added_by_kind} />}
+      badges={l.state && <PullRequestStateBadge state={l.state} />}
       icon={<LinkIcon className={look.className} icon={look.icon} />}
       name={name}
       onRemove={onRemove}

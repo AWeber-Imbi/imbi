@@ -9391,8 +9391,8 @@ export interface paths {
         };
         /**
          * List Ticket Links
-         * @description List the links of a ticket, oldest first: pull requests and
-         *     reference URLs.
+         * @description List the links of a ticket, oldest first: pull requests, each with
+         *     its state, and reference URLs.
          */
         get: operations["list_ticket_links_api_organizations__org_slug__tickets__short_id__links_get"];
         put?: never;
@@ -23716,6 +23716,31 @@ export interface components {
              * @default 0
              */
             missing_score: number;
+        };
+        /** ListedTicketLink */
+        ListedTicketLink: {
+            /** Url */
+            url: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pull_request" | "reference";
+            /** Added By Kind */
+            added_by_kind: string;
+            /** Added By */
+            added_by: string;
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Via */
+            via?: string | null;
+            /** State */
+            state?: ("open" | "draft" | "merged" | "closed") | null;
         };
         /**
          * LocalAuthRead
@@ -50724,7 +50749,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TicketLink"][];
+                    "application/json": components["schemas"]["ListedTicketLink"][];
                 };
             };
             /** @description Validation Error */

@@ -2070,6 +2070,11 @@ DELETE /organizations/{org}/tickets/{id}/links?url=https://...
 A new link writes `link.added`, and a removal writes `link.removed`. A
 repeat of a URL that the ticket has returns `200` and changes nothing.
 
+The list gives each pull request its `state`: `open`, `draft`, `merged`, or
+`closed`. The ticket page shows it as a badge. The state comes from the last
+sync of the pull request. It is `null`, with no badge, when no project of the
+organization synced the pull request.
+
 A ticket also lists the links of its descendants: a child ticket works
 for its parent, so a pull request that an agent opens on a child is the
 parent's too. Each URL is listed once, from the closest ticket that has
