@@ -3425,6 +3425,47 @@ class TicketStore:
                 await _apply_control(write, 'pause', actor, short_id)
         return write.task, True
 
+    @_retry_deadlock
+    async def ask_holder(
+        self, organization_id: str, short_id: str, question: str, actor: Actor
+    ) -> bool:
+        """Comment a question of the PM agent, and give it as a note to
+        the person who holds the ticket. Nothing else changes: an open
+        request stays open. Return ``False`` and write nothing when the
+        last comment that is not from an agent is by ``actor``: nobody
+        answered it.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+            WrongAssigneeKind: An agent holds the ticket. It would read
+                the question as an instruction.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            task = write.task
+            if task['assignee_kind'] == 'agent':
+                raise WrongAssigneeKind(short_id)
+            last = await _fetch_one(
+                write.conn,
+                'SELECT actor_id FROM tickets.events WHERE ticket_id = %s'
+                " AND type = 'turn'"
+                " AND actor_kind NOT IN ('agent', 'subagent')"
+                ' ORDER BY seq DESC LIMIT 1',
+                (task['id'],),
+            )
+            if last and last['actor_id'] == actor.id:
+                return False
+            await write.event('turn', {'body': question}, actor)
+            if task['assignee']:
+                holder = _assignee_of(task)
+                await write.event(
+                    'handed_off',
+                    {'from': holder, 'to': holder, 'note': question},
+                    actor,
+                )
+        return True
+
     async def set_owner(
         self,
         organization_id: str,

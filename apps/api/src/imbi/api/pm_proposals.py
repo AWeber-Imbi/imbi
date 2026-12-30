@@ -432,7 +432,7 @@ async def _waiting(
     """The kind and the ticket of each move and question that waits for a
     person to decide."""
     cursor = await conn.execute(
-        "SELECT a->'action'->>'action', upper(a->'action'->>'ticket')"
+        "SELECT a->'action'->>'action', a->'action'->>'ticket'"
         ' FROM tickets.initiative_proposals AS p'
         ' CROSS JOIN LATERAL jsonb_array_elements(p.actions) AS a'
         " WHERE p.initiative_id = %s AND p.status = 'pending'"
@@ -440,15 +440,20 @@ async def _waiting(
         " AND a->'action'->>'action' IN ('move_ticket', 'ask_person')",
         (initiative_id,),
     )
-    return {(kind, ticket) for kind, ticket in await cursor.fetchall()}
+    # The stored action has the id as the model wrote it.
+    return {
+        (kind, _short_id(ticket)) for kind, ticket in await cursor.fetchall()
+    }
 
 
 def _repeat(new: Action, waiting: set[tuple[str, str]]) -> str | None:
-    if (
-        isinstance(new, TicketMove | PersonQuestion)
-        and (new.action, new.ticket) in waiting
-    ):
-        return f'The same action for {new.ticket} already waits for a person'
+    """Why Imbi refuses a move or a question that ``waiting`` has, also
+    from an earlier action of the same proposal. Else add it."""
+    if not isinstance(new, TicketMove | PersonQuestion):
+        return None
+    if (key := (new.action, new.ticket)) in waiting:
+        return f'The same action for {new.ticket} already waits'
+    waiting.add(key)
     return None
 
 
@@ -708,8 +713,8 @@ async def record(
             for reason in [
                 why
                 if new is None or initiative is None
-                else _repeat(new, waiting)
-                or _refusal(new, initiative, named, others, off)
+                else _refusal(new, initiative, named, others, off)
+                or _repeat(new, waiting)
             ]
         ]
         # The key of a ticket has the cycle of its proposal, so a retry
@@ -1229,7 +1234,7 @@ async def _on_ticket(
         elif isinstance(action, TicketMove):
             await _move(store, task, action, actor, changes)
         elif isinstance(action, PersonQuestion):
-            await _ask(db, store, task, action, actor, changes)
+            await _ask(store, task, action, actor, changes)
         elif isinstance(action, RequestAnswer) and action.to_person:
             if not await agent_requests.to_person(
                 db,
@@ -1306,7 +1311,6 @@ async def _close(
 
 
 async def _ask(
-    db: graph.Graph,
     store: tickets.TicketStore,
     task: Row,
     action: PersonQuestion,
@@ -1316,32 +1320,19 @@ async def _ask(
     """Comment the question on ``task``, and tell the person who holds it.
 
     Raises:
-        _Failed: Nobody answered the last question of the PM agent.
+        _Failed: Nobody answered the last question of the PM agent, or an
+            agent holds the ticket now.
 
     """
-    async with db.pool.connection() as conn:
-        cursor = await conn.execute(
-            'SELECT actor_id FROM tickets.events WHERE ticket_id = %s'
-            " AND type = 'turn' AND actor_kind NOT IN ('agent', 'subagent')"
-            ' ORDER BY seq DESC LIMIT 1',
-            (task['id'],),
+    try:
+        asked = await store.ask_holder(
+            task['organization_id'], action.ticket, action.question, actor
         )
-        last = await cursor.fetchone()
-    if last and last[0] == actor.id:
+    except tickets.WrongAssigneeKind as e:
+        raise _Failed(f'An agent holds the ticket {action.ticket}') from e
+    if not asked:
         raise _Failed('The last question on the ticket has no answer yet')
-    org_id = task['organization_id']
-    await store.reply(org_id, action.ticket, action.question, actor)
     changes['question'] = {'from': None, 'to': action.question}
-    if holder := task['assignee']:
-        with contextlib.suppress(tickets.TaskChanged):
-            # Somebody else has the ticket now: the comment is there.
-            await store.hand_off(
-                org_id,
-                action.ticket,
-                tickets.HandOff('person', holder, note=action.question),
-                actor,
-                check=lambda row: row['assignee'] == holder,
-            )
 
 
 async def _move(

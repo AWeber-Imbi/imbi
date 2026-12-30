@@ -9,7 +9,7 @@ import uuid
 from unittest import mock
 
 from apps.api.tests.endpoints import test_pm_ticket_changes
-from imbi.api import tickets
+from imbi.api import pm_claims, tickets
 from imbi.api.auth import permissions
 from imbi.api.tickets import stages, store, wakes
 
@@ -289,6 +289,10 @@ class FactTests(PMMoveTestCase):
         await self.move(short_id, 'testing', 'implementing')
         await self.comment(short_id, 'Also the cancel button.')
         (proposal,) = await self.proposals()
+        # Newer proposals than a wake shows.
+        limit = mock.patch.object(pm_claims, 'MAX_PROPOSALS', 0)
+        limit.start()
+        self.addCleanup(limit.stop)
         response = await self.decide(proposal, 'accept')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(await self.stage(short_id), 'implementing')
@@ -351,6 +355,67 @@ class AskTests(PMMoveTestCase):
         await self.comment(short_id, 'Save.')
         action = await self.ask(short_id)
         self.assertEqual(action['state'], 'applied', action)
+
+    async def test_a_question_keeps_an_open_request(self) -> None:
+        short_id = await self.person_ticket()
+        await self.move(short_id, 'implementing', 'testing')
+        _, request, _ = await self.store.open_request(
+            self.org,
+            short_id,
+            store.NewRequest(
+                kind='feedback',
+                title='Which index?',
+                why=None,
+                options=None,
+                artifacts=None,
+                artifact_digests=None,
+                expires_at=None,
+                session_id=None,
+            ),
+            store.IMBI,
+        )
+        action = await self.ask(short_id)
+        self.assertEqual(action['state'], 'applied', action)
+        self.assertEqual(await self.column(short_id, 'status'), 'blocked')
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT status FROM tickets.requests WHERE id = %s',
+                (request['id'],),
+            )
+            self.assertEqual(await cursor.fetchone(), ('open',))
+
+    async def test_an_agent_that_took_the_ticket_gets_no_question(
+        self,
+    ) -> None:
+        await self.process([])
+        short_id = (await self.ticket(initiative='LEADS'))['short_id']
+        with self.assertRaises(tickets.WrongAssigneeKind):
+            await self.store.ask_holder(
+                self.org, short_id, 'Which?', store.IMBI
+            )
+        events = await self.get(f'{short_id}/events')
+        self.assertNotIn('turn', [e['type'] for e in events])
+
+    async def test_one_proposal_has_no_repeats(self) -> None:
+        await self.turn(propose_only=True)
+        short_id = await self.person_ticket()
+        move = {
+            'action': 'move_ticket',
+            'from_stage': 'implementing',
+            'stage': 'review',
+            'reason': 'Done.',
+        }
+        proposal = await self.propose(
+            {**move, 'ticket': f' {short_id.lower()} '},
+            {**move, 'ticket': short_id},
+        )
+        self.assertEqual(
+            [a['state'] for a in proposal['actions']], ['pending', 'refused']
+        )
+        # The stored id has the spaces of the model.
+        action = await self.move(short_id, 'implementing', 'review')
+        self.assertEqual(action['state'], 'refused', action)
+        self.assertIn('already waits', action['reason'])
 
     async def test_not_while_an_agent_holds_it(self) -> None:
         await self.process([])

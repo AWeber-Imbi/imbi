@@ -130,6 +130,14 @@ _SIGNALS: typing.LiteralString = (
     " AND e.payload->'from'->>%(field)s"
     " IS DISTINCT FROM e.payload->'to'->>%(field)s ORDER BY e.seq)"
     ' AS moves,'
+    " ARRAY(SELECT jsonb_build_object('at', p.created_at,"
+    " 'by', p.proposed_by) FROM tickets.initiative_proposals AS p"
+    ' WHERE p.organization_id = t.organization_id'
+    ' AND p.initiative_id = %(initiative)s'
+    " AND p.actions @> jsonb_build_array(jsonb_build_object('state',"
+    " 'applied', 'ticket', t.short_id, 'action',"
+    " jsonb_build_object('action', 'move_ticket')))"
+    ' ORDER BY p.created_at DESC) AS proposed,'
     " ARRAY(SELECT jsonb_build_object('by', c.actor_id, 'at', c.at,"
     " 'body', left(c.payload->>'body', %(text)s)) FROM (SELECT e.*"
     ' FROM tickets.events AS e WHERE e.ticket_id = t.id'
@@ -340,7 +348,7 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
         )
         proposals = await cursor.fetchall()
         await _add_signals(
-            cursor, org_id, open_tickets, wake['stages'], proposals
+            cursor, org_id, initiative_id, open_tickets, wake['stages']
         )
         await cursor.execute(_BLOCKS_MOST, (org_id, initiative_id))
         blocks_most = await cursor.fetchone()
@@ -432,11 +440,12 @@ def _proposal(proposal: Row) -> Row:
 
 
 def _sent_back(
-    short_id: str, moves: list[Row], table: list[Row], proposals: list[Row]
+    moves: list[Row], table: list[Row], proposed: list[Row]
 ) -> datetime.datetime | None:
     """When the ticket last went back to an earlier stage. For a move of
-    the PM agent, the time of its proposal: it did not see a comment that
-    came while the proposal waited for a person."""
+    the PM agent, the time of its proposal (``proposed``, newest first):
+    it did not see a comment that came while the proposal waited for a
+    person."""
     back = next(
         (
             m
@@ -450,29 +459,20 @@ def _sent_back(
     if back is None:
         return None
     at = datetime.datetime.fromisoformat(back['at'])
-    return next(
-        (
-            p['created_at']
-            for p in proposals
-            if p['proposed_by'] == back['by']
-            and p['created_at'] <= at
-            and any(
-                item['state'] == 'applied'
-                and item['action'].get('action') == 'move_ticket'
-                and item['ticket'] == short_id
-                for item in p['actions']
-            )
-        ),
-        at,
+    times = (
+        datetime.datetime.fromisoformat(p['at'])
+        for p in proposed
+        if p['by'] == back['by']
     )
+    return next((time for time in times if time <= at), at)
 
 
 async def _add_signals(
     cursor: psycopg.AsyncCursor[Row],
     org_id: str,
+    initiative_id: uuid.UUID,
     open_tickets: list[Row],
     table: list[Row],
-    proposals: list[Row],
 ) -> None:
     """Add when it last went back (``sent_back_at``), the ``comments``,
     the ``checks``, and the open prerequisites (``requires``) to each
@@ -482,6 +482,7 @@ async def _add_signals(
         {
             'org': org_id,
             'tickets': [row['short_id'] for row in open_tickets],
+            'initiative': initiative_id,
             'field': stages.FIELD,
             'text': MAX_COMMENT_TEXT,
             'comments': MAX_COMMENTS,
@@ -493,10 +494,8 @@ async def _add_signals(
     for row in open_tickets:
         signals = found.get(row['short_id'], {})
         moves = signals.pop('moves', [])
-        row.update(
-            signals,
-            sent_back_at=_sent_back(row['short_id'], moves, table, proposals),
-        )
+        proposed = signals.pop('proposed', [])
+        row.update(signals, sent_back_at=_sent_back(moves, table, proposed))
 
 
 async def _stages(db: graph.Graph, org_id: str, wake: Row) -> list[Row]:
