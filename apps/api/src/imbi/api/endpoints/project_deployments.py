@@ -78,7 +78,6 @@ from imbi.api.workflows import release_trigger, run_store, shipped
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import (
     blueprints,
-    cache,
     clickhouse,
     graph,
     iggy,
@@ -6210,7 +6209,10 @@ _IMBI_TICKET_LINKS = '@@IMBI_TICKET_LINKS@@'
 #: Longer than a range usually waits for its release. A changed range has
 #: another key, so this only removes drafts that nobody reads any more.
 _DRAFT_TTL_SECONDS = 30 * 24 * 60 * 60
-_DRAFT_LOCKS: cache.KeyedLock[str] = cache.KeyedLock()
+#: The drafts that Claude is writing now, by key.
+_DRAFTS_IN_FLIGHT: dict[
+    str, asyncio.Task[llm.CompletionResult[DraftReleaseNotes]]
+] = {}
 
 
 @functools.cache
@@ -6747,6 +6749,27 @@ async def _save_draft(
         LOGGER.debug('release-notes draft write failed', exc_info=True)
 
 
+async def _join_draft(
+    key: str,
+    draft: collections.abc.Callable[
+        [],
+        collections.abc.Coroutine[
+            typing.Any, typing.Any, llm.CompletionResult[DraftReleaseNotes]
+        ],
+    ],
+) -> llm.CompletionResult[DraftReleaseNotes]:
+    """The result of the ``draft`` call in flight for ``key``, or of a
+    new one. Everyone who waits gets the same result, degraded or not, so
+    a slow failure delays each of them once."""
+    task = _DRAFTS_IN_FLIGHT.get(key)
+    if task is None:
+        task = asyncio.create_task(draft())
+        _DRAFTS_IN_FLIGHT[key] = task
+        task.add_done_callback(lambda _: _DRAFTS_IN_FLIGHT.pop(key, None))
+    # A request that goes away must not cancel the call for the others.
+    return await asyncio.shield(task)
+
+
 @project_deployments_router.get('/tag-formats')
 async def get_tag_formats(
     org_slug: str,
@@ -6866,27 +6889,27 @@ async def draft_release_notes(
     key = _draft_key(
         project_id, anthropic.default_model, system, prompt, today
     )
-    degraded_reason: llm.DegradedReason | None = None
-    degraded = False
-    # Two people who open the page together share one call to Claude.
-    async with _DRAFT_LOCKS(key):
-        notes = (
-            None if body.regenerate else await _saved_draft(valkey_client, key)
+
+    async def draft() -> llm.CompletionResult[DraftReleaseNotes]:
+        completion = await anthropic.complete_json(
+            prompt,
+            schema=DraftReleaseNotes,
+            fallback=fallback,
+            system=system,
+            cache_system_prompt=True,
+            subject=auth.principal_name,
         )
-        if notes is None:
-            completion = await anthropic.complete_json(
-                prompt,
-                schema=DraftReleaseNotes,
-                fallback=fallback,
-                system=system,
-                cache_system_prompt=True,
-                subject=auth.principal_name,
-            )
-            notes = completion.data
-            degraded = completion.degraded
-            degraded_reason = completion.degraded_reason
-            if not degraded:
-                await _save_draft(valkey_client, key, notes)
+        if not completion.degraded:
+            await _save_draft(valkey_client, key, completion.data)
+        return completion
+
+    saved = None if body.regenerate else await _saved_draft(valkey_client, key)
+    completion = (
+        llm.CompletionResult(data=saved)
+        if saved
+        else await _join_draft(key, draft)
+    )
+    notes = completion.data
     # Below 1.0.0 a breaking change is a minor bump; label it as one.
     if notes.bump == 'major' and _is_pre_one(body.last_tag):
         notes = notes.model_copy(update={'bump': 'minor'})
@@ -6922,8 +6945,8 @@ async def draft_release_notes(
         version=notes.version,
         reasoning=notes.reasoning,
         notes_markdown=notes.notes_markdown,
-        degraded=degraded,
-        degraded_reason=degraded_reason,
+        degraded=completion.degraded,
+        degraded_reason=completion.degraded_reason,
         commits_considered=len(commits),
     )
 

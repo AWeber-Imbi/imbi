@@ -2778,13 +2778,8 @@ class SavedReleaseNotesDraftTestCase(ProjectDeploymentsTestCase):
                 self.assertEqual(self._draft()['notes_markdown'], '## Foo')
 
     def test_draft_at_the_same_time_share_a_call(self) -> None:
-        result = self.mock_anthropic.complete_json.return_value
-
-        async def slow(*_args: object, **_kwargs: object) -> typing.Any:
-            await asyncio.sleep(0.05)
-            return result
-
-        self.mock_anthropic.complete_json.side_effect = slow
+        """Also when the result is degraded, so nobody waits in line."""
+        data = self.mock_anthropic.complete_json.return_value.data
 
         async def both() -> list[httpx.Response]:
             async with httpx.AsyncClient(
@@ -2796,16 +2791,35 @@ class SavedReleaseNotesDraftTestCase(ProjectDeploymentsTestCase):
                         client.post(
                             '/organizations/myorg/projects/proj1/'
                             'deployments/draft-release-notes',
-                            json={'base_sha': 'aaa', 'head_sha': 'bbb'},
+                            json={
+                                'base_sha': 'aaa',
+                                'head_sha': 'bbb',
+                                'regenerate': regenerate,
+                            },
                         )
-                        for _ in range(2)
+                        for regenerate in (False, True, False)
                     )
                 )
 
-        first, second = asyncio.run(both())
-        self.assertEqual(first.status_code, 200, first.text)
-        self.assertEqual(second.json(), first.json())
-        self.mock_anthropic.complete_json.assert_awaited_once()
+        for degraded in (True, False):
+
+            async def slow(
+                *_args: object, degraded: bool = degraded, **_kwargs: object
+            ) -> CompletionResult[DraftReleaseNotes]:
+                await asyncio.sleep(0.05)
+                return CompletionResult(data=data, degraded=degraded)
+
+            self.mock_anthropic.complete_json = mock.AsyncMock(
+                side_effect=slow
+            )
+            with self.subTest(degraded=degraded):
+                responses = asyncio.run(both())
+                self.assertEqual(
+                    [(r.status_code, r.json()['degraded']) for r in responses],
+                    [(200, degraded)] * 3,
+                )
+                self.mock_anthropic.complete_json.assert_awaited_once()
+                self.assertEqual(project_deployments._DRAFTS_IN_FLIGHT, {})
 
 
 class ResyncEndpointTestCase(ProjectDeploymentsTestCase):
