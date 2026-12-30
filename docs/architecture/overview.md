@@ -171,8 +171,9 @@ organization; imbi-api serves it under its API prefix at
 ### Valkey
 
 A Redis-compatible store. Only imbi-api uses it: for the work queues of
-the background workers, the identity refresh sweeper, and document read
-sessions. Set `VALKEY_URL`. The default is `valkey://localhost:6379/0`.
+the background workers, the identity refresh sweeper, document read
+sessions, and AI drafts of release notes. Set `VALKEY_URL`. The default is
+`valkey://localhost:6379/0`.
 
 ### SMTP
 

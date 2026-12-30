@@ -13,6 +13,7 @@ import asyncio
 import collections.abc
 import datetime
 import functools
+import hashlib
 import importlib.resources
 import json
 import logging
@@ -24,6 +25,7 @@ import fastapi
 import httpx
 import nanoid
 import pydantic
+from valkey import asyncio as valkey
 
 from imbi.api import (
     blueprint_values,
@@ -76,6 +78,7 @@ from imbi.api.workflows import release_trigger, run_store, shipped
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import (
     blueprints,
+    cache,
     clickhouse,
     graph,
     iggy,
@@ -229,6 +232,8 @@ class DraftReleaseNotesRequest(pydantic.BaseModel):
     base_sha: str
     head_sha: str
     last_tag: str | None = None
+    #: Draft again and replace the saved draft, instead of returning it.
+    regenerate: bool = False
 
 
 SemverBump = typing.Literal['major', 'minor', 'patch']
@@ -6202,6 +6207,11 @@ _SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$')
 
 _IMBI_TICKET_LINKS = '@@IMBI_TICKET_LINKS@@'
 
+#: Longer than a range usually waits for its release. A changed range has
+#: another key, so this only removes drafts that nobody reads any more.
+_DRAFT_TTL_SECONDS = 30 * 24 * 60 * 60
+_DRAFT_LOCKS: cache.KeyedLock[str] = cache.KeyedLock()
+
 
 @functools.cache
 def _release_notes_template() -> str:
@@ -6691,6 +6701,52 @@ async def _commits_through(project_id: str, head_sha: str) -> list[Commit]:
     ]
 
 
+def _draft_key(
+    project_id: str,
+    model: str,
+    system: str,
+    prompt: str,
+    today: datetime.date,
+) -> str:
+    """The Valkey key of the draft that these inputs give.
+
+    The prompt holds every input of the draft (commits, tag formats,
+    dependency changes), so a change to any of them gives another key.
+    The date is left out, or each draft would expire at midnight; for a
+    calendar version the suggested version in the prompt carries it.
+    """
+    undated = prompt.replace(f'Today: {today.isoformat()}\n', '', 1)
+    raw = json.dumps([model, system, undated])
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    return f'imbi:release-notes-draft:{project_id}:{digest}'
+
+
+async def _saved_draft(
+    client: valkey.Valkey | None, key: str
+) -> DraftReleaseNotes | None:
+    """The saved draft, or ``None`` when there is none to use."""
+    if client is None:
+        return None
+    try:
+        raw = await client.get(key)
+        return DraftReleaseNotes.model_validate_json(raw) if raw else None
+    except Exception:  # noqa: BLE001
+        LOGGER.debug('release-notes draft read failed', exc_info=True)
+        return None
+
+
+async def _save_draft(
+    client: valkey.Valkey | None, key: str, draft: DraftReleaseNotes
+) -> None:
+    """Save a draft for the next caller. Best-effort; never raises."""
+    if client is None:
+        return
+    try:
+        await client.set(key, draft.model_dump_json(), ex=_DRAFT_TTL_SECONDS)
+    except Exception:  # noqa: BLE001
+        LOGGER.debug('release-notes draft write failed', exc_info=True)
+
+
 @project_deployments_router.get('/tag-formats')
 async def get_tag_formats(
     org_slug: str,
@@ -6730,6 +6786,7 @@ async def draft_release_notes(
         ),
     ],
     anthropic: InjectAnthropicClient,
+    valkey_client: OptionalValkeyClient,
     today: _local_time.LocalToday,
     source: str | None = None,
 ) -> DraftReleaseNotesResponse:
@@ -6743,6 +6800,11 @@ async def draft_release_notes(
     response can't be parsed, or schema validation fails.  A base or
     head the source host does not have is a 422 (see
     :func:`_compare_refs`).
+
+    The draft is saved for everyone who can draft for the project. The
+    same commits, tag formats and dependency changes return the saved
+    draft without a call to Claude, until ``regenerate`` replaces it.  A
+    degraded draft is not saved.
     """
     await _require_delivery_enabled(db, project_id)
     resolved, ctx, credentials = await _resolve_and_context(
@@ -6786,28 +6848,45 @@ async def draft_release_notes(
     )
     if tickets:
         tickets = await shipped.only_tickets(db.pool, ctx.org_id, tickets)
-    completion = await anthropic.complete_json(
-        _build_release_notes_prompt(
-            ctx.project_slug,
-            body.last_tag,
-            body.base_sha,
-            body.head_sha,
-            commits,
-            tag_formats,
-            fallback.version,
-            await _dependency_changes(
-                db, project_id, body.last_tag, body.head_sha
-            ),
-            ticket_keys=tickets,
-            today=today,
+    prompt = _build_release_notes_prompt(
+        ctx.project_slug,
+        body.last_tag,
+        body.base_sha,
+        body.head_sha,
+        commits,
+        tag_formats,
+        fallback.version,
+        await _dependency_changes(
+            db, project_id, body.last_tag, body.head_sha
         ),
-        schema=DraftReleaseNotes,
-        fallback=fallback,
-        system=_release_notes_system(org_slug),
-        cache_system_prompt=True,
-        subject=auth.principal_name,
+        ticket_keys=tickets,
+        today=today,
     )
-    notes = completion.data
+    system = _release_notes_system(org_slug)
+    key = _draft_key(
+        project_id, anthropic.default_model, system, prompt, today
+    )
+    degraded_reason: llm.DegradedReason | None = None
+    degraded = False
+    # Two people who open the page together share one call to Claude.
+    async with _DRAFT_LOCKS(key):
+        notes = (
+            None if body.regenerate else await _saved_draft(valkey_client, key)
+        )
+        if notes is None:
+            completion = await anthropic.complete_json(
+                prompt,
+                schema=DraftReleaseNotes,
+                fallback=fallback,
+                system=system,
+                cache_system_prompt=True,
+                subject=auth.principal_name,
+            )
+            notes = completion.data
+            degraded = completion.degraded
+            degraded_reason = completion.degraded_reason
+            if not degraded:
+                await _save_draft(valkey_client, key, notes)
     # Below 1.0.0 a breaking change is a minor bump; label it as one.
     if notes.bump == 'major' and _is_pre_one(body.last_tag):
         notes = notes.model_copy(update={'bump': 'minor'})
@@ -6843,8 +6922,8 @@ async def draft_release_notes(
         version=notes.version,
         reasoning=notes.reasoning,
         notes_markdown=notes.notes_markdown,
-        degraded=completion.degraded,
-        degraded_reason=completion.degraded_reason,
+        degraded=degraded,
+        degraded_reason=degraded_reason,
         commits_considered=len(commits),
     )
 

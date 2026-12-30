@@ -190,10 +190,16 @@ that does not match.
 
 ### Release notes
 
-You write the release notes in a Markdown editor. Click **Regenerate with
-AI** to let the Imbi Assistant draft them from the commits. When the AI is
-not available, Imbi groups the commits by their conventional-commit prefix
-and shows **(AI unavailable)**.
+You write the release notes in a Markdown editor. The Imbi Assistant drafts
+them from the commits when you open the card. When the AI is not available,
+Imbi groups the commits by their conventional-commit prefix and shows **(AI
+unavailable)**.
+
+Imbi saves the draft for 30 days, and everyone who opens the card for the
+same commits gets the same draft. Imbi drafts again when the commits, the tag
+formats, or the dependency changes are different. Click **Regenerate with
+AI** to draft again now and replace the saved draft for everyone. Your own
+edits are not saved.
 
 For a release that Imbi did not cut (for example, one that came from a
 webhook or a sync), the GitHub plugin reads the notes from the GitHub

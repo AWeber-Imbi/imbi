@@ -228,6 +228,40 @@ describe('PendingPromoteCard — tag formats and first promotes', () => {
     })
   })
 
+  it('replaces the saved draft only when the user regenerates', async () => {
+    vi.mocked(endpoints.draftReleaseNotes).mockResolvedValue({
+      bump: 'patch',
+      commits_considered: 2,
+      degraded: false,
+      notes_markdown: '## Notes',
+      reasoning: 'a fix landed',
+      version: '0.1.14',
+    })
+    const user = userEvent.setup()
+    renderCard()
+    await screen.findByDisplayValue('0.1.14')
+    const request = {
+      base_sha: '0.1.13',
+      head_sha: TIP.sha,
+      last_tag: '0.1.13',
+    }
+    expect(endpoints.draftReleaseNotes).toHaveBeenCalledTimes(1)
+    expect(endpoints.draftReleaseNotes).toHaveBeenLastCalledWith(
+      'acme',
+      'p1',
+      request,
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: /regenerate with ai/i }),
+    )
+    expect(endpoints.draftReleaseNotes).toHaveBeenCalledTimes(2)
+    expect(endpoints.draftReleaseNotes).toHaveBeenLastCalledWith('acme', 'p1', {
+      ...request,
+      regenerate: true,
+    })
+  })
+
   const runningTag = (tag: string, tagSynced: boolean): PipelineStage => ({
     ...STAGE,
     current: {

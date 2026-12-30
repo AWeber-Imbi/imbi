@@ -86,11 +86,18 @@ export function PendingPromoteCard({
   const [draft, setDraft] = useState<DraftReleaseNotesResponse | null>(null)
 
   const draftMutation = useMutation({
-    mutationFn: ({ headSha }: { headSha: string }) =>
+    mutationFn: ({
+      headSha,
+      regenerate,
+    }: {
+      headSha: string
+      regenerate?: boolean
+    }) =>
       draftReleaseNotes(orgSlug, projectId, {
         base_sha: bumpFrom ?? '',
         head_sha: headSha,
         last_tag: bumpFrom,
+        regenerate,
       }),
   })
 
@@ -311,7 +318,7 @@ export function PendingPromoteCard({
               onClick={() => {
                 if (!hasDiff) return
                 draftMutation.mutate(
-                  { headSha: selectedSha as string },
+                  { headSha: selectedSha as string, regenerate: true },
                   {
                     onSuccess: (data) => {
                       setDraft(data)

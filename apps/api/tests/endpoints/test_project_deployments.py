@@ -16,9 +16,14 @@ import psycopg
 from fastapi import testclient
 
 from apps.api.tests import support
-from imbi.api import models
+from imbi.api import models, scoring
 from imbi.api.auth import organizations, password, permissions
-from imbi.api.endpoints import _helpers, project_deployments, releases
+from imbi.api.endpoints import (
+    _helpers,
+    _local_time,
+    project_deployments,
+    releases,
+)
 from imbi.api.endpoints.project_deployments import (
     DraftReleaseNotes,
     _EnvFlags,
@@ -317,6 +322,22 @@ _MODULE = 'imbi.api.endpoints.project_deployments'
 _UPDATE_LINK = 'imbi.api.endpoints._helpers.update_project_link'
 
 
+class _FakeValkey:
+    """The Valkey calls that the release-notes drafts make."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+        self.ttls: set[int] = set()
+
+    async def get(self, key: str) -> bytes | None:
+        value = self.data.get(key)
+        return None if value is None else value.encode()
+
+    async def set(self, key: str, value: str, ex: int) -> None:
+        self.data[key] = value
+        self.ttls.add(ex)
+
+
 class ProjectDeploymentsTestCase(support.SharedAppTestCase):
     def setUp(self) -> None:
         # The release-period and stage gates have their own graph tests;
@@ -381,8 +402,14 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
                 degraded=False,
             )
         )
+        self.mock_anthropic.default_model = 'claude-test'
         self.test_app.dependency_overrides[_get_anthropic_client] = lambda: (
             self.mock_anthropic
+        )
+        # A saved draft must not reach another test.
+        self.valkey = _FakeValkey()
+        self.test_app.dependency_overrides[scoring._inject_optional_client] = (
+            lambda: self.valkey
         )
 
         self.mocks = {
@@ -2646,13 +2673,146 @@ class ResyncActiveStateReconcileTestCase(ResyncActiveStateShadowTestCase):
         self.assertNotIn('999', appended)
 
 
+class SavedReleaseNotesDraftTestCase(ProjectDeploymentsTestCase):
+    """One draft serves everyone until an input of it changes."""
+
+    def _draft(self, **body: typing.Any) -> dict[str, typing.Any]:
+        with testclient.TestClient(self.test_app) as client:
+            response = client.post(
+                '/organizations/myorg/projects/proj1/deployments/'
+                'draft-release-notes',
+                json={
+                    'base_sha': 'aaa',
+                    'head_sha': 'bbb',
+                    'last_tag': 'v1.0.0',
+                    **body,
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def _next_draft(self, notes: str, version: str = 'v1.1.0') -> None:
+        self.mock_anthropic.complete_json.return_value = CompletionResult(
+            data=DraftReleaseNotes(
+                bump='minor',
+                version=version,
+                reasoning='added feature foo',
+                notes_markdown=notes,
+            )
+        )
+
+    def test_draft_is_shared_until_regenerated(self) -> None:
+        first = self._draft()
+        self._next_draft('## Second')
+        self.auth_context.user = self.test_user.model_copy(
+            update={'email': 'other@example.com'}
+        )
+        self.assertEqual(self._draft(), first)
+        self.mock_anthropic.complete_json.assert_awaited_once()
+
+        regenerated = self._draft(regenerate=True)
+        self.assertEqual(regenerated['notes_markdown'], '## Second')
+        self.assertEqual(self._draft(), regenerated)
+        self.assertEqual(self.mock_anthropic.complete_json.await_count, 2)
+        self.assertEqual(self.valkey.ttls, {30 * 24 * 60 * 60})
+
+    def test_draft_drafts_again_when_an_input_changes(
+        self,
+    ) -> None:
+        self._draft()
+        changes = mock.AsyncMock(return_value=['+ pkg:pypi/httpx 0.28.1'])
+        self._draft(head_sha='ccc')
+        with mock.patch(f'{_MODULE}._dependency_changes', new=changes):
+            self._draft()
+        self.mock_anthropic.default_model = 'claude-other'
+        self._draft()
+        self.assertEqual(self.mock_anthropic.complete_json.await_count, 4)
+
+    def test_draft_does_not_save_a_degraded_draft(self) -> None:
+        self.mock_anthropic.complete_json.side_effect = [
+            CompletionResult(
+                data=DraftReleaseNotes(
+                    bump='patch',
+                    version='v1.0.1',
+                    reasoning='AI unavailable',
+                    notes_markdown='### other',
+                ),
+                degraded=True,
+                degraded_reason='unavailable',
+            ),
+            self.mock_anthropic.complete_json.return_value,
+        ]
+        self.assertTrue(self._draft()['degraded'])
+        self.assertEqual(self.valkey.data, {})
+        self.assertFalse(self._draft()['degraded'])
+
+    def test_draft_outlives_the_day_for_semver_only(
+        self,
+    ) -> None:
+        """The date changes a calendar version, and no semver one."""
+        for last_tag, calls in (('v1.0.0', 1), ('2026.10.01', 2)):
+            self.mock_anthropic.complete_json.reset_mock()
+            for day in (12, 13):
+                today = datetime.date(2026, 10, day)
+                self.test_app.dependency_overrides[
+                    _local_time._local_today
+                ] = lambda today=today: today
+                with self.subTest(last_tag=last_tag, day=day):
+                    self._next_draft('## Notes', f'2026.10.{day}')
+                    data = self._draft(last_tag=last_tag)
+            self.assertEqual(
+                self.mock_anthropic.complete_json.await_count, calls
+            )
+        self.assertEqual(data['version'], '2026.10.13')
+
+    def test_draft_works_without_valkey(self) -> None:
+        broken = mock.MagicMock(
+            get=mock.AsyncMock(side_effect=ConnectionError),
+            set=mock.AsyncMock(side_effect=ConnectionError),
+        )
+        for client in (broken, None):
+            with self.subTest(client=client):
+                self.test_app.dependency_overrides[
+                    scoring._inject_optional_client
+                ] = lambda client=client: client
+                self.assertEqual(self._draft()['notes_markdown'], '## Foo')
+
+    def test_draft_at_the_same_time_share_a_call(self) -> None:
+        result = self.mock_anthropic.complete_json.return_value
+
+        async def slow(*_args: object, **_kwargs: object) -> typing.Any:
+            await asyncio.sleep(0.05)
+            return result
+
+        self.mock_anthropic.complete_json.side_effect = slow
+
+        async def both() -> list[httpx.Response]:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=self.test_app),
+                base_url='http://test',
+            ) as client:
+                return await asyncio.gather(
+                    *(
+                        client.post(
+                            '/organizations/myorg/projects/proj1/'
+                            'deployments/draft-release-notes',
+                            json={'base_sha': 'aaa', 'head_sha': 'bbb'},
+                        )
+                        for _ in range(2)
+                    )
+                )
+
+        first, second = asyncio.run(both())
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(second.json(), first.json())
+        self.mock_anthropic.complete_json.assert_awaited_once()
+
+
 class ResyncEndpointTestCase(ProjectDeploymentsTestCase):
     """The resync endpoint validates, enqueues, and returns 202."""
 
     def setUp(self) -> None:
         super().setUp()
-        from imbi.api import scoring
-
         self.test_app.dependency_overrides[scoring._inject_optional_client] = (
             lambda: mock.AsyncMock()
         )
@@ -5411,8 +5571,6 @@ class UnattachedDeploymentRouteTestCase(ProjectDeploymentsTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        from imbi.api import scoring
-
         self.test_app.dependency_overrides[scoring._inject_optional_client] = (
             lambda: None
         )

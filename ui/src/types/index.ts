@@ -1197,6 +1197,8 @@ export interface DraftReleaseNotesRequest {
   base_sha: string
   head_sha: string
   last_tag?: null | string
+  /** Replace the saved draft instead of reading it. */
+  regenerate?: boolean
 }
 
 export interface DraftReleaseNotesResponse {

@@ -232,6 +232,36 @@ describe('ReleaseReadyCard', () => {
     })
   })
 
+  it('replaces the saved draft only when the user regenerates', async () => {
+    const user = userEvent.setup()
+    vi.mocked(endpoints.draftReleaseNotes).mockResolvedValue({
+      bump: 'minor',
+      commits_considered: 2,
+      degraded: false,
+      notes_markdown: '## First',
+      reasoning: 'initial',
+      version: '2026.09.17',
+    })
+    renderCard(FIRST_RELEASE)
+    await screen.findByDisplayValue('2026.09.17')
+    const request = { base_sha: '', head_sha: 'aaa1111', last_tag: null }
+    expect(endpoints.draftReleaseNotes).toHaveBeenCalledTimes(1)
+    expect(endpoints.draftReleaseNotes).toHaveBeenLastCalledWith(
+      'acme',
+      'p1',
+      request,
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: /regenerate with ai/i }),
+    )
+    expect(endpoints.draftReleaseNotes).toHaveBeenCalledTimes(2)
+    expect(endpoints.draftReleaseNotes).toHaveBeenLastCalledWith('acme', 'p1', {
+      ...request,
+      regenerate: true,
+    })
+  })
+
   it('auto-drafts release notes when a prior tag exists', async () => {
     vi.mocked(endpoints.draftReleaseNotes).mockResolvedValue({
       bump: 'major',
