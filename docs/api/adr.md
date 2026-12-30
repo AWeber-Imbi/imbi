@@ -675,6 +675,7 @@ Adds one agent for each organization that plans and coordinates the work of peop
 **Key Decisions:**
 
 - The PM agent has no write tools; it returns proposals, and Imbi checks and applies them
+- It can send a ticket back, or move it past finished work, but not past a gate or a fact
 - A proposal has the same approval setting as a stage; only people change the limits on agents
 - Changes wake it after a short delay, and its tickets are hidden
 - Notes about an initiative stay on the initiative; other knowledge goes to agent memory (ADR 0036)

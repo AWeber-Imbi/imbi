@@ -23,6 +23,24 @@ EVENTS = frozenset(
         'assignee.changed',
         'turn',
         'request.resolved',
+        'dependency.added',
+        # Imbi saw a merge, a release, a deploy, or a rollback.
+        'stage.observed',
+        'stage.deploy_failed',
+        'stage.check_failed',
+    }
+)
+
+#: The events that can mean that a ticket is in the wrong stage. Their
+#: wake is due after :data:`SOON`.
+MOVES = frozenset(
+    {
+        'turn',
+        'check.reported',
+        'dependency.added',
+        'stage.observed',
+        'stage.deploy_failed',
+        'stage.check_failed',
     }
 )
 
@@ -31,6 +49,9 @@ MAX_REASONS = 50
 
 #: How long after the first change a wake is due.
 DELAY = datetime.timedelta(minutes=5)
+
+#: The same for a change of :data:`MOVES`.
+SOON = datetime.timedelta(minutes=1)
 
 # Only for an active initiative of an organization with the PM agent on.
 # An initiative that ends has nothing to plan; its row goes with it.
@@ -70,12 +91,23 @@ def wakes(
         return False
     if event_type == 'turn':
         return actor.kind not in ('agent', 'subagent')
+    if event_type == 'check.reported':
+        # The harness reports the checks of an agent while it works.
+        return actor.channel != 'harness'
     if event_type == 'state.changed':
         return payload.get('to') == 'closed'
     if event_type == 'request.opened':
         # A question that goes to the PM agent (PRD H3).
         return payload.get('answerer_kind') == 'pm'
     return event_type in EVENTS
+
+
+def due(event_type: str) -> datetime.datetime | None:
+    """When the wake of a ticket event is due. ``None``: after
+    :data:`DELAY`."""
+    if event_type not in MOVES:
+        return None
+    return datetime.datetime.now(datetime.UTC) + SOON
 
 
 async def wake(

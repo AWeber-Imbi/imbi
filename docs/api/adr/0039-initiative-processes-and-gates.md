@@ -55,6 +55,12 @@ Imbi moves the ticket. One function changes the stage and the assignee and
 records the event in one transaction. Workflows can still react to a
 change of stage, but they do not own the flow.
 
+The table moves a ticket when its stage ends. The PM agent (ADR 0040)
+handles what the table cannot see, such as a comment that says that the
+change is broken. It can ask Imbi to send a ticket back, or to move it on
+past finished work. Imbi checks the move against the table, so a gate and a
+fact hold for the PM agent too.
+
 ### Approval is an option, and it is hard where it is set
 
 A stage with the exit Decision is a **gate**. Its approver is an agent, a

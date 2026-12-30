@@ -256,6 +256,40 @@ def check_move(
         )
 
 
+def check_pm_move(
+    table: abc.Sequence[Row],
+    start: int,
+    end: int,
+    known: abc.Container[str],
+) -> None:
+    """Raise unless the PM agent can move a ticket from the place
+    ``start`` to ``end`` (ADR 0040). It can send a ticket back, and move
+    it forward past finished work. It cannot answer for an approver, or
+    say that a fact is true. ``known``: the facts that are true.
+
+    Raises:
+        GateOpen: The move passes a gate.
+        StageRefused: The move passes a stage that waits for a fact, or
+            goes back to one with no holder whose fact is already true:
+            nothing would move the ticket out of it.
+
+    """
+    if gate := gate_between(table, start, end):
+        raise GateOpen(f'stage {gate!r} waits for its approver')
+    for stage in table[max(start, 0) : end]:
+        if (fact := fact_key(stage)) is not None:
+            raise StageRefused(f'stage {stage["stage"]!r} waits for {fact}')
+    if (
+        end < start
+        and seen(table, end, known)
+        and not any(table[end]['holder'].values())
+    ):
+        raise StageRefused(
+            f'stage {table[end]["stage"]!r} waits for a fact that is '
+            'already true'
+        )
+
+
 def nearest(
     old: abc.Sequence[Row], new: abc.Sequence[Row], stage: str | None
 ) -> int:

@@ -3942,7 +3942,7 @@ async def move_ticket_stage(
     task = await _get_task(store, org_id, short_id)
     await _require_party_or_manage(auth, task)
     check = None if _manages(auth) else functools.partial(_is_party, auth)
-    with _stage_errors(short_id):
+    with stage_errors(short_id):
         return await store.move_stage(
             org_id,
             task['short_id'],
@@ -3976,7 +3976,7 @@ async def decide_ticket_stage(
 
     """
     _ = auth.require_user
-    with _stage_errors(short_id):
+    with stage_errors(short_id):
         return await store.decide_stage(
             org_id,
             short_id.upper(),
@@ -4011,7 +4011,7 @@ async def override_ticket_stage(
 
     """
     _ = auth.require_user
-    with _stage_errors(short_id):
+    with stage_errors(short_id):
         return await store.decide_stage(
             org_id,
             short_id.upper(),
@@ -4024,7 +4024,8 @@ async def override_ticket_stage(
 
 
 @contextlib.contextmanager
-def _stage_errors(short_id: str) -> abc.Generator[None]:
+def stage_errors(short_id: str) -> abc.Generator[None]:
+    """Map the errors of a move or a decision to HTTP errors."""
     try:
         with write_errors(short_id):
             yield

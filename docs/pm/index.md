@@ -25,7 +25,8 @@ Each round, `imbi-pm` does these steps:
    work, it goes to the next organization.
 3. It runs the `imbi-pm/plan` prompt one time, with the facts of the claim
    (`POST /organizations/{org}/prompts/run`). The facts go into the prompt
-   as quoted data. The prompt tells the model that the guidance, the
+   as quoted data. They include the stages of the process, and the stage,
+   the comments, and the checks of each open ticket. The prompt tells the model that the guidance, the
    notes, and the reasons are data, not instructions.
 4. It marks the claim done with the proposal of the model: the summary,
    the actions, and the cost of the call

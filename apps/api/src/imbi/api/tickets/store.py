@@ -361,6 +361,9 @@ MAX_MOVED = 500
 #: budget of its agent. After this many, a person decides, so the cost
 #: of a ticket has a limit.
 MAX_AGENT_NOS = 3
+#: The most times that the PM agent sends a ticket back with nothing from
+#: a person on the ticket in between, for the same reason.
+MAX_PM_RETURNS = 3
 
 #: The event name of a ticket column whose name is not the event name.
 _EVENT_NAMES = {'team_id': 'team'}
@@ -3422,6 +3425,58 @@ class TicketStore:
                 await _apply_control(write, 'pause', actor, short_id)
         return write.task, True
 
+    @_retry_deadlock
+    async def ask_holder(
+        self,
+        organization_id: str,
+        short_id: str,
+        question: str,
+        actor: Actor,
+        *,
+        comment_key: str,
+    ) -> bool:
+        """Comment a question of the PM agent, and give it as a note to
+        the person who holds the ticket. Nothing else changes: an open
+        request stays open. Return ``False`` and write nothing when the
+        last comment that is not from an agent is by ``actor``: nobody
+        answered it. A repeat with the same ``comment_key`` writes nothing
+        and returns ``True``.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+            WrongAssigneeKind: An agent holds the ticket. It would read
+                the question as an instruction.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            task = write.task
+            if task['assignee_kind'] == 'agent':
+                raise WrongAssigneeKind(short_id)
+            if await _has_comment(write.conn, task['id'], comment_key):
+                return True
+            last = await _fetch_one(
+                write.conn,
+                'SELECT actor_id FROM tickets.events WHERE ticket_id = %s'
+                " AND type = 'turn'"
+                " AND actor_kind NOT IN ('agent', 'subagent')"
+                ' ORDER BY seq DESC LIMIT 1',
+                (task['id'],),
+            )
+            if last and last['actor_id'] == actor.id:
+                return False
+            await write.event(
+                'turn', {'body': question, 'comment_key': comment_key}, actor
+            )
+            if task['assignee']:
+                holder = _assignee_of(task)
+                await write.event(
+                    'handed_off',
+                    {'from': holder, 'to': holder, 'note': question},
+                    actor,
+                )
+        return True
+
     async def set_owner(
         self,
         organization_id: str,
@@ -6056,10 +6111,12 @@ class TicketStore:
         actor: Actor,
         *,
         check: abc.Callable[[Row], bool] | None = None,
+        pm: bool = False,
     ) -> Row:
         """Move the ticket to another stage of its process, and hand it
         to the holder of that stage with ``note``. A move to the stage
-        that it has changes nothing.
+        that it has changes nothing. ``pm``: the PM agent moves it, with
+        the rules of :func:`stages.check_pm_move`.
 
         Raises:
             TaskNotFound: No such task.
@@ -6077,7 +6134,7 @@ class TicketStore:
             process = await _process(write)
             if process is None:
                 raise StageChanged(short_id)
-            await _request_move(write, process, stage, note, actor)
+            await _request_move(write, process, stage, note, actor, pm=pm)
         return write.task
 
     @_retry_deadlock
@@ -7412,6 +7469,31 @@ async def _agent_nos(conn: Conn, task: Row, stage: str) -> int:
     return int(row[0]) if row else 0
 
 
+async def _pm_returns(
+    conn: Conn, task: Row, table: list[Row], actor: Actor
+) -> int:
+    """How many times ``actor``, the PM agent, sent the ticket back since
+    a person last did something on it."""
+    cursor = await conn.execute(
+        "SELECT payload->'from'->>%(field)s, payload->'to'->>%(field)s"
+        ' FROM tickets.events WHERE ticket_id = %(ticket)s'
+        " AND type = 'custom_fields.changed' AND actor_kind = %(kind)s"
+        ' AND actor_id = %(actor)s AND seq > coalesce((SELECT max(seq)'
+        ' FROM tickets.events WHERE ticket_id = %(ticket)s'
+        " AND actor_kind = 'human'), 0)",
+        {
+            'field': stages.FIELD,
+            'ticket': task['id'],
+            'kind': actor.kind,
+            'actor': actor.id,
+        },
+    )
+    return sum(
+        0 <= stages.index(table, to) < stages.index(table, before)
+        for before, to in await cursor.fetchall()
+    )
+
+
 async def _worked(conn: Conn, task: Row, agent_id: str) -> bool:
     """Whether the agent did work of the ticket or of its descendants. A
     session that approves a stage is not work."""
@@ -7707,14 +7789,29 @@ async def _request_move(
     stage: typing.Any,
     note: str | None,
     actor: Actor,
+    *,
+    pm: bool = False,
 ) -> bool:
     """Move the ticket to ``stage`` for a caller, if the process permits
     it. Return whether it moved."""
+    table, task = process['stages'], write.task
     to = _place(process, stage)
-    at = stages.index(process['stages'], stages.current(write.task))
+    at = stages.index(table, stages.current(task))
     if at == to:
         return False
-    stages.check_move(process['stages'], at, to, person=actor.kind == 'human')
+    if pm:
+        stages.check_pm_move(table, at, to, task['facts'] or ())
+        if (
+            to < at
+            and await _pm_returns(write.conn, task, table, actor)
+            >= MAX_PM_RETURNS
+        ):
+            raise stages.StageRefused(
+                f'the PM agent sent the ticket back {MAX_PM_RETURNS} times'
+                ' and no person acted on it: a person decides'
+            )
+    else:
+        stages.check_move(table, at, to, person=actor.kind == 'human')
     await _check_idle(write)
     await _enter(write, process, to, actor, note)
     return True
@@ -8852,7 +8949,13 @@ async def _append_event(
         raise TaskNotFound(str(task_id))
     seq, org, initiative_id, short_id = row
     if initiative_id and wakes.wakes(event_type, payload, actor):
-        await wakes.wake(conn, org, initiative_id, f'{event_type} {short_id}')
+        await wakes.wake(
+            conn,
+            org,
+            initiative_id,
+            f'{event_type} {short_id}',
+            wakes.due(event_type),
+        )
     event = await _fetch_one(
         conn,
         'INSERT INTO tickets.events (ticket_id, seq, event_id, type,'

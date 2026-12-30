@@ -21,9 +21,10 @@ from imbi.api import (
     initiatives,
     pm_chat,
     pm_digest,
+    teams,
 )
 from imbi.api.preferences import availability
-from imbi.api.tickets import numbers, wakes
+from imbi.api.tickets import numbers, stages, wakes
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph
 
@@ -55,7 +56,8 @@ _CLAIM_WAKE: typing.LiteralString = (
     ' ORDER BY x.due_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED)'
     ' RETURNING w.claim, w.claimed, i.id, i.key, i.name, i.guidance,'
     ' i.notes, i.level, i.target_date, i.target, i.roles, i.assignees,'
-    ' i.kind, i.cadence, i.cycle, i.cycle_started_at'
+    ' i.kind, i.cadence, i.cycle, i.cycle_started_at,'
+    ' i.stages, i.record_only'
 )
 
 _CLAIM_PASS: typing.LiteralString = (
@@ -78,6 +80,14 @@ MAX_DOCUMENT_TEXT = 8000
 MAX_TICKET_TEXT = 500
 #: The most characters of the spec line of each open ticket.
 MAX_SPEC = 200
+#: The most comments, signals, and open prerequisites of each open ticket.
+MAX_COMMENTS = 3
+MAX_CHECKS = 10
+MAX_REQUIRES = 10
+#: The most characters of each comment.
+MAX_COMMENT_TEXT = 1000
+#: The newest proposals of the initiative that a wake gives.
+MAX_PROPOSALS = 20
 #: The most open questions of agents that a wake gives.
 MAX_QUESTIONS = 20
 
@@ -94,12 +104,68 @@ _ANALYSIS: typing.LiteralString = (
 # The spec of a ticket of the PM agent is a line of its description.
 _OPEN_TICKETS: typing.LiteralString = (
     'SELECT short_id, title, status, assignee, agent_id, '  # noqa: S608
+    "custom_fields->>'" + stages.FIELD + "' AS stage,"
+    " coalesce(facts, '[]') AS facts, "
     + _ANALYSIS
     + ", left(substring(description FROM 'Spec: [^\\n]*'), %s) AS spec,"
     ' left(description, %s) AS description'
     ' FROM tickets.tickets WHERE organization_id = %s'
     " AND initiative_id = %s AND status <> 'closed'"
     ' ORDER BY created_at, id LIMIT %s'
+)
+
+# What says that a ticket is in the wrong stage: its newest comments
+# that are not from agents, the last report of each of its checks, and
+# the open tickets that it waits on, such as a bug.
+_SIGNALS: typing.LiteralString = (
+    'WITH ticket AS (SELECT id, organization_id, short_id'  # noqa: S608
+    ' FROM tickets.tickets WHERE organization_id = %(org)s'
+    ' AND short_id = ANY(%(tickets)s)),'
+    + ticket_store.LATEST_CHECKS
+    + 'SELECT t.short_id,'
+    " ARRAY(SELECT jsonb_build_object('at', e.at, 'by', e.actor_id,"
+    " 'from', e.payload->'from'->>%(field)s,"
+    " 'to', e.payload->'to'->>%(field)s) FROM tickets.events AS e"
+    " WHERE e.ticket_id = t.id AND e.type = 'custom_fields.changed'"
+    " AND e.payload->'from'->>%(field)s"
+    " IS DISTINCT FROM e.payload->'to'->>%(field)s ORDER BY e.seq)"
+    ' AS moves,'
+    " ARRAY(SELECT jsonb_build_object('at', p.created_at,"
+    " 'by', p.proposed_by) FROM tickets.initiative_proposals AS p"
+    ' WHERE p.organization_id = t.organization_id'
+    ' AND p.initiative_id = %(initiative)s'
+    " AND p.actions @> jsonb_build_array(jsonb_build_object('state',"
+    " 'applied', 'ticket', t.short_id, 'action',"
+    " jsonb_build_object('action', 'move_ticket')))"
+    ' ORDER BY p.created_at DESC) AS proposed,'
+    " ARRAY(SELECT jsonb_build_object('by', c.actor_id, 'at', c.at,"
+    " 'body', left(c.payload->>'body', %(text)s)) FROM (SELECT e.*"
+    ' FROM tickets.events AS e WHERE e.ticket_id = t.id'
+    " AND e.type = 'turn' AND e.actor_kind NOT IN ('agent', 'subagent')"
+    ' ORDER BY e.seq DESC LIMIT %(comments)s) AS c ORDER BY c.seq)'
+    ' AS comments,'
+    " ARRAY(SELECT jsonb_strip_nulls(jsonb_build_object('name',"
+    " l.payload->'name', 'verdict', l.payload->'verdict',"
+    " 'value', l.payload->'value', 'baseline', l.payload->'baseline',"
+    " 'source', l.payload->'source', 'sha', l.payload->'sha',"
+    " 'environment', l.payload->'environment', 'at', l.at))"
+    ' FROM latest AS l WHERE l.ticket_id = t.id'
+    ' ORDER BY l.seq DESC LIMIT %(checks)s) AS checks,'
+    " ARRAY(SELECT jsonb_build_object('ticket', p.short_id,"
+    " 'title', p.title, 'at', d.created_at)"
+    ' FROM tickets.ticket_dependencies AS d'
+    ' JOIN tickets.tickets AS p ON p.organization_id = d.organization_id'
+    ' AND p.id = d.prerequisite_ticket_id'
+    ' WHERE d.organization_id = t.organization_id'
+    " AND d.dependent_ticket_id = t.id AND p.status <> 'closed'"
+    ' ORDER BY d.created_at DESC, p.id LIMIT %(requires)s) AS requires'
+    ' FROM ticket AS t'
+)
+
+_PROPOSALS: typing.LiteralString = (
+    'SELECT created_at, proposed_by, actions'
+    ' FROM tickets.initiative_proposals WHERE organization_id = %s'
+    ' AND initiative_id = %s ORDER BY created_at DESC, id DESC LIMIT %s'
 )
 
 # The open ticket of the initiative that the most open tickets wait on
@@ -277,6 +343,13 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
             (MAX_SPEC, MAX_TICKET_TEXT, org_id, initiative_id, MAX_TICKETS),
         )
         open_tickets = await cursor.fetchall()
+        await cursor.execute(
+            _PROPOSALS, (org_id, initiative_id, MAX_PROPOSALS)
+        )
+        proposals = await cursor.fetchall()
+        await _add_signals(
+            cursor, org_id, initiative_id, open_tickets, wake['stages']
+        )
         await cursor.execute(_BLOCKS_MOST, (org_id, initiative_id))
         blocks_most = await cursor.fetchone()
         await cursor.execute(_OTHERS, (org_id, initiative_id))
@@ -317,7 +390,9 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
         'initiative': {
             **{k: wake[k] for k in _WAKE_KEYS},
             'documents': await _documents(db, wake),
+            'stages': await _stages(db, org_id, wake),
             'tickets': open_tickets,
+            'proposals': [_proposal(p) for p in proposals],
             # A pool is ``agents``, ``team:<slug>``, or ``people`` for
             # person tickets with no team or a deleted team (PRD G4).
             # The prefix keeps a team with the slug ``agents`` apart.
@@ -342,6 +417,124 @@ async def _wake(db: graph.Graph, org_id: str, wake: Row) -> Row:
         'reasons': wake['claimed'],
         'initiatives': others,
     }
+
+
+def _proposal(proposal: Row) -> Row:
+    """What the PM agent proposed, and what became of each action."""
+    return {
+        'at': proposal['created_at'],
+        'actions': [
+            {
+                **{
+                    k: item['action'].get(k)
+                    for k in ('action', 'title', 'from_stage', 'stage')
+                },
+                # A new ticket has its id only after Imbi makes it.
+                'ticket': item['action'].get('ticket') or item['ticket'],
+                'state': item['state'],
+                'why': item['reason'],
+            }
+            for item in proposal['actions']
+        ],
+    }
+
+
+def _sent_back(
+    moves: list[Row], table: list[Row], proposed: list[Row]
+) -> datetime.datetime | None:
+    """When the ticket last went back to an earlier stage. For a move of
+    the PM agent, the time of its proposal (``proposed``, newest first):
+    it did not see a comment that came while the proposal waited for a
+    person."""
+    back = next(
+        (
+            m
+            for m in reversed(moves)
+            if 0
+            <= stages.index(table, m['to'])
+            < stages.index(table, m['from'])
+        ),
+        None,
+    )
+    if back is None:
+        return None
+    at = datetime.datetime.fromisoformat(back['at'])
+    times = (
+        datetime.datetime.fromisoformat(p['at'])
+        for p in proposed
+        if p['by'] == back['by']
+    )
+    return next((time for time in times if time <= at), at)
+
+
+async def _add_signals(
+    cursor: psycopg.AsyncCursor[Row],
+    org_id: str,
+    initiative_id: uuid.UUID,
+    open_tickets: list[Row],
+    table: list[Row],
+) -> None:
+    """Add when it last went back (``sent_back_at``), the ``comments``,
+    the ``checks``, and the open prerequisites (``requires``) to each
+    ticket."""
+    await cursor.execute(
+        _SIGNALS,
+        {
+            'org': org_id,
+            'tickets': [row['short_id'] for row in open_tickets],
+            'initiative': initiative_id,
+            'field': stages.FIELD,
+            'text': MAX_COMMENT_TEXT,
+            'comments': MAX_COMMENTS,
+            'checks': MAX_CHECKS,
+            'requires': MAX_REQUIRES,
+        },
+    )
+    found = {row.pop('short_id'): row for row in await cursor.fetchall()}
+    for row in open_tickets:
+        signals = found.get(row['short_id'], {})
+        moves = signals.pop('moves', [])
+        proposed = signals.pop('proposed', [])
+        row.update(signals, sent_back_at=_sent_back(moves, table, proposed))
+
+
+async def _stages(db: graph.Graph, org_id: str, wake: Row) -> list[Row]:
+    """The process of the initiative, with slugs for the agents and the
+    teams. Empty when Imbi does not enforce one."""
+    if wake['record_only']:
+        return []
+    table: list[Row] = wake['stages']
+    # Only a decision has an approver.
+    parts = [s['holder'] for s in table] + [
+        s['approver'] for s in table if s.get('approver')
+    ]
+    agents = await agent_refs.slugs_by_id(
+        db, org_id, {p['agent'] for p in parts if p.get('agent')}
+    )
+    owners = await teams.by_id(
+        db, org_id, sorted({p['team'] for p in parts if p.get('team')})
+    )
+
+    def _names(part: Row | None) -> Row:
+        named = {k: v for k, v in (part or {}).items() if v}
+        if agent := named.get('agent'):
+            named['agent'] = agents.get(agent, agent)
+        if team := named.get('team'):
+            named['team'] = owners.get(team, {}).get('slug', team)
+        return named
+
+    return [
+        {
+            'stage': s['stage'],
+            'exit': s['exit'],
+            'fact': stages.fact_key(s),
+            'holder': _names(s['holder']),
+            'approver': _names(s.get('approver')),
+            'gate': stages.is_gate(s),
+            'on_no': s.get('on_no'),
+        }
+        for s in table
+    ]
 
 
 async def _coverage(db: graph.Graph, org_id: str, wake: Row) -> Row | None:

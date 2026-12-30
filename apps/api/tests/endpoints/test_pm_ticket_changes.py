@@ -447,6 +447,12 @@ class DocumentWakeTests(PMTicketChangeTestCase):
                 'analysis': False,
                 'spec': None,
                 'description': 'Find why the build fails.',
+                'stage': None,
+                'sent_back_at': None,
+                'facts': [],
+                'comments': [],
+                'checks': [],
+                'requires': [],
             },
             initiative['tickets'],
         )
