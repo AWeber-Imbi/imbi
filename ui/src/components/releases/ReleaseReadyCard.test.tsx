@@ -635,6 +635,21 @@ describe('ReleaseReadyCard — selecting another commit', () => {
     expect(notesField()).toHaveValue('My own words')
   })
 
+  it('keeps the editor open for notes the user cleared', async () => {
+    const user = userEvent.setup()
+    renderCard(DRIFT)
+    await waitFor(() => expect(notesField()).toHaveValue('Notes for the tip'))
+    await user.clear(notesField())
+
+    vi.mocked(endpoints.draftReleaseNotes).mockReturnValue(
+      new Promise(() => {}),
+    )
+    await selectOlder(user)
+
+    await user.type(notesField(), 'My own words')
+    expect(notesField()).toHaveValue('My own words')
+  })
+
   it('keeps a tag the user typed while the draft was loading', async () => {
     const user = userEvent.setup()
     let resolveTip!: (draft: DraftReleaseNotesResponse) => void

@@ -330,7 +330,7 @@ export function ReleaseReadyCard({
               </Button>
             </div>
           ) : null}
-          {isDrafting && !notes ? (
+          {isDrafting && !notes && !notesDirty ? (
             <DraftingNotes />
           ) : (
             <MarkdownEditor
