@@ -41,6 +41,7 @@ from pydantic import json_schema
 from imbi.api import (
     blueprint_attributes,
     blueprint_sections,
+    initiative_facts,
     initiatives,
     storage,
     teams,
@@ -89,6 +90,7 @@ from imbi.api.tickets.store import (
 from imbi.common import clickhouse, graph, models
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.prompts import system as system_prompts
+from imbi.common.workflows.registry import get_ticket as get_step
 from imbi.common.workflows.registry import report_check as check_step
 
 LOGGER = logging.getLogger(__name__)
@@ -557,6 +559,12 @@ class TicketLink(pydantic.BaseModel):
     #: ``None`` for the ticket's own link. Only an own link can be
     #: removed.
     via: str | None = None
+
+
+class ListedTicketLink(TicketLink):
+    #: The state of a pull request, or ``None`` for a reference and for
+    #: a pull request that Imbi has no record of.
+    state: get_step.PullRequestState | None = None
 
 
 class TicketAttachment(pydantic.BaseModel):
@@ -4749,13 +4757,32 @@ async def get_agent_task_relations(
     return await store.relations(task)
 
 
-@tickets_router.get('/{short_id}/links', response_model=list[TicketLink])
+@tickets_router.get('/{short_id}/links', response_model=list[ListedTicketLink])
 async def list_ticket_links(
-    task: ReadableTask, store: tickets.Store, _auth: TaskReader
+    org_slug: str,
+    task: ReadableTask,
+    store: tickets.Store,
+    db: graph.Pool,
+    _auth: TaskReader,
 ) -> list[dict[str, typing.Any]]:
-    """List the links of a ticket, oldest first: pull requests and
-    reference URLs."""
-    return await store.links(task['organization_id'], task['id'])
+    """List the links of a ticket, oldest first: pull requests, each with
+    its state, and reference URLs."""
+    links = await store.links(task['organization_id'], task['id'])
+    urls = [link['url'] for link in links if link['kind'] == 'pull_request']
+    try:
+        states = await initiative_facts.pull_request_states(db, org_slug, urls)
+    except Exception:
+        # The links are of use without the states.
+        LOGGER.exception(
+            'Could not read the pull request states of %s', task['short_id']
+        )
+        return links
+    return [
+        {**link, 'state': states.get(tickets.url_key(link['url']))}
+        if link['kind'] == 'pull_request'
+        else link
+        for link in links
+    ]
 
 
 #: The response of an add-link route when the ticket has the URL.

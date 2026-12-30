@@ -164,6 +164,7 @@ import type {
   LifecyclePreviewResponse,
   LinkDefinition,
   LinkDefinitionCreate,
+  ListedTicketLink,
   LocalAuthConfig,
   LogHistogramBucket,
   LoginRequest,
@@ -5029,7 +5030,7 @@ export const listTicketLinks = (
   shortId: string,
   signal?: AbortSignal,
 ) =>
-  apiClient.get<TicketLink[]>(
+  apiClient.get<ListedTicketLink[]>(
     `${ticketPath(orgSlug, shortId)}/links`,
     undefined,
     signal,

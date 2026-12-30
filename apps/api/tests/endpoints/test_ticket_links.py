@@ -1,10 +1,13 @@
 """Tests for ticket links: pull requests and reference URLs."""
 
 import typing
+import uuid
+from unittest import mock
 
 import httpx
 
 from apps.api.tests.endpoints import test_harness
+from imbi.api import initiative_facts
 
 PR = 'https://github.com/acme/app/pull/7'
 DOC = 'https://wiki.example.com/runbook'
@@ -56,6 +59,81 @@ class LinkTests(test_harness.RunnerTestCase):
         added = [e for e in await self.events() if e['type'] == 'link.added']
         self.assertEqual(len(added), 1)
         self.assertEqual(added[0]['actor_kind'], 'agent')
+
+    async def states(
+        self, pull_requests: mock.AsyncMock
+    ) -> dict[str, str | None]:
+        """The state of each link, with ``pull_requests`` as the read of
+        the synced pull requests."""
+        with mock.patch.object(
+            initiative_facts, 'pull_requests', new=pull_requests
+        ):
+            return {link['url']: link['state'] for link in await self.links()}
+
+    async def test_lists_the_state_of_each_pull_request(self) -> None:
+        project = f'p-{uuid.uuid4().hex[:8]}'
+        await self.graph.execute(
+            'MATCH (t:Team {{id: {team}}})'
+            ' CREATE (p:Project {{id: {id}, slug: {id}, name: {id}}})'
+            '-[:OWNED_BY]->(t) RETURN p.id AS id',
+            {'team': self.team_id, 'id': project},
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
+            {'id': project},
+            ['ok'],
+        )
+        base = 'https://github.com/Acme/app/pull'
+        rows: list[dict[str, typing.Any]] = []
+        for number, project_id, state, draft, merged in (
+            (1, project, 'open', False, False),
+            (2, project, 'open', True, False),
+            (3, project, 'closed', False, True),
+            (4, project, 'closed', False, False),
+            # The project is not in the organization of the ticket.
+            (5, 'elsewhere', 'open', False, False),
+        ):
+            rows.append(
+                {
+                    'link': f'{base}/{number}'.lower(),
+                    'project_id': project_id,
+                    'state': state,
+                    'draft': draft,
+                    'merged': merged,
+                    'merged_at': None,
+                    'sha': '',
+                }
+            )
+        for number in range(1, 7):
+            response = await self.agent_add(
+                url=f'{base}/{number}', kind='pull_request'
+            )
+            self.assertEqual(response.status_code, 201, response.text)
+        await self.agent_add(url=DOC)
+        read = mock.AsyncMock(return_value=rows)
+        self.assertEqual(
+            await self.states(read),
+            {
+                f'{base}/1': 'open',
+                f'{base}/2': 'draft',
+                f'{base}/3': 'merged',
+                f'{base}/4': 'closed',
+                f'{base}/5': None,
+                f'{base}/6': None,
+                DOC: None,
+            },
+        )
+        read.assert_awaited_once_with(
+            [f'{base}/{number}' for number in range(1, 7)]
+        )
+
+    async def test_lists_the_links_when_the_states_fail(self) -> None:
+        await self.agent_add(url=PR, kind='pull_request')
+        read = mock.AsyncMock(side_effect=RuntimeError('down'))
+        with self.assertLogs('imbi.api.endpoints.tickets', 'ERROR'):
+            self.assertEqual(await self.states(read), {PR: None})
 
     async def test_person_adds_and_removes_a_reference(self) -> None:
         response = await self.as_user('POST', 'T-1/links', json={'url': DOC})

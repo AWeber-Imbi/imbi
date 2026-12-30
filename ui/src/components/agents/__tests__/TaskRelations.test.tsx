@@ -262,6 +262,31 @@ describe('Ticket links', () => {
     )
   })
 
+  it.each([
+    ['open', 'Open'],
+    ['draft', 'Draft'],
+    ['merged', 'Merged'],
+    ['closed', 'Closed'],
+  ] as const)('shows the state of a pull request: %s', async (state, label) => {
+    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([
+      { ...PR, state },
+      ADVISORY,
+    ])
+    await renderTab()
+    const prs = screen.getByRole('list', { name: 'Pull requests' })
+    expect(within(prs).getByText(label)).toBeInTheDocument()
+  })
+
+  it('shows no state for a pull request that Imbi does not know', async () => {
+    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([
+      { ...PR, state: null },
+      ADVISORY,
+    ])
+    await renderTab()
+    const prs = screen.getByRole('list', { name: 'Pull requests' })
+    expect(within(prs).queryByText(/^(Open|Draft|Merged|Closed)$/)).toBeNull()
+  })
+
   it('shows the open gates of a held ticket', async () => {
     vi.mocked(endpoints.getTicketRelations).mockResolvedValue({
       ...RELATIONS,

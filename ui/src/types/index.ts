@@ -1395,6 +1395,8 @@ export type InitiativeWrite = Schemas['InitiativeWrite']
 
 export type InviteResult = Schemas['InviteResult']
 
+export type ListedTicketLink = Schemas['ListedTicketLink']
+
 // Admin local-auth (password login) toggle.
 export type LocalAuthConfig = Schemas['LocalAuthRead']
 

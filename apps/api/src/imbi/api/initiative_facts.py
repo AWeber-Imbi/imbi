@@ -235,6 +235,15 @@ async def projects_of(
     }
 
 
+async def pull_request_states(
+    db: graph.Graph, org_slug: str, urls: abc.Collection[str]
+) -> dict[str, get_ticket.PullRequestState]:
+    """The states of the pull requests that a project of the organization
+    synced, by the key of the URL."""
+    work = await _read(db, org_slug, urls, ())
+    return {link: pr.state for link, pr in work.pull_requests.items()}
+
+
 async def _read(
     db: graph.Graph,
     org_slug: str,
