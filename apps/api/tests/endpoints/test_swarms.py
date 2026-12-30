@@ -833,6 +833,14 @@ class RunTests(SwarmTestCase):
         self.assertEqual(response.status_code, 201, response.text)
 
     async def test_start_select_and_dispatch(self) -> None:
+        # Do not read IMBI_UI_URL from the environment.
+        patcher = mock.patch.object(
+            service.settings.get_server_config(),
+            'ui_url',
+            'https://imbi.example.com',
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
         await self.create_swarm()
         response = await self.start()
         self.assertEqual(
@@ -852,9 +860,11 @@ class RunTests(SwarmTestCase):
         self.assertIsNone(planner['prompt_version'])
         self.assertEqual(planner['team_id'], self.team_id)
         self.assertEqual(planner['origin']['task_kind'], 'swarm_planner')
+        url = 'https://imbi.example.com/agents/swarms/bump'
         self.assertEqual(
             planner['description'],
-            f"Swarm 'Bump' version 1, run {run['id']}.",
+            f'Swarm [Bump]({url}) [version 1]({url}?tab=versions&version=1),'
+            f' run [{run["id"]}]({url}/runs/{run["id"]}).',
         )
 
         # The ticket list leaves out swarm tickets unless asked.
