@@ -72,10 +72,10 @@ To restart iggy-connect:
 
 ## Releases with no manual steps
 
-These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
+These releases need only the new image: 2.92.0, 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Unreleased
+## 2.93.0
 
 1. The PM agent can move a ticket to another stage of its process with
    `move_ticket`, for example back to `implementing` when a person writes
