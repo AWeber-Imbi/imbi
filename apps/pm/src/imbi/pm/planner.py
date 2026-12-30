@@ -46,8 +46,8 @@ def _field(
 
 #: The structured answer of the model: the proposal. Imbi applies
 #: ``create_ticket``, ``create_analysis_ticket``, ``change_ticket``,
-#: ``close_ticket``, ``rank_ticket``, ``answer_request``, and
-#: ``state_conflict``. It records
+#: ``move_ticket``, ``ask_person``, ``close_ticket``, ``rank_ticket``,
+#: ``answer_request``, and ``state_conflict``. It records
 #: ``recommend_level`` for a person, and refuses the other kinds.
 OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
     {
@@ -77,8 +77,9 @@ OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
                 'name': 'action',
                 'type': 'string',
                 'description': 'create_ticket, create_analysis_ticket, '
-                'change_ticket, close_ticket, rank_ticket, answer_request, '
-                'state_conflict, or recommend_level',
+                'change_ticket, move_ticket, ask_person, close_ticket, '
+                'rank_ticket, answer_request, state_conflict, or '
+                'recommend_level',
             },
             {
                 'name': 'reason',
@@ -105,9 +106,15 @@ OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
             _field('part', 'The part of the spec that the ticket serves'),
             _field(
                 'ticket',
-                'The id of the ticket to change, close, or rank, or of the '
-                'ticket of the question',
+                'The id of the ticket to change, move, close, rank, or '
+                'ask about, or of the ticket of the question',
             ),
+            _field(
+                'from_stage',
+                'For move_ticket: the stage that the ticket is in now',
+            ),
+            _field('stage', 'For move_ticket: the stage to move it to'),
+            _field('question', 'For ask_person: the question'),
             _field('request', 'For answer_request: the id of the question'),
             _field('answer', 'For answer_request: the answer'),
             _field(

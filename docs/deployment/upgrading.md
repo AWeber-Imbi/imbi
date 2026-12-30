@@ -75,6 +75,24 @@ To restart iggy-connect:
 These releases need only the new image: 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Unreleased
+
+1. The PM agent can move a ticket to another stage of its process with
+   `move_ticket`, for example back to `implementing` when a person writes
+   that the change is broken in testing, and ask a question on a ticket
+   with `ask_person`. Its wake gives the stages, and the
+   comments, the checks, and the open prerequisites of each open ticket.
+   `imbi-api setup-prompts` does not change the `imbi-pm/plan` prompt that
+   exists. Add a version from
+   `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
+   the prompt CMS, and move the `stable` label to it, or the model does not
+   know the new actions.
+2. Deploy imbi-api before imbi-pm: an older imbi-api refuses the new
+   actions, and records why.
+3. Behavior change: checks, merges, releases, deploys, and new prerequisites
+   now wake the PM agent, and these and replies wake it after 1 minute, not
+   5. It makes more model calls, which count toward the spending cap.
+
 ## 2.91.0
 
 1. Behavior change: the default assistant and Slack bot model is now

@@ -43,8 +43,8 @@ from imbi.api import (
 )
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.preferences import availability
+from imbi.api.tickets import stages, wakes
 from imbi.api.tickets import store as ticket_store
-from imbi.api.tickets import wakes
 from imbi.common import graph, relational
 
 LOGGER = logging.getLogger(__name__)
@@ -58,6 +58,8 @@ KINDS = (
     'create_ticket',
     'create_analysis_ticket',
     'change_ticket',
+    'move_ticket',
+    'ask_person',
     'close_ticket',
     'rank_ticket',
     'answer_request',
@@ -200,6 +202,33 @@ class TicketChange(_TicketAction):
         return self
 
 
+class TicketMove(_TicketAction):
+    """A ``move_ticket`` action: the ticket goes to another stage of the
+    process of the initiative, and to who holds that stage. The reason is
+    the note of the hand-off. :func:`.stages.check_pm_move` has the
+    limits."""
+
+    action: typing.Literal['move_ticket']
+    #: The stage that the PM agent saw. Imbi refuses the move when the
+    #: ticket is in another one now.
+    from_stage: str = pydantic.Field(min_length=1, max_length=50)
+    stage: str = pydantic.Field(min_length=1, max_length=50)
+
+
+class PersonQuestion(_TicketAction):
+    """An ``ask_person`` action: a question to the people on the ticket,
+    as a comment. The person who holds the ticket also gets it as the
+    note of the ticket, in their To do."""
+
+    action: typing.Literal['ask_person']
+    question: str = pydantic.Field(min_length=1, max_length=2000)
+
+    @pydantic.field_validator('question')
+    @classmethod
+    def _text(cls, value: str) -> str:
+        return tickets_api.not_blank(value)
+
+
 class TicketClose(_TicketAction):
     """A ``close_ticket`` action."""
 
@@ -276,6 +305,8 @@ class LevelRecommendation(pydantic.BaseModel):
 type Action = (
     NewTicket
     | TicketChange
+    | TicketMove
+    | PersonQuestion
     | TicketClose
     | TicketRank
     | RequestAnswer
@@ -365,6 +396,13 @@ def _refusal(
     agent_work = (bool(assignee) and '@' not in assignee) or (
         isinstance(new, NewTicket) and initiative['agent_process']
     )
+    if isinstance(new, TicketMove):
+        # An agent can hold the stage.
+        agent_work = initiative['agent_process']
+    if isinstance(new, TicketMove | PersonQuestion) and (
+        refusal := _flow_refusal(new, named[new.ticket])
+    ):
+        return refusal
     if analysis and '@' in assignee:
         return 'An analysis ticket goes to an agent'
     if until := off.get(assignee.lower()):
@@ -385,6 +423,47 @@ def _refusal(
         return CAP_REACHED
     if isinstance(new, NewTicket):
         return _take_room(new, initiative)
+    return None
+
+
+async def _waiting(
+    conn: Conn, initiative_id: uuid.UUID | None
+) -> set[tuple[str, str]]:
+    """The kind and the ticket of each move and question that waits for a
+    person to decide."""
+    cursor = await conn.execute(
+        "SELECT a->'action'->>'action', upper(a->'action'->>'ticket')"
+        ' FROM tickets.initiative_proposals AS p'
+        ' CROSS JOIN LATERAL jsonb_array_elements(p.actions) AS a'
+        " WHERE p.initiative_id = %s AND p.status = 'pending'"
+        " AND a->>'state' = 'pending'"
+        " AND a->'action'->>'action' IN ('move_ticket', 'ask_person')",
+        (initiative_id,),
+    )
+    return {(kind, ticket) for kind, ticket in await cursor.fetchall()}
+
+
+def _repeat(new: Action, waiting: set[tuple[str, str]]) -> str | None:
+    if (
+        isinstance(new, TicketMove | PersonQuestion)
+        and (new.action, new.ticket) in waiting
+    ):
+        return f'The same action for {new.ticket} already waits for a person'
+    return None
+
+
+def _flow_refusal(new: TicketMove | PersonQuestion, task: Row) -> str | None:
+    if isinstance(new, PersonQuestion):
+        # An agent would read the comment as an instruction.
+        return (
+            f'An agent holds the ticket {new.ticket}'
+            if task['assignee_kind'] == 'agent'
+            else None
+        )
+    if not ticket_store.in_process(task):
+        return f'The ticket {new.ticket} follows no process'
+    if (stage := stages.current(task)) != new.from_stage:
+        return f'The ticket {new.ticket} is in the stage {stage!r} now'
     return None
 
 
@@ -617,6 +696,7 @@ async def record(
             conn, org_id, initiative, [n for n, _ in parsed if n]
         )
         off = await _off(conn, [n for n, _ in parsed if n])
+        waiting = await _waiting(conn, done.initiative_id)
         checked: list[Row] = [
             {
                 'action': action,
@@ -628,7 +708,8 @@ async def record(
             for reason in [
                 why
                 if new is None or initiative is None
-                else _refusal(new, initiative, named, others, off)
+                else _repeat(new, waiting)
+                or _refusal(new, initiative, named, others, off)
             ]
         ]
         # The key of a ticket has the cycle of its proposal, so a retry
@@ -1126,9 +1207,10 @@ async def _on_ticket(
     item: Row,
     action: _TicketAction,
 ) -> None:
-    """Apply a change, a close, a rank, or an answer on ``task``. Record
-    each value before and after in ``item['changes']`` as it changes, so that a
-    later failure does not hide a change that was made (PRD F7)."""
+    """Apply a change, a move, a question, a close, a rank, or an answer
+    on ``task``. Record each value before and after in
+    ``item['changes']`` as it changes, so that a later failure does not
+    hide a change that was made (PRD F7)."""
     item['ticket'] = short_id = action.ticket
     changes: Row = {}
     item['changes'] = changes
@@ -1144,6 +1226,10 @@ async def _on_ticket(
                 }
         elif isinstance(action, TicketChange):
             await _change(db, store, org_slug, task, action, actor, changes)
+        elif isinstance(action, TicketMove):
+            await _move(store, task, action, actor, changes)
+        elif isinstance(action, PersonQuestion):
+            await _ask(db, store, task, action, actor, changes)
         elif isinstance(action, RequestAnswer) and action.to_person:
             if not await agent_requests.to_person(
                 db,
@@ -1217,6 +1303,75 @@ async def _close(
         )
     else:
         await store.cancel_tree(task, actor)
+
+
+async def _ask(
+    db: graph.Graph,
+    store: tickets.TicketStore,
+    task: Row,
+    action: PersonQuestion,
+    actor: tickets.Actor,
+    changes: Row,
+) -> None:
+    """Comment the question on ``task``, and tell the person who holds it.
+
+    Raises:
+        _Failed: Nobody answered the last question of the PM agent.
+
+    """
+    async with db.pool.connection() as conn:
+        cursor = await conn.execute(
+            'SELECT actor_id FROM tickets.events WHERE ticket_id = %s'
+            " AND type = 'turn' AND actor_kind NOT IN ('agent', 'subagent')"
+            ' ORDER BY seq DESC LIMIT 1',
+            (task['id'],),
+        )
+        last = await cursor.fetchone()
+    if last and last[0] == actor.id:
+        raise _Failed('The last question on the ticket has no answer yet')
+    org_id = task['organization_id']
+    await store.reply(org_id, action.ticket, action.question, actor)
+    changes['question'] = {'from': None, 'to': action.question}
+    if holder := task['assignee']:
+        with contextlib.suppress(tickets.TaskChanged):
+            # Somebody else has the ticket now: the comment is there.
+            await store.hand_off(
+                org_id,
+                action.ticket,
+                tickets.HandOff('person', holder, note=action.question),
+                actor,
+                check=lambda row: row['assignee'] == holder,
+            )
+
+
+async def _move(
+    store: tickets.TicketStore,
+    task: Row,
+    action: TicketMove,
+    actor: tickets.Actor,
+    changes: Row,
+) -> None:
+    """Move ``task`` to the stage of the action. Imbi can take it further:
+    a stage with nothing to wait for passes at once."""
+
+    def _seen(row: Row) -> bool:
+        return stages.current(row) == action.from_stage
+
+    with tickets_api.stage_errors(action.ticket):
+        moved = await store.move_stage(
+            task['organization_id'],
+            action.ticket,
+            action.stage,
+            action.reason,
+            actor,
+            check=_seen,
+            pm=True,
+        )
+    if (stage := stages.current(moved)) != action.from_stage:
+        changes['stage'] = {'from': action.from_stage, 'to': stage}
+    for field in ('assignee', 'agent_id', 'status'):
+        if moved[field] != task[field]:
+            changes[field] = {'from': task[field], 'to': moved[field]}
 
 
 async def _change(

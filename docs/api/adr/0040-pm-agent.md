@@ -49,6 +49,26 @@ can pass the decision to a role. With nobody, a stage has no gate, and Imbi
 applies a proposal at once, unless propose only is on. The PM agent does not
 approve its own proposal.
 
+### It moves a ticket when the table cannot
+
+The stages of ADR 0039 move a ticket when a stage ends. They do not read a
+comment, a check, or a linked bug. The PM agent gets the stages, and the
+stage, the facts, the comments, the checks, and the open prerequisites of
+each open ticket. It can propose to move a ticket to another stage:
+
+- Back to each earlier stage.
+- Forward past finished work. Not past a gate, and not past a fact that is
+  not true yet.
+
+The proposal names the stage that the PM agent saw. Imbi refuses the move
+when the ticket is in another stage now. After three moves back with nothing
+from a person on the ticket in between, Imbi refuses the next one, so a loop
+of agents has a limit.
+
+When it is not clear what is wrong, the PM agent can ask the people on the
+ticket. The PM agent also gets its last proposals and what became of them, so
+it does not propose the same thing twice, and tries a failed move again.
+
 ### People own the limits
 
 Only a person can change the limits on agents: the approval settings, the
@@ -69,7 +89,9 @@ and does not stop other work.
 ### Changes wake it
 
 A change to an initiative or its tickets wakes the PM agent after a short
-delay, and more changes in that time join the same wake. It also looks at
+delay, and more changes in that time join the same wake. The delay is
+shorter for a change that can mean that a ticket is in the wrong stage, such
+as a comment, a check, or a deploy. It also looks at
 all initiatives on a schedule. Its own changes do not wake it.
 
 imbi-api keeps the wakes. imbi-pm claims a due wake from imbi-api, with the

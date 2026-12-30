@@ -665,7 +665,7 @@ workflows:
   person or fails, or at once when that agent worked on the ticket.
 - A person can always cancel the ticket.
 - A person can move the ticket back to an earlier stage with no decision, but
-  not while an agent works on it.
+  not while an agent works on it. So can [the PM agent](#the-pm-agent).
 - A yes must wait while a prerequisite holds the ticket.
 - To change `stages` or `guidance`, or who has a role that approves, you must
   be a person with `initiative:process`. You also need it to take a ticket out of an
@@ -1088,13 +1088,18 @@ itself.
   initiative: a ticket is created, closed, handed off, or given to another
   assignee; a reply that is not from an agent; an answered request; a
   ticket moves into or out of the initiative; a change to the
-  initiative; and a change to the text (the title or the content) of a
+  initiative; a report of a check that is not from the harness; a merge, a
+  release, a deploy, or a rollback that Imbi saw for a ticket; a failed
+  deployment; a new prerequisite, such as a bug; and a change to the text
+  (the title or the content) of a
   document that is attached or linked to the initiative
   (`document.changed <id> v<version> <title>`). A change to the tags of
   a document only does not wake it. An initiative that is not active
   does not wake it. The first
-  change makes a wake due in 5 minutes. More changes before then only add
-  their reason, up to 50.
+  change makes a wake due in 5 minutes. A reply, a check, a new
+  prerequisite, or a merge, release, or deploy makes it due in 1 minute,
+  because the ticket can be in the wrong stage. More changes before then
+  only add their reason, up to 50.
 - **Claims:** imbi-pm calls `POST /organizations/{org}/pm-agent/claims`
   and gets the oldest due wake, with the reasons, the guidance, the
   notes, the documents, and at most 100 open tickets. A document that a
@@ -1103,6 +1108,12 @@ itself.
   and due share of the initiative in each pool over 7 days, the open
   ticket that the most open tickets wait on and who holds it, and the
   other active initiatives with the people who hold their open tickets.
+  It gives the stages of the process, and for each open ticket its stage
+  and when it last went back, the facts that are true, its last 3 comments that are not from agents
+  (cut to 1,000 characters each), the last report of each of its checks,
+  and its open prerequisites. It also gives the last 20 proposals and
+  what became of each action, so the PM agent tries a failed move again.
+  Imbi refuses a move or a question that already waits for a person.
   With no due wake, once in 24 hours, it gets the daily pass: all
   the active initiatives. It then calls
   `POST /organizations/{org}/pm-agent/claims/{id}/done`. Changes after the
@@ -1152,6 +1163,22 @@ itself.
       they work now. A person who did not set hours can work at any
       time. A person sets them in **Settings > Availability**. The
       hand-off route of people does not check them.
+    - `move_ticket`: move a ticket from `from_stage` to another `stage` of
+      [the process](#the-process-of-an-initiative). Who holds that stage
+      gets the ticket, with the reason as the note. For example, a person
+      writes in a comment that the change is broken in testing, and the
+      PM agent sends the ticket back to `implementing`. It can also move
+      a ticket forward past finished work. It cannot move a ticket past a
+      gate or past a fact that is not true yet. The action fails while an
+      agent works the ticket, and Imbi refuses it when the ticket left
+      `from_stage`. After 3 moves back with nothing from a person on the
+      ticket in between, a person decides. The spending cap and a wait on
+      another initiative stop it when an agent holds or approves a stage.
+    - `ask_person`: ask a question as a comment on the ticket, for example
+      when a comment does not say what is wrong. The person who holds the
+      ticket also gets it as the note in To do. Imbi refuses it while an
+      agent holds the ticket. It fails while the last question of the PM
+      agent has no answer.
     - `close_ticket`: close a person ticket as `superseded`, with the
       reason as its note. An agent ticket gets a cancel.
     - `rank_ticket`: put a ticket right after another ticket (`after`),
@@ -1171,7 +1198,7 @@ itself.
     - `recommend_level`: Imbi never applies it. It stays in the log as
       `recommended`, for a person to read (PRD H1).
 
-    A change, a close, and a rank name a ticket of the initiative by its
+    A change, a move, a close, and a rank name a ticket of the initiative by its
     id, and `after` and each prerequisite of a change must be a ticket of
     the initiative too. Imbi refuses each other ticket, each other kind,
     and each action with a field that it does not know, such as an
