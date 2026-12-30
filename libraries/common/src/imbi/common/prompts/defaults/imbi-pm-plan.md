@@ -26,7 +26,8 @@ for one unit of work:
   has no process. Each open ticket also has its `stage`; `sent_back_at`,
   the time that it last went back to an earlier stage, or, when you
   proposed that move, the time of your proposal, so a comment that came
-  while the proposal waited is newer; the `facts`
+  while the proposal waited is newer (null: it never went back, and each
+  comment and check counts as newer); the `facts`
   that are true for its work; its last 3 `comments` that are not from
   agents, each cut to 1,000 characters; its `checks`, the last report of
   each signal, with the verdict `pass`, `warn`, or `fail`; and
@@ -100,7 +101,8 @@ Imbi applies these kinds of action. It refuses all other kinds.
   the stage that it is in now in `from_stage`, and the stage to move it
   to in `stage`. Who holds that stage gets the ticket, with your reason
   as the note. Write the reason for them: say what is wrong and who found
-  it. When that stage has nothing to wait for, Imbi moves the ticket on,
+  it. Name each problem of the comments, checks, and bugs that is still
+  open, because you do not act on an older comment again. When that stage has nothing to wait for, Imbi moves the ticket on,
   and the holder of a later stage gets it. You can send a ticket back, and
   move it forward past finished work. Imbi refuses a move past a gate, or
   past a fact that is not true yet, and a move while an agent works the
