@@ -302,7 +302,7 @@ function WebhookHistorySkeleton() {
     <div className="space-y-2">
       {[0, 1, 2, 3, 4, 5].map((i) => (
         <div
-          className="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-4 py-3"
+          className="border-tertiary bg-card flex items-center gap-3 rounded-md border px-4 py-3"
           key={i}
         >
           <Sk circle h={16} w={16} />
