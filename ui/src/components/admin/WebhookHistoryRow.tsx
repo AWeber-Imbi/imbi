@@ -47,7 +47,7 @@ export function WebhookHistoryRow({
 
   return (
     <div
-      className="rounded-md border border-slate-200 bg-white"
+      className="border-tertiary bg-card rounded-md border"
       data-testid="webhook-history-row"
     >
       <button
@@ -79,7 +79,7 @@ export function WebhookHistoryRow({
         </span>
       </button>
       {open ? (
-        <div className="bg-secondary space-y-3 border-t border-slate-200 px-4 py-3 text-sm">
+        <div className="bg-secondary border-tertiary space-y-3 border-t px-4 py-3 text-sm">
           <div className="flex items-center justify-between">
             <div className="text-secondary text-xs">
               project:{' '}
@@ -126,7 +126,7 @@ export function WebhookHistoryRow({
                     {h.status === 'succeeded' ? (
                       <CheckCircle2 className="text-success size-3" />
                     ) : (
-                      <XCircle className="size-3 text-rose-600" />
+                      <XCircle className="text-danger size-3" />
                     )}
                     <code className="text-xs">{h.handler}</code>
                     <span className="text-secondary text-xs">{h.status}</span>
@@ -136,7 +136,7 @@ export function WebhookHistoryRow({
                       </span>
                     ) : null}
                     {h.error ? (
-                      <span className="text-xs text-rose-700">{h.error}</span>
+                      <span className="text-danger text-xs">{h.error}</span>
                     ) : null}
                   </li>
                 ))}
@@ -148,7 +148,7 @@ export function WebhookHistoryRow({
               <summary className="text-secondary cursor-pointer text-xs font-medium uppercase">
                 Headers
               </summary>
-              <pre className="mt-1 overflow-x-auto rounded bg-slate-100 p-2 text-xs">
+              <pre className="bg-primary text-primary mt-1 overflow-x-auto rounded p-2 text-xs">
                 {JSON.stringify(headers, null, 2)}
               </pre>
             </details>
@@ -157,7 +157,7 @@ export function WebhookHistoryRow({
             <summary className="text-secondary cursor-pointer text-xs font-medium uppercase">
               Payload
             </summary>
-            <pre className="mt-1 overflow-x-auto rounded bg-slate-100 p-2 text-xs">
+            <pre className="bg-primary text-primary mt-1 overflow-x-auto rounded p-2 text-xs">
               {JSON.stringify(event.payload, null, 2)}
             </pre>
           </details>
