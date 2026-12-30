@@ -18,11 +18,11 @@ import uuid
 
 import orjson
 
-from imbi.api import tickets
+from imbi.api import settings, tickets
 from imbi.api.swarms import store as swarm_store
 from imbi.api.tickets import announce
 from imbi.api.tickets import store as ticket_store
-from imbi.common import graph, iggy, models, valkey
+from imbi.common import graph, iggy, models, slack_markdown, valkey
 
 LOGGER = logging.getLogger(__name__)
 
@@ -106,6 +106,22 @@ def project_run_state(ticket: Row) -> str:
     return 'failed'
 
 
+def ticket_description(swarm: Row, run: Row) -> str:
+    """Return the Markdown description of a ticket of ``run``, with links
+    to the swarm, its version, and the run. Without ``IMBI_UI_URL``, it
+    has no links."""
+    name, version, run_id = swarm['name'], run['version'], run['id']
+    base = settings.get_server_config().ui_url
+    if not base:
+        return f'Swarm {name!r} version {version}, run {run_id}.'
+    url = f'{base}/agents/swarms/{swarm["slug"]}'
+    return (
+        f'Swarm [{slack_markdown.escape(name)}]({url})'
+        f' [version {version}]({url}?tab=versions&version={version}),'
+        f' run [{run_id}]({url}/runs/{run_id}).'
+    )
+
+
 async def make_ticket(
     db: graph.Graph,
     tasks: tickets.TicketStore,
@@ -154,9 +170,7 @@ async def make_ticket(
         **{k: origin[k] for k in ('depth', 'lineage') if k in origin},
         **(extra or {}),
     }
-    description = (
-        f'Swarm {swarm["name"]!r} version {run["version"]}, run {run["id"]}.'
-    )
+    description = ticket_description(swarm, run)
     task = tickets.NewTask(
         organization_id=run['organization_id'],
         agent_id=assignee.agent_id,

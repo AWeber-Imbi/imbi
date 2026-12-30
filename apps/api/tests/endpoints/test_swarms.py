@@ -833,6 +833,14 @@ class RunTests(SwarmTestCase):
         self.assertEqual(response.status_code, 201, response.text)
 
     async def test_start_select_and_dispatch(self) -> None:
+        # Do not read IMBI_UI_URL from the environment.
+        patcher = mock.patch.object(
+            service.settings.get_server_config(),
+            'ui_url',
+            'https://imbi.example.com',
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
         await self.create_swarm()
         response = await self.start()
         self.assertEqual(
@@ -852,6 +860,12 @@ class RunTests(SwarmTestCase):
         self.assertIsNone(planner['prompt_version'])
         self.assertEqual(planner['team_id'], self.team_id)
         self.assertEqual(planner['origin']['task_kind'], 'swarm_planner')
+        url = 'https://imbi.example.com/agents/swarms/bump'
+        self.assertEqual(
+            planner['description'],
+            f'Swarm [Bump]({url}) [version 1]({url}?tab=versions&version=1),'
+            f' run [{run["id"]}]({url}/runs/{run["id"]}).',
+        )
 
         # The ticket list leaves out swarm tickets unless asked.
         response = await self.client.get(self.url())
@@ -3152,6 +3166,39 @@ class StartRunTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 caught.exception.detail['error'], 'internal_accountable'
             )
+
+
+class TicketDescriptionTests(unittest.TestCase):
+    def describe(self, ui_url: str, name: str) -> str:
+        config = mock.Mock(ui_url=ui_url)
+        with mock.patch.object(
+            service.settings, 'get_server_config', return_value=config
+        ):
+            return service.ticket_description(
+                {'name': name, 'slug': 'normalize-ci'},
+                {'id': 'run-1', 'version': 2},
+            )
+
+    def test_links_to_the_swarm_the_version_and_the_run(self) -> None:
+        url = 'https://imbi.example.com/agents/swarms/normalize-ci'
+        self.assertEqual(
+            self.describe('https://imbi.example.com', 'Normalize ci/test'),
+            f'Swarm [Normalize ci/test]({url})'
+            f' [version 2]({url}?tab=versions&version=2),'
+            f' run [run-1]({url}/runs/run-1).',
+        )
+
+    def test_escapes_the_name(self) -> None:
+        self.assertIn(
+            r'Swarm [\[x\]\(y\)](https://',
+            self.describe('https://imbi.example.com', '[x](y)'),
+        )
+
+    def test_has_no_links_without_a_ui_url(self) -> None:
+        self.assertEqual(
+            self.describe('', 'Normalize ci/test'),
+            "Swarm 'Normalize ci/test' version 2, run run-1.",
+        )
 
 
 class ClaimPluginTests(unittest.TestCase):
