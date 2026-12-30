@@ -3427,13 +3427,20 @@ class TicketStore:
 
     @_retry_deadlock
     async def ask_holder(
-        self, organization_id: str, short_id: str, question: str, actor: Actor
+        self,
+        organization_id: str,
+        short_id: str,
+        question: str,
+        actor: Actor,
+        *,
+        comment_key: str,
     ) -> bool:
         """Comment a question of the PM agent, and give it as a note to
         the person who holds the ticket. Nothing else changes: an open
         request stays open. Return ``False`` and write nothing when the
         last comment that is not from an agent is by ``actor``: nobody
-        answered it.
+        answered it. A repeat with the same ``comment_key`` writes nothing
+        and returns ``True``.
 
         Raises:
             TaskNotFound: No such task.
@@ -3446,6 +3453,8 @@ class TicketStore:
             task = write.task
             if task['assignee_kind'] == 'agent':
                 raise WrongAssigneeKind(short_id)
+            if await _has_comment(write.conn, task['id'], comment_key):
+                return True
             last = await _fetch_one(
                 write.conn,
                 'SELECT actor_id FROM tickets.events WHERE ticket_id = %s'
@@ -3456,7 +3465,9 @@ class TicketStore:
             )
             if last and last['actor_id'] == actor.id:
                 return False
-            await write.event('turn', {'body': question}, actor)
+            await write.event(
+                'turn', {'body': question, 'comment_key': comment_key}, actor
+            )
             if task['assignee']:
                 holder = _assignee_of(task)
                 await write.event(

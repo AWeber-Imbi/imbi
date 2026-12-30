@@ -26130,7 +26130,7 @@ export interface components {
             stage?: string | null;
             /**
              * Sent Back At
-             * @description When it last went back to an earlier stage. Somebody acted on each older comment and check.
+             * @description When it last went back to an earlier stage. Somebody acted on each older comment.
              */
             sent_back_at?: string | null;
             /**

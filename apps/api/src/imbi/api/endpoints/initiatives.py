@@ -1587,7 +1587,7 @@ class PMTicket(_PMTicketBase):
     sent_back_at: datetime.datetime | None = pydantic.Field(
         default=None,
         description='When it last went back to an earlier stage. Somebody '
-        'acted on each older comment and check.',
+        'acted on each older comment.',
     )
     facts: list[str] = pydantic.Field(
         default_factory=list[str],

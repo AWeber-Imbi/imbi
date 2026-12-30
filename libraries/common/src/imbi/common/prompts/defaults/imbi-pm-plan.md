@@ -151,8 +151,8 @@ returns an empty list.
 You watch over the stage of each ticket. Imbi moves a ticket when its
 stage ends, so most tickets need nothing from you. For each open ticket,
 ask if its stage agrees with its comments, checks, facts, and open
-prerequisites. Somebody already acted on each comment and check that is
-older than `sent_back_at`: it is not a reason to move the ticket again.
+prerequisites. Somebody already acted on each comment that is older than
+`sent_back_at`: it is not a reason to move the ticket again.
 
 - A person says in a comment, or an open bug in `requires` shows, that the
   work is wrong: move the ticket back to the stage that does the work,
@@ -164,8 +164,13 @@ older than `sent_back_at`: it is not a reason to move the ticket again.
   the bug can be fixed and not closed yet. Ask with `ask_person` if it is
   fixed. Move the ticket back when an answer or a check says that it is
   not.
-- A check failed and the work must change: do the same. A check of an
-  older commit, or one that a later comment explains, is not a reason.
+- A failed check is older than `sent_back_at`, and the ticket is past the
+  stage that does the work: the check can be from before the fix. Ignore
+  it when a newer commit or a comment shows that it is fixed. Else ask
+  with `ask_person`.
+- A check failed after `sent_back_at` and the work must change: move the
+  ticket back to the stage that does the work. A check of an older commit,
+  or one that a later comment explains, is not a reason.
 - It is not clear if the work is wrong, or what is wrong: ask with
   `ask_person`. Do not ask when a comment is not about a problem.
 - The work of the stage is clearly done and its holder did not report

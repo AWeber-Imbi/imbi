@@ -1234,7 +1234,7 @@ async def _on_ticket(
         elif isinstance(action, TicketMove):
             await _move(store, task, action, actor, changes)
         elif isinstance(action, PersonQuestion):
-            await _ask(store, task, action, actor, changes)
+            await _ask(store, task, proposal, action, actor, changes)
         elif isinstance(action, RequestAnswer) and action.to_person:
             if not await agent_requests.to_person(
                 db,
@@ -1313,6 +1313,7 @@ async def _close(
 async def _ask(
     store: tickets.TicketStore,
     task: Row,
+    proposal: Row,
     action: PersonQuestion,
     actor: tickets.Actor,
     changes: Row,
@@ -1326,7 +1327,13 @@ async def _ask(
     """
     try:
         asked = await store.ask_holder(
-            task['organization_id'], action.ticket, action.question, actor
+            task['organization_id'],
+            action.ticket,
+            action.question,
+            actor,
+            # A proposal has one question for a ticket, so a retry of the
+            # apply finds the one that it wrote.
+            comment_key=f'pm:{proposal["id"]}',
         )
     except tickets.WrongAssigneeKind as e:
         raise _Failed(f'An agent holds the ticket {action.ticket}') from e

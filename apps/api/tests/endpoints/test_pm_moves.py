@@ -391,10 +391,22 @@ class AskTests(PMMoveTestCase):
         short_id = (await self.ticket(initiative='LEADS'))['short_id']
         with self.assertRaises(tickets.WrongAssigneeKind):
             await self.store.ask_holder(
-                self.org, short_id, 'Which?', store.IMBI
+                self.org, short_id, 'Which?', store.IMBI, comment_key='k'
             )
         events = await self.get(f'{short_id}/events')
         self.assertNotIn('turn', [e['type'] for e in events])
+
+    async def test_a_retry_does_not_ask_again(self) -> None:
+        short_id = await self.person_ticket()
+        for key, asked in (('a', True), ('a', True), ('b', False)):
+            self.assertIs(
+                await self.store.ask_holder(
+                    self.org, short_id, 'Which?', store.IMBI, comment_key=key
+                ),
+                asked,
+            )
+        events = await self.get(f'{short_id}/events')
+        self.assertEqual([e['type'] for e in events].count('turn'), 1)
 
     async def test_one_proposal_has_no_repeats(self) -> None:
         await self.turn(propose_only=True)
