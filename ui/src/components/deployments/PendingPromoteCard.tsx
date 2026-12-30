@@ -94,11 +94,16 @@ export function PendingPromoteCard({
       }),
   })
 
-  // Auto-draft once when there is a non-empty range to summarize. With no
-  // prior tag the API drafts from the synced history up to the commit.
+  // Auto-draft for each selected commit. With no prior tag the API drafts
+  // from the synced history up to the commit.
   const hasDiff = !!selectedSha && commits.length > 0
   useEffect(() => {
-    if (draft || !hasDiff) return
+    // Cleared first, so a failed draft cannot leave the old commit's notes.
+    setDraft(null)
+    if (!tagDirty) setTag('')
+    if (!notesDirty) setNotes('')
+    if (!hasDiff) return
+    // A newer ``mutate`` drops this callback, so a slow reply is ignored.
     draftMutation.mutate(
       { headSha: selectedSha as string },
       { onSuccess: setDraft },
@@ -162,9 +167,13 @@ export function PendingPromoteCard({
   const selIdx = commits.findIndex((c) => c.sha === selectedSha)
   const heldCount = selIdx > 0 ? selIdx : 0
   const reset = () => {
-    setSelectedSha(commits.length > 0 ? commits[0].sha : fromTipSha)
-    setTag(draft?.version ?? '')
-    setNotes(draft?.notes_markdown ?? '')
+    const newestSha = commits.length > 0 ? commits[0].sha : fromTipSha
+    // A draft for another commit is dropped; the effect above drafts again.
+    const restored = newestSha === selectedSha ? draft : null
+    setSelectedSha(newestSha)
+    setDraft(restored)
+    setTag(restored?.version ?? '')
+    setNotes(restored?.notes_markdown ?? '')
     setTagDirty(false)
     setNotesDirty(false)
     setCiAcknowledged(false)
@@ -335,7 +344,7 @@ export function PendingPromoteCard({
               Regenerate with AI
             </Button>
           </div>
-          {isDrafting && !draft ? (
+          {isDrafting && !draft && !notesDirty ? (
             <DraftingNotes />
           ) : (
             <MarkdownEditor
