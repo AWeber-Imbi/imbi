@@ -5745,6 +5745,11 @@ export interface paths {
          *     response can't be parsed, or schema validation fails.  A base or
          *     head the source host does not have is a 422 (see
          *     :func:`_compare_refs`).
+         *
+         *     The draft is saved for everyone who can draft for the project. The
+         *     same commits, tag formats and dependency changes return the saved
+         *     draft without a call to Claude, until ``regenerate`` replaces it.  A
+         *     degraded draft is not saved.
          */
         post: operations["draft_release_notes_api_organizations__org_slug__projects__project_id__deployments_draft_release_notes_post"];
         delete?: never;
@@ -20981,6 +20986,11 @@ export interface components {
             head_sha: string;
             /** Last Tag */
             last_tag?: string | null;
+            /**
+             * Regenerate
+             * @default false
+             */
+            regenerate: boolean;
         };
         /**
          * DraftReleaseNotesResponse

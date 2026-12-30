@@ -87,11 +87,18 @@ export function ReleaseReadyCard({
   // release the API drafts from the synced history up to the commit.
   const canDraft = !!selectedSha
   const draftMutation = useMutation({
-    mutationFn: ({ headSha }: { headSha: string }) =>
+    mutationFn: ({
+      headSha,
+      regenerate,
+    }: {
+      headSha: string
+      regenerate?: boolean
+    }) =>
       draftReleaseNotes(orgSlug, projectId, {
         base_sha: drift.latest_tag_sha ?? '',
         head_sha: headSha,
         last_tag: drift.latest_tag,
+        regenerate,
       }),
   })
   const seedFromDraft = (data: DraftReleaseNotesResponse) => {
@@ -306,7 +313,7 @@ export function ReleaseReadyCard({
                 onClick={() => {
                   if (!selectedSha) return
                   draftMutation.mutate(
-                    { headSha: selectedSha },
+                    { headSha: selectedSha, regenerate: true },
                     {
                       onSuccess: (data) => {
                         setAiSuggestion({

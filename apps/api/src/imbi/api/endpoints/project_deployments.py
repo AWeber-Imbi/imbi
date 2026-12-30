@@ -13,6 +13,7 @@ import asyncio
 import collections.abc
 import datetime
 import functools
+import hashlib
 import importlib.resources
 import json
 import logging
@@ -24,6 +25,7 @@ import fastapi
 import httpx
 import nanoid
 import pydantic
+from valkey import asyncio as valkey
 
 from imbi.api import (
     blueprint_values,
@@ -229,6 +231,8 @@ class DraftReleaseNotesRequest(pydantic.BaseModel):
     base_sha: str
     head_sha: str
     last_tag: str | None = None
+    #: Draft again and replace the saved draft, instead of returning it.
+    regenerate: bool = False
 
 
 SemverBump = typing.Literal['major', 'minor', 'patch']
@@ -6202,6 +6206,14 @@ _SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$')
 
 _IMBI_TICKET_LINKS = '@@IMBI_TICKET_LINKS@@'
 
+#: Longer than a range usually waits for its release. A changed range has
+#: another key, so this only removes drafts that nobody reads any more.
+_DRAFT_TTL_SECONDS = 30 * 24 * 60 * 60
+#: The drafts that Claude is writing now, by key.
+_DRAFTS_IN_FLIGHT: dict[
+    str, asyncio.Task[llm.CompletionResult[DraftReleaseNotes]]
+] = {}
+
 
 @functools.cache
 def _release_notes_template() -> str:
@@ -6691,6 +6703,73 @@ async def _commits_through(project_id: str, head_sha: str) -> list[Commit]:
     ]
 
 
+def _draft_key(
+    project_id: str,
+    model: str,
+    system: str,
+    prompt: str,
+    today: datetime.date,
+) -> str:
+    """The Valkey key of the draft that these inputs give.
+
+    The prompt holds every input of the draft (commits, tag formats,
+    dependency changes), so a change to any of them gives another key.
+    The date is left out, or each draft would expire at midnight; for a
+    calendar version the suggested version in the prompt carries it.
+    """
+    undated = prompt.replace(f'Today: {today.isoformat()}\n', '', 1)
+    raw = json.dumps([model, system, undated])
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    return f'imbi:release-notes-draft:{project_id}:{digest}'
+
+
+async def _saved_draft(
+    client: valkey.Valkey | None, key: str
+) -> DraftReleaseNotes | None:
+    """The saved draft, or ``None`` when there is none to use."""
+    if client is None:
+        return None
+    try:
+        raw = await client.get(key)
+        return DraftReleaseNotes.model_validate_json(raw) if raw else None
+    except Exception:  # noqa: BLE001
+        LOGGER.debug('release-notes draft read failed', exc_info=True)
+        return None
+
+
+async def _save_draft(
+    client: valkey.Valkey | None, key: str, draft: DraftReleaseNotes
+) -> None:
+    """Save a draft for the next caller. Best-effort; never raises."""
+    if client is None:
+        return
+    try:
+        await client.set(key, draft.model_dump_json(), ex=_DRAFT_TTL_SECONDS)
+    except Exception:  # noqa: BLE001
+        LOGGER.debug('release-notes draft write failed', exc_info=True)
+
+
+async def _join_draft(
+    key: str,
+    draft: collections.abc.Callable[
+        [],
+        collections.abc.Coroutine[
+            typing.Any, typing.Any, llm.CompletionResult[DraftReleaseNotes]
+        ],
+    ],
+) -> llm.CompletionResult[DraftReleaseNotes]:
+    """The result of the ``draft`` call in flight for ``key``, or of a
+    new one. Everyone who waits gets the same result, degraded or not, so
+    a slow failure delays each of them once."""
+    task = _DRAFTS_IN_FLIGHT.get(key)
+    if task is None:
+        task = asyncio.create_task(draft())
+        _DRAFTS_IN_FLIGHT[key] = task
+        task.add_done_callback(lambda _: _DRAFTS_IN_FLIGHT.pop(key, None))
+    # A request that goes away must not cancel the call for the others.
+    return await asyncio.shield(task)
+
+
 @project_deployments_router.get('/tag-formats')
 async def get_tag_formats(
     org_slug: str,
@@ -6730,6 +6809,7 @@ async def draft_release_notes(
         ),
     ],
     anthropic: InjectAnthropicClient,
+    valkey_client: OptionalValkeyClient,
     today: _local_time.LocalToday,
     source: str | None = None,
 ) -> DraftReleaseNotesResponse:
@@ -6743,6 +6823,11 @@ async def draft_release_notes(
     response can't be parsed, or schema validation fails.  A base or
     head the source host does not have is a 422 (see
     :func:`_compare_refs`).
+
+    The draft is saved for everyone who can draft for the project. The
+    same commits, tag formats and dependency changes return the saved
+    draft without a call to Claude, until ``regenerate`` replaces it.  A
+    degraded draft is not saved.
     """
     await _require_delivery_enabled(db, project_id)
     resolved, ctx, credentials = await _resolve_and_context(
@@ -6786,26 +6871,43 @@ async def draft_release_notes(
     )
     if tickets:
         tickets = await shipped.only_tickets(db.pool, ctx.org_id, tickets)
-    completion = await anthropic.complete_json(
-        _build_release_notes_prompt(
-            ctx.project_slug,
-            body.last_tag,
-            body.base_sha,
-            body.head_sha,
-            commits,
-            tag_formats,
-            fallback.version,
-            await _dependency_changes(
-                db, project_id, body.last_tag, body.head_sha
-            ),
-            ticket_keys=tickets,
-            today=today,
+    prompt = _build_release_notes_prompt(
+        ctx.project_slug,
+        body.last_tag,
+        body.base_sha,
+        body.head_sha,
+        commits,
+        tag_formats,
+        fallback.version,
+        await _dependency_changes(
+            db, project_id, body.last_tag, body.head_sha
         ),
-        schema=DraftReleaseNotes,
-        fallback=fallback,
-        system=_release_notes_system(org_slug),
-        cache_system_prompt=True,
-        subject=auth.principal_name,
+        ticket_keys=tickets,
+        today=today,
+    )
+    system = _release_notes_system(org_slug)
+    key = _draft_key(
+        project_id, anthropic.default_model, system, prompt, today
+    )
+
+    async def draft() -> llm.CompletionResult[DraftReleaseNotes]:
+        completion = await anthropic.complete_json(
+            prompt,
+            schema=DraftReleaseNotes,
+            fallback=fallback,
+            system=system,
+            cache_system_prompt=True,
+            subject=auth.principal_name,
+        )
+        if not completion.degraded:
+            await _save_draft(valkey_client, key, completion.data)
+        return completion
+
+    saved = None if body.regenerate else await _saved_draft(valkey_client, key)
+    completion = (
+        llm.CompletionResult(data=saved)
+        if saved
+        else await _join_draft(key, draft)
     )
     notes = completion.data
     # Below 1.0.0 a breaking change is a minor bump; label it as one.
