@@ -1250,9 +1250,11 @@ itself.
 - **Who is asked:** when a proposal waits, imbi-slackbot sends a direct
   message to one person: the person in the approver role, else the person
   in the `product-owner` role, else the person who made the initiative.
-  The message has the summary, each action with its reason, a link to the
-  proposal, and a form to accept or reject all of it. To clear single
-  actions, open the proposal in Imbi. When Slack refuses the direct
+  The message has the summary, a link to the proposal, each action with
+  every field that it sets, and a form to accept or reject all of it.
+  When the message cannot show all of that in 2000 characters, it is only
+  a notice with the link, and you decide in Imbi. To clear single actions, open the
+  proposal in Imbi. When Slack refuses the direct
   message, it goes to the `slack_channel` of the initiative, if there is
   one. After the decision, in Slack or in Imbi, the message shows who
   decided, and the accepted actions that Imbi could not apply. The

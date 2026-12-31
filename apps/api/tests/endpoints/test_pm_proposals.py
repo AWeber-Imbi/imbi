@@ -630,7 +630,8 @@ class NoticeTests(PMProposalTestCase):
         # Only the actions that wait.
         self.assertEqual(
             entry['why'],
-            '- **Create ticket Add the index**: Part 3 has no ticket.',
+            '- #1 **Create ticket Add the index**: Part 3 has no ticket.\n'
+            '  - description: Add the index of part 3.',
         )
 
     async def test_the_decision_closes_the_form(self) -> None:
@@ -752,9 +753,30 @@ class NoticeTextTests(unittest.TestCase):
         self.assertEqual(found['title'], 'Proposal')
         self.assertEqual(
             found['why'],
-            '- **Move ticket T-1 from review to testing**: All checks passed.',
+            '- #1 **Move ticket T-1 from review to testing**: '
+            'All checks passed.',
         )
-        long = entry([move | {'reason': 'x' * 900}])['why']
-        self.assertTrue(long.endswith('…'))
-        self.assertLess(len(long), 600)
-        self.assertTrue(entry([move] * 12)['why'].endswith('\n- and 2 more'))
+        full = entry([move | {'reason': 'x' * 900}] * 12)['why']
+        self.assertEqual(full.count('x' * 900), 12)
+        self.assertIn('- #12 ', full)
+        change = {
+            'action': 'change_ticket',
+            'ticket': 'T-1',
+            'title': 'New',
+            'assignee': 'a@x.io',
+            'prerequisites': ['T-2', 'T-3'],
+            'reason': 'Why.',
+        }
+        self.assertEqual(
+            entry([change])['why'],
+            '- #1 **Change ticket T-1**: Why.\n'
+            '  - title: New\n'
+            '  - assignee: a@x.io\n'
+            '  - prerequisites: T-2, T-3',
+        )
+        rank = {'action': 'rank_ticket', 'ticket': 'T-1', 'after': None}
+        self.assertIn('after: first', entry([rank])['why'])
+        hidden = move | {'reason': 'See [docs](http://x) <!-- y'}
+        self.assertIn(
+            r'See \[docs\]\(http://x\) &lt;!-- y', entry([hidden])['why']
+        )
