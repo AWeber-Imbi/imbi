@@ -12,6 +12,8 @@ resolved (in the UI or in Slack) or withdrawn (by a hand-off or a close).
 An entry with ``swarm_run`` set is not a request: it tells the owner
 team of a swarm, in ``slack_channel``, that a run finished or paused
 (:func:`imbi.api.swarms.service.notify`).
+An entry with ``proposal`` set is a proposal of the PM agent that waits
+for a person (:mod:`imbi.api.pm_notices`).
 """
 
 import logging

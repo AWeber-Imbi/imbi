@@ -142,6 +142,23 @@ def entry(**overrides: typing.Any) -> dict[str, typing.Any]:
     } | overrides
 
 
+def proposal(**overrides: typing.Any) -> dict[str, typing.Any]:
+    return (
+        entry(
+            proposal=True,
+            short_id='SDLC',
+            ticket_title='SDLC flow',
+            agent_name='The PM agent',
+            request_id='p-1',
+            kind='approval',
+            title='Move T-7 on',
+            why='- **Move ticket** T-7',
+            options=None,
+        )
+        | overrides
+    )
+
+
 def fields(spec: forms.FormSpec) -> dict[str, typing.Any]:
     return {f.id: f for f in spec.fields}
 
@@ -203,6 +220,23 @@ class FormSpecTests(helpers.TestCase):
         self.assertIn(
             '[T-7](https://imbi.test/tickets/aweber/T-7)', spec.intro
         )
+
+    def test_proposal(self) -> None:
+        with self.override_environment(IMBI_UI_URL='https://imbi.test'):
+            handoffs.links.settings._slackbot_settings = None
+            try:
+                spec = ticket_requests.form_spec(proposal())
+            finally:
+                handoffs.links.settings._slackbot_settings = None
+        self.assertEqual(
+            ['Accept', 'Reject'], fields(spec)['decision'].options
+        )
+        self.assertIn(
+            '[SDLC](https://imbi.test/initiatives/SDLC/decisions/p-1)'
+            '** · SDLC flow',
+            spec.intro,
+        )
+        self.assertIn('The PM agent asks for approval', spec.intro)
 
     def test_secret_question_is_refused(self) -> None:
         with self.assertRaises(pydantic.ValidationError):
@@ -434,6 +468,13 @@ class PostTests(FlowTestCase):
         text = self.slack.posts[0]['markdown_text']
         self.assertIn('Answer it in Imbi.', text)
         self.assertNotIn('API key', text)
+
+    async def test_refused_form_of_a_proposal(self) -> None:
+        await ticket_requests.post(
+            self.slack, self.runtime, proposal(title='Which API key?')
+        )
+        (post,) = self.slack.posts
+        self.assertIn('This proposal needs input', str(post))
 
     async def test_refused_form_title_cannot_broadcast(self) -> None:
         await ticket_requests.post(
@@ -813,6 +854,24 @@ class CloseTests(FlowTestCase):
         ):
             await ticket_requests.close(self.slack, RESOLVED)
 
+    async def test_a_decided_proposal(self) -> None:
+        await ticket_requests.post(self.slack, self.runtime, proposal())
+        await ticket_requests.close(
+            self.slack,
+            {
+                'resolved': True,
+                'proposal': True,
+                'short_id': 'SDLC',
+                'request_id': 'p-1',
+                'status': 'accepted',
+                'answer': None,
+                'resolved_by': 'ada@example.com',
+            },
+        )
+        (update,) = self.slack.updates
+        self.assertIn('SDLC proposal accepted', str(update['blocks']))
+        self.assertIn('Accepted by ada@example.com', str(update['blocks']))
+
     async def test_unknown_request_changes_nothing(self) -> None:
         await ticket_requests.close(self.slack, RESOLVED)
         self.assertEqual([], self.slack.updates)
@@ -882,11 +941,43 @@ class AnswerTests(helpers.TestCase):
             )
 
     async def rejected(
-        self, response: httpx.Response, values: dict[str, typing.Any]
+        self,
+        response: httpx.Response,
+        values: dict[str, typing.Any],
+        metadata: dict[str, typing.Any] | None = None,
     ) -> forms.Rejected:
         with self.assertRaises(forms.Rejected) as raised:
-            await self.answer(response, values)
+            await self.answer(response, values, metadata)
         return raised.exception
+
+    async def test_a_proposal_is_decided(self) -> None:
+        for decision in ('Accept', 'Reject'):
+            with self.subTest(decision=decision):
+                self.calls.clear()
+                await self.answer(
+                    httpx.Response(200, json={}),
+                    {'decision': decision},
+                    {'ticket_request': proposal()},
+                )
+                (request,) = self.calls
+                self.assertTrue(
+                    request.url.path.endswith(
+                        '/organizations/aweber/initiatives/SDLC/proposals/p-1/'
+                        + decision.lower()
+                    )
+                )
+                self.assertEqual({}, orjson.loads(request.content))
+
+    async def test_a_refused_decision_of_a_proposal(self) -> None:
+        for status, retry in ((403, True), (404, False), (409, False)):
+            with self.subTest(status=status):
+                error = await self.rejected(
+                    httpx.Response(status, json={'detail': 'Not now'}),
+                    {'decision': 'Accept'},
+                    {'ticket_request': proposal()},
+                )
+                self.assertEqual('Not now.', error.message)
+                self.assertEqual(retry, error.retry)
 
     async def test_answer_resolves_the_request(self) -> None:
         handled = await self.answer(

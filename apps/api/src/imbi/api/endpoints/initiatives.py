@@ -29,6 +29,7 @@ from imbi.api import (
     pm_chat,
     pm_claims,
     pm_digest,
+    pm_notices,
     pm_proposals,
     swarms,
     teams,
@@ -1916,8 +1917,9 @@ async def finish_pm_work(
     and records each action that the PM agent cannot take. It applies
     the others at once when the initiative has auto-approve on, or has
     no approver and propose only is off. Else the proposal waits for a
-    person. After the daily pass, Imbi posts the status digest of each
-    initiative with daily digest on to its Slack channel (PRD I4).
+    person, and imbi-slackbot asks them. After the daily pass, Imbi
+    posts the status digest of each initiative with daily digest on to
+    its Slack channel (PRD I4).
 
     Raises:
         403: The caller does not have ``initiative:plan``.
@@ -1941,8 +1943,13 @@ async def finish_pm_work(
         raise fastapi.HTTPException(
             status_code=404, detail='The claim is not open'
         ) from e
-    if proposal is not None and proposal['status'] == 'applied':
-        await pm_proposals.apply(db, store, org_slug, org_id, proposal)
+    if proposal is not None:
+        if proposal['status'] == 'applied':
+            await pm_proposals.apply(db, store, org_slug, org_id, proposal)
+        else:
+            background_tasks.add_task(
+                pm_notices.waiting, db, org_slug, proposal
+            )
     if done.initiative_id is None:
         background_tasks.add_task(_send_digests, db, org_id)
 
@@ -2141,7 +2148,7 @@ async def list_initiative_proposals(
         else None
     )
     response.headers['Link'] = build_link_header(request, following)
-    may = _refused_decider(auth, row) is None
+    may = refused_decider(auth, row) is None
     return [
         InitiativeProposal.model_validate(
             p | {'may_decide': may and p['status'] == 'pending'}
@@ -2150,7 +2157,7 @@ async def list_initiative_proposals(
     ]
 
 
-def _refused_decider(auth: permissions.AuthContext, row: Row) -> str | None:
+def refused_decider(auth: permissions.AuthContext, row: Row) -> str | None:
     """Why the caller cannot decide a proposal; None: the caller
     decides. The person in the role that approves decides. With no such
     person, a person with ``initiative:process`` decides (PRD H3,
@@ -2172,8 +2179,8 @@ def _refused_decider(auth: permissions.AuthContext, row: Row) -> str | None:
 
 def _may_decide(auth: permissions.AuthContext, row: Row) -> str:
     """Return the email of the person who decides, or raise 403; see
-    :func:`_refused_decider`."""
-    refused = _refused_decider(auth, row)
+    :func:`refused_decider`."""
+    refused = refused_decider(auth, row)
     if refused is not None or auth.user is None:
         raise fastapi.HTTPException(status_code=403, detail=refused)
     return auth.user.email
@@ -2243,9 +2250,12 @@ async def accept_initiative_proposal(
         accept=True,
         cleared=frozenset(data.cleared),
     )
-    return InitiativeProposal.model_validate(
-        await pm_proposals.apply(db, store, org_slug, org_id, found)
-    )
+    waited = [
+        at for at, a in enumerate(found['actions']) if a['state'] == 'pending'
+    ]
+    applied = await pm_proposals.apply(db, store, org_slug, org_id, found)
+    await pm_notices.decided(key.upper(), applied, waited)
+    return InitiativeProposal.model_validate(applied)
 
 
 @initiatives_router.post('/{key}/proposals/{proposal_id}/reject')
@@ -2265,6 +2275,6 @@ async def reject_initiative_proposal(
         409: The proposal was decided already.
 
     """
-    return InitiativeProposal.model_validate(
-        await _decide(org_id, key, proposal_id, db, auth, accept=False)
-    )
+    found = await _decide(org_id, key, proposal_id, db, auth, accept=False)
+    await pm_notices.decided(key.upper(), found)
+    return InitiativeProposal.model_validate(found)

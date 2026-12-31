@@ -347,7 +347,7 @@ A ticket that another ticket, its dependent, depends on. A gating prerequisite h
 The tickets that have not started, in the order in which work starts. Critical tickets are first, then initiatives take turns. People set the order inside an initiative.
 
 **To do**:
-The tickets that wait on a person, each with one action (answer, review, verify, merge, ship, or go / no-go) and the hours that it can wait. The level of the ticket's initiative changes the hours.
+The tickets that wait on a person, each with one action (answer, review, verify, merge, ship, or go / no-go) and the hours that it can wait. The level of the ticket's initiative changes the hours. It also has the proposals of the PM agent that the person decides.
 _Avoid_: stage, for the action
 
 **Work next**:

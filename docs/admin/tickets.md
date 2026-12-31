@@ -1247,6 +1247,17 @@ itself.
   after the decision. One apply of a proposal runs at a time, and the
   key of each ticket prevents a second ticket, so a retry does not pass
   the ticket limit again.
+- **Who is asked:** when a proposal waits, imbi-slackbot sends a direct
+  message to one person: the person in the approver role, else the person
+  in the `product-owner` role, else the person who made the initiative.
+  The message has the summary, each action with its reason, a link to the
+  proposal, and a form to accept or reject all of it. To clear single
+  actions, open the proposal in Imbi. When Slack refuses the direct
+  message, it goes to the `slack_channel` of the initiative, if there is
+  one. After the decision, in Slack or in Imbi, the message shows who
+  decided, and the accepted actions that Imbi could not apply. The
+  proposal is also in the **To do** list on Home of that person, when
+  they have the permission to decide it.
 - **The tickets:** the owner is the person in the `product-owner` role of
   the initiative, else the person who made the initiative. The service
   account of imbi-pm makes them, not a person. Imbi makes one ticket for

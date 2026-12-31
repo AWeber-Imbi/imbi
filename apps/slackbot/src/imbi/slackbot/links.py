@@ -99,6 +99,14 @@ def ticket_url(org: str, short_id: str) -> str | None:
     return f'{ui_url}/tickets/{org}/{short_id}' if ui_url else None
 
 
+def proposal_url(key: str, proposal_id: str) -> str | None:
+    """Return the UI link of a proposal of the initiative ``key``;
+    ``None`` without ``IMBI_UI_URL``."""
+    ui_url = settings.get_slackbot_settings().ui_url
+    path = f'{urllib.parse.quote(key, "")}/decisions/{proposal_id}'
+    return f'{ui_url}/initiatives/{path}' if ui_url else None
+
+
 def swarm_run_url(swarm_slug: str, run_id: str) -> str | None:
     """Return the UI link of a swarm run; ``None`` without ``IMBI_UI_URL``."""
     ui_url = settings.get_slackbot_settings().ui_url

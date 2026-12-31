@@ -2,11 +2,14 @@
 Postgres that ``root:services`` boots."""
 
 import typing
+import unittest
 import uuid
 from unittest import mock
 
+import orjson
+
 from apps.api.tests.endpoints import test_pm_agent
-from imbi.api import models, pm_proposals
+from imbi.api import models, pm_notices, pm_proposals
 from imbi.api.auth import permissions
 
 Row = dict[str, typing.Any]
@@ -585,3 +588,173 @@ class ApprovalTests(PMProposalTestCase):
         self.assertEqual(again[1]['state'], 'applied', again[1])
         self.assertEqual(again[1]['ticket'], actions[1]['ticket'])
         self.assertEqual(await self.pm_tickets(), 2)
+
+
+class NoticeTests(PMProposalTestCase):
+    """A proposal that waits is sent to Slack and is in To do."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.valkey = mock.AsyncMock()
+        patcher = mock.patch.object(
+            pm_notices.valkey, 'get_client', return_value=self.valkey
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def sent(self) -> list[Row]:
+        return [
+            orjson.loads(call.args[1]['request'])
+            for call in self.valkey.xadd.await_args_list
+            if 'request' in call.args[1]
+        ]
+
+    async def todo(self) -> list[Row]:
+        response = await self.client.get(self.url('todo'))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()['proposals']
+
+    async def test_a_waiting_proposal_is_sent(self) -> None:
+        await self.turn(propose_only=True)
+        proposal = await self.propose(
+            _ticket(), {'action': 'rank_ticket', 'reason': 'Refused.'}
+        )
+        (entry,) = self.sent()
+        self.assertEqual(entry['recipient'], self.email)
+        self.assertEqual(entry['request_id'], proposal['id'])
+        self.assertEqual(
+            (entry['proposal'], entry['short_id'], entry['kind']),
+            (True, 'LEADS', 'approval'),
+        )
+        self.assertEqual(entry['title'], 'Plan')
+        # Only the actions that wait.
+        self.assertEqual(
+            entry['why'],
+            '- **Create ticket Add the index**: Part 3 has no ticket.',
+        )
+
+    async def test_the_decision_closes_the_form(self) -> None:
+        await self.turn(propose_only=True)
+        for verb, status in (('reject', 'rejected'), ('accept', 'accepted')):
+            with self.subTest(verb=verb):
+                proposal = await self.propose(_ticket())
+                await self.decide(proposal, verb)
+                entry = self.sent()[-1]
+                self.assertTrue(entry['resolved'])
+                self.assertEqual(entry['request_id'], proposal['id'])
+                self.assertEqual(
+                    (entry['status'], entry['resolved_by']),
+                    (status, self.email),
+                )
+
+    async def test_an_accept_that_does_nothing_says_so(self) -> None:
+        await self.turn(propose_only=True)
+        proposal = await self.propose(
+            _ticket(), {'action': 'rank_ticket', 'reason': 'Refused.'}
+        )
+        # Now Imbi refuses the ticket.
+        response = await self.client.put(self.path('LEADS/depends-on/SEARCH'))
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.decide(proposal, 'accept')
+        self.assertEqual(response.status_code, 200, response.text)
+        answer = self.sent()[-1]['answer']
+        self.assertIn('Not applied: Create ticket Add the index. ', answer)
+        self.assertIn('waits on another initiative', answer)
+        # The refused action of the proposal was never accepted.
+        self.assertNotIn('Rank', answer)
+
+    async def test_an_applied_proposal_sends_nothing(self) -> None:
+        proposal = await self.propose(_ticket())
+        self.assertEqual(proposal['status'], 'applied')
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(await self.todo(), [])
+
+    async def test_a_failed_send_keeps_the_proposal(self) -> None:
+        await self.turn(propose_only=True)
+        self.valkey.xadd.side_effect = ConnectionError
+        proposal = await self.propose(_ticket())
+        self.assertEqual(proposal['status'], 'pending')
+        with mock.patch.object(
+            pm_notices.valkey, 'get_client', side_effect=RuntimeError
+        ):
+            response = await self.decide(proposal, 'reject')
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_to_do_of_the_person_who_decides(self) -> None:
+        response = await self.patch('LEADS', approval={'role': 'lead'})
+        self.assertEqual(response.status_code, 200, response.text)
+        proposal = await self.propose(_ticket())
+        self.assertEqual(self.sent()[0]['recipient'], self.member)
+        self.assertEqual(await self.todo(), [])
+        self.user = self.user.model_copy(update={'email': self.member})
+        (waiting,) = await self.todo()
+        self.assertEqual(waiting['id'], proposal['id'])
+        self.assertEqual(waiting['initiative'], 'LEADS')
+        self.assertTrue(waiting['may_decide'])
+        response = await self.decide(proposal, 'reject')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(await self.todo(), [])
+
+    async def test_to_do_needs_the_permissions(self) -> None:
+        await self.turn(propose_only=True)
+        await self.propose(_ticket())
+        self.assertEqual(len(await self.todo()), 1)
+        # They made the initiative, but cannot decide.
+        self.permissions -= {'initiative:process'}
+        self.assertEqual(await self.todo(), [])
+        self.permissions |= {'initiative:process'}
+        self.permissions -= {'initiative:read'}
+        self.assertEqual(await self.todo(), [])
+
+
+class NoticeTextTests(unittest.TestCase):
+    def test_decider(self) -> None:
+        row: Row = {
+            'roles': {'lead': 'lead@x.io', 'product-owner': 'po@x.io'},
+            'approval': {'role': 'lead'},
+            'created_by': 'me@x.io',
+        }
+        self.assertEqual(pm_notices.decider(row), 'lead@x.io')
+        row['approval'] = {'role': 'nobody'}
+        self.assertEqual(pm_notices.decider(row), 'po@x.io')
+        row['roles'] = {}
+        self.assertEqual(pm_notices.decider(row), 'me@x.io')
+
+    def test_text(self) -> None:
+        def entry(actions: list[Row]) -> Row:
+            return pm_notices._entry(
+                'acme',
+                {
+                    'id': 'p-1',
+                    'summary': '',
+                    'actions': [
+                        {'action': a, 'state': 'pending'} for a in actions
+                    ],
+                    'initiative': {
+                        'key': 'LEADS',
+                        'name': 'Leads',
+                        'slack_channel': None,
+                        'roles': {},
+                        'approval': {},
+                        'created_by': 'me@x.io',
+                    },
+                },
+            )
+
+        move = {
+            'action': 'move_ticket',
+            'ticket': 'T-1',
+            'from_stage': 'review',
+            'stage': 'testing',
+            'reason': 'All\nchecks passed.',
+        }
+        found = entry([move])
+        self.assertEqual(found['title'], 'Proposal')
+        self.assertEqual(
+            found['why'],
+            '- **Move ticket T-1 from review to testing**: All checks passed.',
+        )
+        long = entry([move | {'reason': 'x' * 900}])['why']
+        self.assertTrue(long.endswith('…'))
+        self.assertLess(len(long), 600)
+        self.assertTrue(entry([move] * 12)['why'].endswith('\n- and 2 more'))

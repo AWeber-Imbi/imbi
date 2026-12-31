@@ -5,6 +5,9 @@ import { Link } from 'react-router-dom'
 import { ticketsPath } from '@/components/agents/agentsNav'
 import { ProgressNote } from '@/components/agents/ProgressNote'
 import { formatElapsed, statusLabel } from '@/components/agents/taskEvents'
+import { initiativePath } from '@/components/initiatives/initiativeData'
+import { ProposalBody } from '@/components/initiatives/InitiativeDecisions'
+import { Card } from '@/components/ui/card'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import {
   SegmentedControl,
@@ -25,7 +28,7 @@ import { useUrlParam } from '@/hooks/useUrlParam'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { plural } from '@/lib/plural'
 import { cn } from '@/lib/utils'
-import type { TicketTodoItem, WorkNext } from '@/types'
+import type { TicketTodoItem, TodoProposal, WorkNext } from '@/types'
 
 import { useHandedOffTickets, useTodo, useWorkNext } from './queries'
 import { RankPanel } from './RankPanel'
@@ -80,6 +83,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
 
   const active = todo.data.tickets.filter((t) => t.stage !== 'held')
   const held = todo.data.tickets.filter((t) => t.stage === 'held')
+  const proposals = todo.data.proposals ?? []
   const [next, ...rest] = active
   const counts = { all: rest.length } as Record<'all' | Stage, number>
   for (const s of STAGE_ORDER)
@@ -101,7 +105,9 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
       <p className="text-secondary text-base">
         {active.length === 0 ? (
           <strong className="text-primary font-medium">
-            Nothing waits on you.
+            {proposals.length
+              ? 'No tickets wait on you.'
+              : 'Nothing waits on you.'}
           </strong>
         ) : (
           <>
@@ -117,6 +123,10 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
           </>
         )}
       </p>
+
+      {proposals.length > 0 && (
+        <Proposals orgSlug={orgSlug} proposals={proposals} />
+      )}
 
       {next && (
         <>
@@ -475,6 +485,49 @@ function Meta({ orgSlug, t }: { orgSlug: string; t: TicketTodoItem }) {
 function projectsLabel(t: TicketTodoItem): null | string {
   if (t.projects.length > 1) return `${t.projects.length} projects`
   return t.projects[0]?.slug ?? null
+}
+
+/** The proposals of the PM agent that the user decides, oldest first. */
+function Proposals({
+  orgSlug,
+  proposals,
+}: {
+  orgSlug: string
+  proposals: TodoProposal[]
+}) {
+  return (
+    <section aria-label="Proposals" className="flex flex-col gap-3">
+      <p className="text-overline text-tertiary -mb-1 uppercase">
+        {plural(proposals.length, {
+          one: '# proposal waits',
+          other: '# proposals wait',
+        })}{' '}
+        for your decision
+      </p>
+      {proposals.map((p) => (
+        <Card className="flex flex-col gap-3 p-4" key={p.id}>
+          <div className="flex flex-col gap-0.5">
+            <Link
+              className="text-primary text-sm font-medium hover:underline"
+              to={initiativePath(p.initiative, 'decisions', p.id)}
+            >
+              {p.summary}
+            </Link>
+            <span className="text-tertiary text-xs">
+              <span className="font-mono">{p.initiative}</span> ·{' '}
+              {p.initiative_name}
+            </span>
+          </div>
+          <ProposalBody
+            initiative={{ key: p.initiative }}
+            open
+            orgSlug={orgSlug}
+            proposal={p}
+          />
+        </Card>
+      ))}
+    </section>
+  )
 }
 
 function PullRequestLink({

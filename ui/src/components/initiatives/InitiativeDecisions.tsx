@@ -189,7 +189,7 @@ export function ProposalBody({
   orgSlug,
   proposal: p,
 }: {
-  initiative: Initiative
+  initiative: Pick<Initiative, 'key'>
   open: boolean
   orgSlug: string
   proposal: InitiativeProposal
@@ -305,7 +305,7 @@ function Approval({
   orgSlug,
   proposal,
 }: {
-  initiative: Initiative
+  initiative: Pick<Initiative, 'key'>
   orgSlug: string
   proposal: InitiativeProposal
 }) {
@@ -322,17 +322,18 @@ function Approval({
           )
         : rejectInitiativeProposal(orgSlug, initiative.key, proposal.id),
     onError: (error) => toast.error(extractApiErrorDetail(error)),
-    // A reject changes only the log; an accept also makes tickets.
+    // A reject changes the log and To do; an accept also makes tickets.
     onSettled: (_, __, accept) =>
       Promise.all(
         [
           queryKeys.initiatives(orgSlug, initiative.key, 'proposals'),
           // The PM tab has its own list of the proposals.
           queryKeys.initiatives(orgSlug, initiative.key, 'pm-proposals'),
+          // To do has the proposals that wait on the user.
+          queryKeys.tickets(orgSlug),
           ...(accept
             ? [
                 queryKeys.initiatives(orgSlug, initiative.key),
-                queryKeys.tickets(orgSlug),
                 // A change or a close of a ticket.
                 queryKeys.ticket(orgSlug),
               ]
