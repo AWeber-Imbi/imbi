@@ -12,7 +12,7 @@ import psycopg
 import pydantic
 from psycopg import sql
 
-from imbi.api import memory, settings, upload_orgs
+from imbi.api import memory, realtime, settings, upload_orgs
 from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -1376,7 +1376,10 @@ _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
 
 
 @organizations_router.delete(
-    '/{slug}', status_code=204, tags=['Organizations']
+    '/{slug}',
+    status_code=204,
+    tags=['Organizations'],
+    dependencies=[fastapi.Depends(realtime.publishes_permissions)],
 )
 async def delete_organization(
     slug: str,

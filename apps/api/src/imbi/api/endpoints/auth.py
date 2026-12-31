@@ -16,7 +16,7 @@ import psycopg
 import pydantic
 from valkey import asyncio as valkey_module
 
-from imbi.api import models, settings
+from imbi.api import models, realtime, settings
 from imbi.api.auth import (
     authorization_codes,
     local_auth,
@@ -39,6 +39,7 @@ from imbi.api.identity import repository as identity_repository
 from imbi.api.middleware import rate_limit
 from imbi.api.scoring import OptionalValkeyClient
 from imbi.common import graph
+from imbi.common import realtime as events
 from imbi.common.auth import core
 from imbi.common.plugins import errors as plugin_errors
 
@@ -1422,6 +1423,9 @@ async def _handle_refresh_reuse(
     if cascade_rows:
         raw = graph.parse_agtype(cascade_rows[0].get('revoked_count'))
         cascaded = int(raw or 0)
+    if cascaded:
+        # The caller raises 401, so no router dependency publishes.
+        await events.publish_permissions()
     # Zero siblings means the family was already revoked. A token that
     # was revoked only seconds ago is usually two tabs that sent the
     # same cookie at once (each rotation creates its pair before the
@@ -1679,7 +1683,11 @@ async def refresh_token(
     )
 
 
-@auth_router.post('/logout', status_code=204)
+@auth_router.post(
+    '/logout',
+    status_code=204,
+    dependencies=[fastapi.Depends(realtime.publishes_permissions)],
+)
 @rate_limit.limiter.limit('30/minute')  # type: ignore[untyped-decorator]
 async def logout(
     request: fastapi.Request,

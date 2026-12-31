@@ -38,6 +38,7 @@ from imbi.api import (
     initiatives,
     pm_chat,
     pm_claims,
+    pm_events,
     teams,
     tickets,
 )
@@ -1129,7 +1130,16 @@ async def apply(
             (proposal['id'],),
         )
         proposal = await cursor.fetchone() or proposal
-        return await _apply(db, store, org_slug, org_id, proposal)
+        proposal = await _apply(db, store, org_slug, org_id, proposal)
+    await pm_events.publish_for(
+        db,
+        org_slug,
+        org_id,
+        proposal['initiative_id'],
+        proposal['decided_by'] or 'imbi',
+        'proposals',
+    )
+    return proposal
 
 
 async def _apply(

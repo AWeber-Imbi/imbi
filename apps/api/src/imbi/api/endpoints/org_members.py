@@ -24,7 +24,7 @@ import fastapi
 import pydantic
 
 from imbi.api import email as mailer
-from imbi.api import models, settings
+from imbi.api import models, realtime, settings
 from imbi.api.auth import local_auth, permissions
 from imbi.api.auth import organizations as org_auth
 from imbi.api.endpoints import _helpers, users
@@ -34,7 +34,10 @@ from imbi.common import patch as json_patch
 
 LOGGER = logging.getLogger(__name__)
 
-org_members_router = fastapi.APIRouter(tags=['Organizations'])
+org_members_router = fastapi.APIRouter(
+    tags=['Organizations'],
+    dependencies=[fastapi.Depends(realtime.publishes_permissions)],
+)
 
 _MANAGE = fastapi.Depends(
     permissions.require_permission('organization:members:manage')
