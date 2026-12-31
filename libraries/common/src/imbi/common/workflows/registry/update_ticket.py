@@ -1,6 +1,7 @@
 """Update ticket: change the type, the stage, other custom fields,
-labels, roles, or due date of a ticket, comment on it, reopen it, hand
-it to someone, or set the status of a person ticket.
+labels, roles, or due date of a ticket, put it in an initiative, comment
+on it, reopen it, hand it to someone, or set the status of a person
+ticket.
 
 imbi-api makes each change for the engine
 (``POST .../steps/{node_id}/update-ticket``) through the same ticket
@@ -136,6 +137,15 @@ class Params(pydantic.BaseModel):
         default=None,
         description='The new due date, YYYY-MM-DD. "" clears it.',
     )
+    initiative: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description='The key of the initiative that the ticket joins, or a '
+        'reference. Its process puts the ticket in a stage and gives it to '
+        'who holds that stage, so set stage and hand_off in a later step. '
+        'A ticket in a different initiative stays there, and the step '
+        'fails.',
+    )
     comment: str | None = pydantic.Field(
         default=None,
         min_length=1,
@@ -173,6 +183,15 @@ class Params(pydantic.BaseModel):
             raise ValueError('set the stage with stage, not custom_fields')
         return value
 
+    @pydantic.model_validator(mode='after')
+    def _joins_alone(self) -> typing.Self:
+        if self.initiative and (self.stage or self.hand_off):
+            raise ValueError(
+                'set stage and hand_off in a step after the one that sets '
+                'initiative'
+            )
+        return self
+
 
 class Output(pydantic.BaseModel):
     #: The short id of the ticket, such as ``T-12``.
@@ -190,6 +209,8 @@ class Output(pydantic.BaseModel):
     assignee_kind: str | None = None
     roles: dict[str, str] | None = None
     labels: list[str] | None = None
+    #: The key of the initiative of the ticket after the step.
+    initiative: str | None = None
     #: The step changed the ticket.
     changed: bool = False
     #: ``None`` when the step has no ``hand_off``. ``False`` when nobody
@@ -223,8 +244,8 @@ STEP = step_type.StepType(
     category='action',
     label='Update ticket',
     description='Moves a ticket to a stage, changes its custom fields, '
-    'labels, roles, or due date, comments on it, reopens it, hands it '
-    'off, or sets the status of a person ticket.',
+    'labels, roles, or due date, puts it in an initiative, comments on '
+    'it, reopens it, hands it off, or sets the status of a person ticket.',
     params=Params,
     output=Output,
     sample_output={
@@ -236,6 +257,7 @@ STEP = step_type.StepType(
         'assignee_kind': 'person',
         'roles': {'tester': 'person@example.com'},
         'labels': ['sample-label'],
+        'initiative': 'SAMPLE',
         'changed': True,
         'handed_off': True,
     },

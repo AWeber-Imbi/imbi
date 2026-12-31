@@ -1182,6 +1182,10 @@ class FollowsParent(ValueError):
     """A ticket with a parent has the initiative of its parent."""
 
 
+class OtherInitiative(ValueError):
+    """The ticket is in a different initiative."""
+
+
 class TooManyTickets(ValueError):
     """The filters match more than :data:`MAX_MOVED` tickets."""
 
@@ -4601,6 +4605,44 @@ class TicketStore:
             stages.GateOpen: See :func:`_move`.
 
         """
+        task, _ = await self._set_initiative(
+            organization_id, short_id, initiative, actor, skip_gates=skip_gates
+        )
+        return task
+
+    @_retry_deadlock
+    async def join_initiative(
+        self,
+        organization_id: str,
+        short_id: str,
+        initiative: str,
+        actor: Actor,
+    ) -> tuple[Row, bool]:
+        """Put a task that has no initiative, with its descendants, in
+        the initiative with this key. Return it, and whether it changed.
+
+        Raises:
+            OtherInitiative: The task is in a different initiative.
+
+        And the errors of :meth:`set_initiative`.
+
+        """
+        return await self._set_initiative(
+            organization_id, short_id, initiative, actor, join=True
+        )
+
+    async def _set_initiative(
+        self,
+        organization_id: str,
+        short_id: str,
+        initiative: str | None,
+        actor: Actor,
+        *,
+        skip_gates: bool = False,
+        join: bool = False,
+    ) -> tuple[Row, bool]:
+        """See :meth:`set_initiative` and, for ``join``,
+        :meth:`join_initiative`."""
         async with self._pool.connection() as conn:
             async with conn.transaction():
                 await _lock_trees(conn, organization_id)
@@ -4611,7 +4653,9 @@ class TicketStore:
                     conn, organization_id, short_id, closed=None
                 )
                 if task['initiative_id'] == new_id:
-                    return task
+                    return task, False
+                if join and task['initiative_id'] is not None:
+                    raise OtherInitiative(short_id)
                 if task['parent_id'] is not None:
                     raise FollowsParent(short_id)
                 moved = await _move(
@@ -4623,7 +4667,7 @@ class TicketStore:
                     skip_gates=skip_gates,
                 )
         await _publish_moved(moved)
-        return next(w.task for w in moved if w.task['id'] == task['id'])
+        return next(w.task for w in moved if w.task['id'] == task['id']), True
 
     @_retry_deadlock
     async def add_to_initiative(

@@ -425,6 +425,7 @@ before its runs start.
 | `url` | The link to the task in the UI. `null` when `IMBI_UI_URL` is not set |
 | `project` | The slug of the first project of the task. `null` when the task has no project |
 | `project_types` | The project type slugs of the first project, such as `["library"]`. Empty when the task has no project |
+| `initiative` | The key of the initiative of the ticket, such as `CSL`. `null` when it is in none |
 | `agent` | The slug of the agent |
 | `cost_usd` | The cost of the task in USD |
 | `type` | `bug`, `task`, or `feature` |
@@ -471,7 +472,7 @@ toward the 25-runs-per-hour limit, and the limit does not stop them.
 The output also has the ticket attributes of [Ticket state
 changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
 `cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
-`custom_fields`, and `project_types`.
+`custom_fields`, `project_types`, and `initiative`.
 
 A person who cannot read tickets sees only `task_id` and `status` of a
 run that a comment started.
@@ -530,7 +531,7 @@ release writes starts no run.
 The output also has the ticket attributes of [Ticket state
 changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
 `cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
-`custom_fields`, and `project_types`. `custom_fields` holds the values when the run
+`custom_fields`, `project_types`, and `initiative`. `custom_fields` holds the values when the run
 starts, which a later write can have changed; `changes` holds the values
 of the write.
 
@@ -1465,7 +1466,7 @@ port, and its output has only `task_id`.
 The output also has the ticket attributes of [Ticket state
 changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
 `cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
-`custom_fields`, and `project_types`.
+`custom_fields`, `project_types`, and `initiative`.
 
 `pull_requests` lists the pull request links of the ticket and of its
 descendants, then the
@@ -1524,6 +1525,7 @@ give an agent context in `hand_off.note` instead.
 | `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
 | `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization. `null` clears a role, for example `{"tester": null}`; a role that is not set stays unset. A role that you clear can still come from the initiative of the ticket |
 | `due_date` | The new due date, as `YYYY-MM-DD`. `""` clears it |
+| `initiative` | The key of the initiative that the ticket joins, such as `SDLC`, or one plain reference. The subtickets of the ticket join too. When the initiative has a [process](tickets.md#the-process-of-an-initiative), the ticket starts in its first stage, or keeps its stage when the process has it, and who holds that stage gets the ticket. So a step with `initiative` has no `stage` and no `hand_off`: use a later step. The step does not move a ticket out of an initiative: when the ticket is in a different one, the step fails with `other_initiative`. The step checks the `custom_fields` against the blueprints that match the ticket before it joins |
 | `comment` | A comment on the ticket |
 | `comment_key` | Skip the comment when the ticket already has a comment with this key, for example `merged:{{ trigger.sha }}`. Without it, the key is the run and the step, so a repeat of the step does not comment twice. Imbi does not see the keys of a ticket whose activity was archived after it closed |
 | `reopen` | `true` reopens the ticket when it is closed |
@@ -1544,7 +1546,7 @@ give an agent context in `hand_off.note` instead.
 | `notify` | `false` sends no [handoff message](tickets.md#handoff-messages-in-slack) in Slack, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
 
 The step makes its changes in this order: the reopen, the fields, the
-comment, the hand-off, then the status. A reopen with a hand-off gives
+initiative, the comment, the hand-off, then the status. A reopen with a hand-off gives
 the ticket to the new assignee in the reopen when that person or agent
 is the target before the step changes anything. A person ticket whose `hand_off.roles`
 reads a role that the same step sets in `roles` reopens under its
@@ -1573,7 +1575,10 @@ Errors:
 | `session_open`, `chain_pinned` | An agent works the ticket now |
 | `cancel_pending` | A cancel of the ticket is not done yet |
 | `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
-| `initiative_closed` | The ticket cannot reopen: its initiative is done or cancelled |
+| `initiative_closed` | The initiative that the ticket would join, or the initiative of a ticket that would reopen, is done or cancelled |
+| `initiative_not_found` | The organization has no initiative with the key in `initiative` |
+| `other_initiative` | The ticket is in a different initiative than `initiative` |
+| `follows_parent` | The ticket has a parent, so it can only have the initiative of its parent |
 | `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
 | `gate_open` | The ticket waits for the approver of its stage |
 | `stage_refused` | The process did not allow the stage, after the step made a different change |
@@ -1596,7 +1601,7 @@ A workflow with this step needs `ticket:manage` to activate, and
 `ticket:create` too when `hand_off.agent_id` is set.
 
 **Output:** `task_id`, `stage`, `status` (the status after the step), `custom_fields`, `assignee`, `assignee_kind`, `roles`,
-`labels`, `changed` (`true` when the step changed the ticket),
+`labels`, `initiative` (the key), `changed` (`true` when the step changed the ticket),
 `handed_off` (`null` without `hand_off`, `false` when nobody matched),
 `stage_refused` (`true` when `stage_from` did not allow the current stage, or the process did not allow the new one),
 `status_refused` (`true` when the ticket refused `status`),

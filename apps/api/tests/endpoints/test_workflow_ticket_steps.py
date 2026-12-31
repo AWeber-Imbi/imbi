@@ -795,6 +795,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
                 'assignee_kind': 'person',
                 'roles': {'tester': self.tester, 'product-owner': self.lead},
                 'labels': [label, 'new-one'],
+                'initiative': None,
                 'changed': True,
                 'handed_off': None,
                 'stage_refused': False,
@@ -1534,6 +1535,95 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertFalse(response.json()['changed'])
         turns = [e for e in await self.events(short_id) if e['type'] == 'turn']
         self.assertEqual(len(turns), 1)
+
+    async def test_joins_an_initiative(self) -> None:
+        await self.make_initiative(self.tasks, {'tester': self.tester})
+        table = [
+            {
+                'stage': stage,
+                'exit': 'finished',
+                'holder': {
+                    'agent': None,
+                    'team': None,
+                    'owner_team': False,
+                    'roles': ['tester'],
+                },
+                'approver': {'agent': None, 'role': None},
+            }
+            for stage in ('analysis', 'implementing')
+        ]
+        async with self.tasks._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.initiatives SET stages = %s'
+                ' WHERE organization_id = %s',
+                (pg_json.Jsonb(table), self.org),
+            )
+        task = await self.ticket(assignee=self.lead)
+        params = {'ticket': task['short_id'], 'initiative': 'leads'}
+        with mock.patch.object(
+            tickets.store, '_fields_filter', mock.AsyncMock(return_value=True)
+        ):
+            response = await self.update(params)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(
+            (body['initiative'], body['stage'], body['assignee']),
+            ('LEADS', 'analysis', self.tester),
+        )
+        self.assertTrue(body['changed'])
+        # The workflows of the first stage start.
+        [row] = await self.tasks.field_changes(task['id'])
+        self.assertEqual(
+            row['changes'],
+            [{'field': 'stage', 'from': None, 'to': 'analysis'}],
+        )
+        # It is there already.
+        body = (await self.update(params)).json()
+        self.assertFalse(body['changed'])
+        self.assertEqual(body['initiative'], 'LEADS')
+
+    async def test_does_not_leave_an_initiative(self) -> None:
+        await self.make_initiative(self.tasks, {})
+        task = await self.ticket(initiative='LEADS')
+        async with self.tasks._pool.connection() as conn:
+            for key, status in (('SDLC', 'active'), ('OLD', 'done')):
+                await conn.execute(
+                    'INSERT INTO tickets.initiatives (id, organization_id,'
+                    ' key, name, description, level, kind, status,'
+                    ' assignees, roles, guidance, approval, created_by)'
+                    " VALUES (%s, %s, %s, %s, '', 'medium', 'stream', %s,"
+                    " '[]', '{}', '', '{}', %s)",
+                    (uuid.uuid4(), self.org, key, key, status, self.email),
+                )
+        for key, code in (
+            ('SDLC', 'other_initiative'),
+            ('OLD', 'initiative_closed'),
+            ('NOPE', 'initiative_not_found'),
+        ):
+            with self.subTest(key):
+                response = await self.update(
+                    {'ticket': task['short_id'], 'initiative': key}
+                )
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(response.json()['detail']['error'], code)
+        row = await self.get(task['short_id'])
+        self.assertEqual(row['initiative']['key'], 'LEADS')
+
+    async def test_a_subticket_follows_its_parent(self) -> None:
+        await self.make_initiative(self.tasks, {})
+        parent = await self.ticket()
+        child = await self.ticket(parent=parent['short_id'])
+        response = await self.update(
+            {'ticket': child['short_id'], 'initiative': 'LEADS'}
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'follows_parent')
+        response = await self.update(
+            {'ticket': parent['short_id'], 'initiative': 'LEADS'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        row = await self.get(child['short_id'])
+        self.assertEqual(row['initiative']['key'], 'LEADS')
 
     async def test_hand_off_to_a_role_of_the_initiative(self) -> None:
         await self.make_initiative(

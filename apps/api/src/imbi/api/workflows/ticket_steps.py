@@ -358,6 +358,10 @@ _WRITE_ERRORS: dict[type[Exception], str] = {
     ticket_store.TaskOpen: 'not_closed',
     stages.GateOpen: 'gate_open',
     stages.StageRefused: 'stage_refused',
+    ticket_store.InitiativeNotFound: 'initiative_not_found',
+    ticket_store.InitiativeClosed: 'initiative_closed',
+    ticket_store.FollowsParent: 'follows_parent',
+    ticket_store.OtherInitiative: 'other_initiative',
 }
 
 
@@ -723,6 +727,11 @@ async def _apply(
         except stages.StageRefused as e:
             raise _Refused('stage_refused', str(e)) from e
         progress.changed |= wrote
+    if params.initiative is not None:
+        progress.task, wrote = await tasks.join_initiative(
+            org_id, short_id, params.initiative.upper(), actor
+        )
+        progress.changed |= wrote
     key = params.comment_key or comment_key
     if params.comment and not await tasks.has_comment(
         progress.task['id'], key
@@ -891,6 +900,7 @@ def _output(
         assignee_kind=task['assignee_kind'],
         roles=ticket_rows.effective_roles(task),
         labels=list(task['labels'] or []),
+        initiative=custom_fields.initiative_key(task),
         changed=progress.changed,
         handed_off=None if params.hand_off is None else progress.handed_off,
         status_refused=progress.status_refused,
@@ -908,8 +918,8 @@ async def update(
     """Apply an ``update_ticket`` step and return its output.
 
     The changes are made in this order, each in its own write: a
-    reopen, the fields, the comment, the hand-off, the status (see
-    :func:`_set_status`). A reopen with a
+    reopen, the fields, the initiative, the comment, the hand-off, the
+    status (see :func:`_set_status`). A reopen with a
     hand-off gives the ticket to the new assignee in the reopen, except
     on a person ticket whose hand-off reads a role that the same update
     changes: that reopen keeps the assignee, and the hand-off is its

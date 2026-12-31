@@ -443,6 +443,8 @@ class TicketAttributes(pydantic.BaseModel):
     #: The project type slugs of the first project, such as
     #: ``["library"]``. Empty when the task has no project.
     project_types: list[str] | None = None
+    #: The key of the initiative. ``None`` when the task is in none.
+    initiative: str | None = None
 
 
 #: The sample values of :class:`TicketAttributes`.
@@ -460,6 +462,7 @@ SAMPLE_ATTRIBUTES: dict[str, typing.Any] = {
     'team': 'sample-team',
     'custom_fields': {'severity': 'sev2'},
     'project_types': ['http-api'],
+    'initiative': 'SAMPLE',
 }
 
 

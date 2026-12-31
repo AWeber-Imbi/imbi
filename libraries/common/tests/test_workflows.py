@@ -892,6 +892,17 @@ class RegistryTestCase(unittest.TestCase):
                 {'ticket': 'T-1', 'custom_fields': {'stage': 'done'}}
             )
 
+    def test_update_ticket_joins_an_initiative_alone(self) -> None:
+        params = registry.STEP_TYPES['update_ticket'].params
+        step = {'ticket': 'T-1', 'initiative': 'SDLC'}
+        params.model_validate({**step, 'labels_add': ['a']})
+        for more in ({'stage': 'review'}, {'hand_off': {}}):
+            with (
+                self.subTest(more),
+                self.assertRaises(pydantic.ValidationError),
+            ):
+                params.model_validate({**step, **more})
+
     def test_update_ticket_status(self) -> None:
         params = registry.STEP_TYPES['update_ticket'].params
         self.assertIsNone(params.model_validate({'ticket': 'T-1'}).status)
