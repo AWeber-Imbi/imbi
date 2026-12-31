@@ -184,13 +184,13 @@ unset.
 | `IMBI_CLIENT_API_TOKEN` | SecretStr | required | Bearer token for the `imbi.common.api` client |
 | `IMBI_CLIENT_USER_AGENT` | str | none | `User-Agent` for the `imbi.common.api` client. Unset: `imbi-common/<version>`. |
 | `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS` | str | `''` | `true` lets imbi-api and imbi-workflows call an AI provider base URL whose host is not a public address (private, loopback, link-local, unique-local), and imbi-api give it to an agent runner. Set it for an in-cluster gateway. Default: such a base URL is refused. |
-| `POSTHOG_HOST` | str | none | PostHog ingestion host. Default: `https://us.i.posthog.com`. |
-| `POSTHOG_AI_PRIVACY_MODE` | str | none | `false` puts prompt and output text in AI events. Default: `true`. |
-| `SERVICE` | str | `unknown` | Server name sent to Sentry, and the `service` property of PostHog events |
 | `POSTHOG_ERROR_TRACKING` | str | none | `false` stops sending exceptions to PostHog. Default: `true`. |
 | `POSTHOG_MCP_ANALYTICS` | str | none | `true` sends a `$mcp_tool_call` event for each MCP tool call, with the agent intent but without arguments or results |
 | `POSTHOG_AI_OBSERVABILITY` | str | none | `true` sends a `$ai_generation` event for each assistant, Slack bot, and generative prompt run LLM call |
-| `POSTHOG_API_KEY` | str | none | PostHog project key. Unset: PostHog is off. |
+| `POSTHOG_API_KEY` | str | `''` | PostHog project key. Unset: PostHog is off. |
+| `POSTHOG_HOST` | str | none | PostHog ingestion host. Default: `https://us.i.posthog.com`. |
+| `POSTHOG_AI_PRIVACY_MODE` | str | none | `false` puts prompt and output text in AI events. Default: `true`. |
+| `SERVICE` | str | `unknown` | Server name sent to Sentry, and the `service` property of PostHog events |
 | `IMBI_PROMPT_RENDER_INPROCESS` | str | `''` | `true` renders in the service process. For debugging only: it removes the isolation. |
 | `IMBI_PROMPT_WORKERS` | int | `2` | Prompt render worker processes per service process |
 | `IMBI_PROMPT_WORKER_MAX_RENDERS` | int | `500` | Renders before a worker is replaced |
