@@ -476,6 +476,14 @@ class PostTests(FlowTestCase):
         (post,) = self.slack.posts
         self.assertIn('This proposal needs input', str(post))
 
+    async def test_a_proposal_that_does_not_show_in_full(self) -> None:
+        await ticket_requests.post(
+            self.slack, self.runtime, proposal(why='- ' + 'x' * 2000)
+        )
+        (post,) = self.slack.posts
+        self.assertIn('This proposal needs input', str(post))
+        self.assertNotIn('Accept', str(post))
+
     async def test_refused_form_title_cannot_broadcast(self) -> None:
         await ticket_requests.post(
             self.slack,
