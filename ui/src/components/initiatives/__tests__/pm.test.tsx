@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  getInitiativeProposal,
   listInitiativeProposals,
   listPMRuns,
   runPMAgent,
 } from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
-import type { Initiative, PMMessage } from '@/types'
+import type { Initiative, InitiativeProposal, PMMessage } from '@/types'
 
 import { InitiativePM } from '../InitiativePM'
 
@@ -15,6 +16,7 @@ const held = vi.hoisted(() => ({ permissions: new Set<string>() }))
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/endpoints')>()),
+  getInitiativeProposal: vi.fn(),
   listInitiativeProposals: vi.fn(),
   listPMRuns: vi.fn(),
   runPMAgent: vi.fn(),
@@ -56,6 +58,25 @@ describe('InitiativePM', () => {
     await waitFor(() =>
       expect(runPMAgent).toHaveBeenCalledWith('acme', 'FLEET', 'Audit billing'),
     )
+  })
+
+  it('sends the attached decision with an empty draft', async () => {
+    window.history.pushState({}, '', '?about=p1')
+    vi.mocked(getInitiativeProposal).mockResolvedValue({
+      actions: [],
+      id: 'p1',
+      summary: 'Ask the owner',
+    } as unknown as InitiativeProposal)
+    render(<InitiativePM initiative={fleet} orgSlug="acme" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(runPMAgent).toHaveBeenCalledWith(
+        'acme',
+        'FLEET',
+        expect.stringMatching(/^About the decision .*\(p1\):$/),
+      ),
+    )
+    window.history.pushState({}, '', '/')
   })
 
   it('runs with no message field without initiative:process', async () => {

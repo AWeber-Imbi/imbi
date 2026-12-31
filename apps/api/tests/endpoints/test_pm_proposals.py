@@ -705,6 +705,7 @@ class DecisionLogTests(PMProposalTestCase):
         )
         first = await self.add('applied')
         second = await self.add('applied', at='2026-01-11T00:00:00+00:00')
+        self.assertEqual(await self.ids(order='newest'), [second, first, old])
         url = self.path('LEADS/proposals')
         params: Row | None = {'limit': 1}
         seen: list[str] = []
@@ -718,7 +719,6 @@ class DecisionLogTests(PMProposalTestCase):
                     self.path(f'LEADS/proposals/{old}/reject')
                 )
         self.assertEqual(seen, [old, second, first])
-        self.assertEqual(await self.ids(order='newest'), [second, first, old])
         response = await self.client.get(self.path(f'LEADS/proposals/{old}'))
         self.assertEqual(response.json()['status'], 'rejected')
         response = await self.client.get(

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
@@ -102,6 +102,7 @@ function Composer({
   const canRun = useHasPermission('initiative:write', orgSlug)
   const canDirect = useHasPermission('initiative:process', orgSlug)
   const [draft, setDraft] = useState('')
+  const edits = useRef(0)
   // The decision that "Discuss with PM" attached to the draft.
   const [params, patch] = useUrlPatch()
   const about = params.get('about')
@@ -114,9 +115,9 @@ function Composer({
   const prefix = attached
     ? `About the decision "${proposalTitle(attached).slice(0, 200)}" (${attached.id}):\n`
     : ''
-  const message = typed ? prefix + typed : ''
-  // Do not send the text without the decision that it is about.
-  const waits = !!typed && attaching && !attached
+  const message = (prefix + typed).trim()
+  // Do not start a run without the decision that it is about.
+  const waits = attaching && !attached
   const excess = message.length - 4000
   const run = useInitiativeMutation(orgSlug, () =>
     runPMAgent(orgSlug, initiative.key, message),
@@ -128,10 +129,11 @@ function Composer({
       onSubmit={(e) => {
         e.preventDefault()
         // Keep the text that the person typed while the request ran.
+        const sent = edits.current
         run.mutate(undefined, {
           onSuccess: () => {
-            setDraft((now) => (now.trim() === typed ? '' : now))
-            if (typed) patch({ about: null })
+            if (edits.current === sent) setDraft('')
+            if (prefix) patch({ about: null })
           },
         })
       }}
@@ -158,7 +160,10 @@ function Composer({
         <Textarea
           aria-label="Message to the PM agent"
           maxLength={4000 - prefix.length}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            edits.current += 1
+            setDraft(e.target.value)
+          }}
           placeholder="Direction for this run (optional)"
           value={draft}
         />
