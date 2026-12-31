@@ -7834,7 +7834,10 @@ async def _start(
     if stage is None:
         await _enter(write, process, 0, actor)
     else:
-        await _request_move(write, process, stage, None, actor)
+        # The PM agent can start a ticket past the first stage, with the
+        # limits of its moves.
+        pm = write.task['origin_kind'] == PM_ORIGIN
+        await _request_move(write, process, stage, None, actor, pm=pm)
 
 
 def _place(process: Row, stage: typing.Any) -> int:

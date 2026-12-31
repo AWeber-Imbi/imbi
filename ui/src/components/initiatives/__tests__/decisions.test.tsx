@@ -66,6 +66,24 @@ describe('InitiativeDecisions', () => {
     )
   })
 
+  it('shows the stage of an action', async () => {
+    vi.mocked(listInitiativeProposals).mockResolvedValue({
+      proposals: [
+        {
+          ...proposal,
+          actions: [
+            {
+              ...action('First'),
+              action: { ...action('First').action, stage: 'implementing' },
+            },
+          ],
+        },
+      ],
+    })
+    show()
+    expect(await screen.findByText('implementing')).toBeInTheDocument()
+  })
+
   it('rejects with no body', async () => {
     vi.mocked(rejectInitiativeProposal).mockResolvedValue(proposal)
     show()

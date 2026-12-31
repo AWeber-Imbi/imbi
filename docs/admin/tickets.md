@@ -1153,7 +1153,12 @@ itself.
       title, description, assignee (a person or an agent), projects,
       prerequisites, and the part of a spec that it serves. With no
       assignee, it goes to the team that owns all its projects. While the
-      initiative waits on another active initiative, Imbi refuses it.
+      initiative waits on another active initiative, Imbi refuses it. The
+      ticket starts in the first stage of
+      [the process](#the-process-of-an-initiative), or in the `stage` of
+      the action: for example, in `implementing` when another ticket has
+      its design. It cannot start past a gate or past a fact that is not
+      true yet.
     - `create_analysis_ticket`: work for an agent. The ticket is hidden,
       and it does not follow the process of the initiative. It has no
       projects: Imbi refuses one with projects, because an analysis only
