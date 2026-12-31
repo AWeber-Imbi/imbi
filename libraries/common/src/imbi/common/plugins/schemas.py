@@ -26,6 +26,7 @@ import psycopg
 from psycopg import sql
 
 from imbi.common import settings
+from imbi.common.graph import client
 from imbi.common.plugins.base import (
     PluginEdgeLabel,
     PluginManifest,
@@ -202,7 +203,7 @@ async def _ensure_vlabel_index(
     cols = sql.SQL(', ').join(
         sql.SQL(
             'ag_catalog.agtype_access_operator(properties, \'"{}"\'::agtype)',
-        ).format(sql.SQL(attr))
+        ).format(client.trusted_sql(attr))
         for attr in attributes
     )
     unique_clause = sql.SQL('UNIQUE ') if unique else sql.SQL('')

@@ -8,6 +8,7 @@ throughout the codebase.
 """
 
 import asyncio
+import datetime
 import json
 import logging
 import pathlib
@@ -347,7 +348,7 @@ def python_init_file_path(
 
 def resolve_path(
     context: models.WorkflowContext,
-    path: models.ResourceUrl | None,
+    path: models.ResourceUrl | pathlib.Path | str | None,
     default_scheme: str = 'file',
 ) -> pathlib.Path:
     """Resolve a path relative to the workflow context working directory."""
@@ -492,7 +493,7 @@ async def run_command(
         if stdout_str:
             LOGGER.debug('STDOUT: %s', stdout_str)
 
-        return process.returncode, stdout_str, stderr_str
+        return process.returncode or 0, stdout_str, stderr_str
 
 
 def parse_timeout(value: str) -> float:
@@ -505,4 +506,6 @@ def parse_timeout(value: str) -> float:
     seconds = pytimeparse2.parse(value)
     if seconds is None:
         raise ValueError(f'Invalid timeout format: {value}')
+    if isinstance(seconds, datetime.timedelta):
+        return seconds.total_seconds()
     return float(seconds)

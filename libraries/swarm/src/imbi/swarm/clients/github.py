@@ -397,7 +397,7 @@ class GitHub(http.BaseURLHTTPClient):
         return pr
 
     async def _get_most_recent_workflow_run_id(
-        self, org: str, repo_name: str, branch: str = 'main'
+        self, org: str, repo_name: str, branch: str | None = 'main'
     ) -> int | None:
         """Get the most recent workflow run ID for a repository.
 

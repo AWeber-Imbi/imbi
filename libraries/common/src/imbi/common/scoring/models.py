@@ -38,10 +38,9 @@ class _PolicyBase(pydantic.BaseModel):
     targets: list[str] = pydantic.Field(default_factory=list)
 
 
-class AttributePolicy(_PolicyBase):
-    """Map an attribute value to 0-100 via a value or range table."""
+class _ValueMapPolicy(_PolicyBase):
+    """The attribute and the score maps of the two attribute policies."""
 
-    category: typing.Literal['attribute'] = 'attribute'
     attribute_name: str
     value_score_map: dict[str, int] | None = None
     range_score_map: dict[str, int] | None = None
@@ -56,8 +55,7 @@ class AttributePolicy(_PolicyBase):
             return json.loads(v)
         return v
 
-    @pydantic.model_validator(mode='after')
-    def _exactly_one_map(self) -> typing.Self:
+    def _exactly_one_map_check(self) -> typing.Self:
         has_value_map = self.value_score_map is not None
         has_range_map = self.range_score_map is not None
         if has_value_map == has_range_map:
@@ -88,7 +86,17 @@ class AttributePolicy(_PolicyBase):
         return None
 
 
-class EdgeAttributePolicy(AttributePolicy):
+class AttributePolicy(_ValueMapPolicy):
+    """Map an attribute value to 0-100 via a value or range table."""
+
+    category: typing.Literal['attribute'] = 'attribute'
+
+    @pydantic.model_validator(mode='after')
+    def _exactly_one_map(self) -> typing.Self:
+        return self._exactly_one_map_check()
+
+
+class EdgeAttributePolicy(_ValueMapPolicy):
     """Score an attribute on the project's ``DEPLOYED_IN`` edges.
 
     v1 reads only ``Project -[:DEPLOYED_IN]-> Environment`` edges, the
@@ -104,14 +112,12 @@ class EdgeAttributePolicy(AttributePolicy):
     ``missing_score``.
     """
 
-    # Narrows the AttributePolicy discriminator to its own value.
-    category: typing.Literal['edge_attribute'] = 'edge_attribute'  # type: ignore[assignment]
+    category: typing.Literal['edge_attribute'] = 'edge_attribute'
     environment_slug: str | None = None
     present_score: int = pydantic.Field(default=100, ge=0, le=100)
     missing_score: int = pydantic.Field(default=0, ge=0, le=100)
 
-    # Replaces the AttributePolicy check: with no map, the policy
-    # scores presence.
+    # Unlike AttributePolicy, no map is valid: the policy scores presence.
     @pydantic.model_validator(mode='after')
     def _exactly_one_map(self) -> typing.Self:
         if self.value_score_map is not None and (

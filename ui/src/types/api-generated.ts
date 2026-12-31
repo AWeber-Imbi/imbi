@@ -18510,12 +18510,6 @@ export interface components {
             priority: number;
             /** Targets */
             targets?: string[];
-            /**
-             * Category
-             * @default attribute
-             * @constant
-             */
-            category: "attribute";
             /** Attribute Name */
             attribute_name: string;
             /** Value Score Map */
@@ -18526,6 +18520,12 @@ export interface components {
             range_score_map?: {
                 [key: string]: number;
             } | null;
+            /**
+             * Category
+             * @default attribute
+             * @constant
+             */
+            category: "attribute";
         };
         /**
          * AuthProvider
@@ -21256,12 +21256,6 @@ export interface components {
             priority: number;
             /** Targets */
             targets?: string[];
-            /**
-             * Category
-             * @default edge_attribute
-             * @constant
-             */
-            category: "edge_attribute";
             /** Attribute Name */
             attribute_name: string;
             /** Value Score Map */
@@ -21272,6 +21266,12 @@ export interface components {
             range_score_map?: {
                 [key: string]: number;
             } | null;
+            /**
+             * Category
+             * @default edge_attribute
+             * @constant
+             */
+            category: "edge_attribute";
             /** Environment Slug */
             environment_slug?: string | null;
             /**

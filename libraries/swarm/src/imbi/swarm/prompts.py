@@ -55,6 +55,8 @@ def render(
     if source and template:
         raise ValueError('You can not specify both source and template')
     elif isinstance(source, pydantic.AnyUrl):
+        if context is None:
+            raise ValueError('context is required for a URL source')
         source = utils.resolve_path(context, source)
     if source and not isinstance(source, pathlib.Path):
         raise RuntimeError(f'source is not a Path object: {type(source)}')
@@ -99,6 +101,8 @@ def render(
 
     if isinstance(source, pathlib.Path) and not template:
         template = source.read_text(encoding='utf-8')
+    if template is None:
+        raise ValueError('source or template is required')
     return env.from_string(template).render(**kwargs)
 
 
@@ -114,10 +118,10 @@ def render_file(
 
 
 def render_path(
-    context: models.WorkflowContext, path: pydantic.AnyUrl | str
+    context: models.WorkflowContext, path: pydantic.AnyUrl | str | None
 ) -> pydantic.AnyUrl | str:
     if isinstance(path, pydantic.AnyUrl):
-        path_str = parse.unquote(path.path)
+        path_str = parse.unquote(path.path or '')
     elif isinstance(path, str):
         path_str = path
     else:
@@ -159,12 +163,15 @@ def render_template_string(template_string: str, **kwargs: typing.Any) -> str:
 
     # Add context if workflow context is provided
     if 'workflow' in kwargs:
-        context = models.WorkflowContext(
-            workflow=kwargs['workflow'],
-            github_repository=kwargs.get('github_repository'),
-            imbi_project=kwargs.get('imbi_project'),
-            working_directory=kwargs.get('working_directory'),
-            starting_commit=kwargs.get('starting_commit'),
+        names = (
+            'workflow',
+            'github_repository',
+            'imbi_project',
+            'working_directory',
+            'starting_commit',
+        )
+        context = models.WorkflowContext.model_validate(
+            {name: kwargs.get(name) for name in names}
         )
         helpers: dict[str, typing.Any] = {
             'read_file': (

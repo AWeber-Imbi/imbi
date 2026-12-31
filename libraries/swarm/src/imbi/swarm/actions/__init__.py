@@ -68,45 +68,45 @@ class Actions(mixins.WorkflowLoggerMixin):
         self._set_workflow_logger(context.workflow)
         # Drop stale implementer context from prior actions
         context.variables.pop('_commit_context', None)
-        match action.type:
-            case models.WorkflowActionTypes.callable:
-                obj = callablea.CallableAction(
+        match action:
+            case models.WorkflowCallableAction():
+                await callablea.CallableAction(
                     self.configuration, context, self.verbose
-                )
-            case models.WorkflowActionTypes.claude:
-                obj = claude.ClaudeAction(
+                ).execute(action)
+            case models.WorkflowClaudeAction():
+                await claude.ClaudeAction(
                     self.configuration, context, self.verbose
-                )
-            case models.WorkflowActionTypes.docker:
-                obj = docker.DockerActions(
+                ).execute(action)
+            case models.WorkflowDockerAction():
+                await docker.DockerActions(
                     self.configuration, context, self.verbose
-                )
-            case models.WorkflowActionTypes.file:
-                obj = filea.FileActions(
+                ).execute(action)
+            case models.WorkflowFileAction():
+                await filea.FileActions(
                     self.configuration, context, self.verbose
-                )
-            case models.WorkflowActionTypes.git:
-                obj = git.GitActions(self.configuration, context, self.verbose)
-            case models.WorkflowActionTypes.github:
-                obj = github.GitHubActions(
+                ).execute(action)
+            case models.WorkflowGitAction():
+                await git.GitActions(
                     self.configuration, context, self.verbose
-                )
-            case models.WorkflowActionTypes.imbi:
-                obj = imbi.ImbiActions(
+                ).execute(action)
+            case models.WorkflowGitHubAction():
+                await github.GitHubActions(
                     self.configuration, context, self.verbose
-                )
-            case models.WorkflowActionTypes.shell:
-                obj = shell.ShellAction(
+                ).execute(action)
+            case models.WorkflowImbiAction():
+                await imbi.ImbiActions(
                     self.configuration, context, self.verbose
-                )
-            case models.WorkflowActionTypes.template:
-                obj = template.TemplateAction(
+                ).execute(action)
+            case models.WorkflowShellAction():
+                await shell.ShellAction(
                     self.configuration, context, self.verbose
-                )
+                ).execute(action)
+            case models.WorkflowTemplateAction():
+                await template.TemplateAction(
+                    self.configuration, context, self.verbose
+                ).execute(action)
             case _:
                 raise RuntimeError(f'Unsupported action type: {action.type}')
-
-        await obj.execute(action)
 
 
 __all__ = ['Actions']

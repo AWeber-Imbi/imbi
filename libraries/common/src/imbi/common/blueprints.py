@@ -38,7 +38,7 @@ def _coerce_enum_case(
 
 def _map_string_type(
     prop_schema: typing.Any,
-) -> tuple[type[typing.Any], list[str] | None]:
+) -> tuple[typing.Any, list[str] | None]:
     """Map JSON Schema string format to a Python type.
 
     Returns a tuple of ``(field_type, enum_values)`` where

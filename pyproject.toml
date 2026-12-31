@@ -330,18 +330,6 @@ replace-imports-with-any = ["py_serializable", "py_serializable.**"]
 [tool.ty.src]
 exclude = ["ui", "typings", "docs"]
 
-[[tool.ty.overrides]]
-# Not yet clean under the merged environment's newer dependencies
-# (typer 0.26, sentry-sdk, clickhouse-connect annotations) — burn down.
-include = ["libraries/**"]
-
-[tool.ty.overrides.rules]
-incompatible-attribute-override = "ignore"
-incompatible-mutable-override = "ignore"
-invalid-argument-type = "ignore"
-invalid-explicit-return = "ignore"
-missing-attribute = "ignore"
-
 [tool.uv]
 # dependency groups that are installed by `uv run`
 # https://docs.astral.sh/uv/reference/settings/#default-groups

@@ -212,7 +212,7 @@ class ShellAction(mixins.WorkflowLoggerMixin):
                         f'Shell command failed with exit code '
                         f'{process.returncode}: {command_str}'
                     ) from subprocess.CalledProcessError(
-                        process.returncode,
+                        process.returncode or 1,
                         command_str,
                         output=stdout,
                         stderr=stderr,

@@ -352,10 +352,17 @@ def check_patterns(schema: Schema) -> Schema:
     return schema
 
 
+def _optional_string(schema: dict[str, typing.Any]) -> None:
+    """Show a field as a string that a client can leave out or send as
+    null."""
+    schema.pop('type', None)
+    schema['anyOf'] = [{'type': 'string'}, {'type': 'null'}]
+    schema['default'] = None
+
+
 class Blueprint(Node):
-    # Overrides Node.slug to optional; model validator
-    # below auto-generates slug from name at runtime.
-    slug: str | None = None  # type: ignore[assignment]
+    # Optional on input: ``_default_slug`` makes it from ``name``.
+    slug: str = pydantic.Field(default='', json_schema_extra=_optional_string)
     kind: typing.Literal['node', 'relationship'] = 'node'
     type: (
         typing.Literal[
@@ -378,6 +385,16 @@ class Blueprint(Node):
     filter: BlueprintFilter | None = None
     json_schema: Schema
     version: int = 0
+
+    @pydantic.model_validator(mode='before')
+    @classmethod
+    def _default_slug(cls, data: typing.Any) -> typing.Any:
+        if isinstance(data, dict):
+            values = typing.cast('dict[str, typing.Any]', data)
+            name = values.get('name')
+            if values.get('slug') is None and isinstance(name, str):
+                return {**values, 'slug': slugify.slugify(name)}
+        return data
 
     @pydantic.model_validator(mode='after')
     def validate_kind_fields(self) -> typing.Self:
@@ -422,10 +439,7 @@ class Blueprint(Node):
     @pydantic.model_validator(mode='after')
     def generate_and_validate_slug(self) -> typing.Self:
         """Generate slug from name if not provided and validate it."""
-        if self.slug is None:
-            self.slug = slugify.slugify(self.name)
-        else:
-            self.slug = self.slug.lower()
+        self.slug = self.slug.lower()
 
         # Validate slug format
         if not self.slug:

@@ -437,8 +437,10 @@ class SSL(ConfigFileSettings):
         cert_dir = str(self.cert_dir)
         _orig = ssl.create_default_context
 
-        def _patched(*args: object, **kwargs: object) -> ssl.SSLContext:
-            ctx = _orig(*args, **kwargs)  # type: ignore[arg-type]
+        def _patched(
+            *args: typing.Any, **kwargs: typing.Any
+        ) -> ssl.SSLContext:
+            ctx = _orig(*args, **kwargs)
             ctx.load_verify_locations(capath=cert_dir)
             return ctx
 

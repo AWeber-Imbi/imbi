@@ -20,7 +20,9 @@ from . import claude as claude_models
 from . import github, imbi, validators
 
 
-def _ensure_file_scheme(v: str | pathlib.Path | pydantic.AnyUrl) -> str:
+def _ensure_file_scheme(
+    v: str | pathlib.Path | pydantic.AnyUrl,
+) -> str | pydantic.AnyUrl:
     if isinstance(v, pathlib.Path):
         return f'file:///{v}'
     if isinstance(v, str) and '://' not in v:
@@ -222,7 +224,10 @@ class WorkflowAction(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra='forbid')
 
     name: str
-    type: WorkflowActionTypes = WorkflowActionTypes.callable
+    # Frozen, so that each subclass can narrow the type.
+    type: WorkflowActionTypes = pydantic.Field(
+        default=WorkflowActionTypes.callable, frozen=True
+    )
     stage: WorkflowActionStage = WorkflowActionStage.primary
     ai_commit: bool = False
     commit_message: str | None = None
@@ -349,7 +354,9 @@ class WorkflowCallableAction(WorkflowAction):
     API calls and client operations with AI-powered commit messages.
     """
 
-    type: typing.Literal['callable'] = 'callable'
+    type: typing.Literal[WorkflowActionTypes.callable] = pydantic.Field(
+        default=WorkflowActionTypes.callable, frozen=True
+    )
     # "module.path:function_name". The engine imports it when the action
     # runs, not at validation: imbi-api validates definitions and must not
     # import the code that a definition names.
@@ -367,7 +374,9 @@ class WorkflowClaudeAction(WorkflowAction):
     commit messages.
     """
 
-    type: typing.Literal['claude'] = 'claude'
+    type: typing.Literal[WorkflowActionTypes.claude] = pydantic.Field(
+        default=WorkflowActionTypes.claude, frozen=True
+    )
     task_prompt: str
     planning_prompt: str | None = None
     validation_prompt: str | None = None
@@ -395,7 +404,9 @@ class WorkflowDockerAction(validators.CommandRulesMixin, WorkflowAction):
     pushing/pulling images with command-specific field validation.
     """
 
-    type: typing.Literal['docker'] = 'docker'
+    type: typing.Literal[WorkflowActionTypes.docker] = pydantic.Field(
+        default=WorkflowActionTypes.docker, frozen=True
+    )
     command: WorkflowDockerActionCommand
     image: str
     tag: str = 'latest'
@@ -406,14 +417,14 @@ class WorkflowDockerAction(validators.CommandRulesMixin, WorkflowAction):
 
     # CommandRulesMixin configuration
     command_field: typing.ClassVar[str] = 'command'
-    required_fields: typing.ClassVar[dict[object, set[str]]] = {
+    required_fields: typing.ClassVar[typing.Mapping[typing.Any, set[str]]] = {
         WorkflowDockerActionCommand.build: {'path'},
         WorkflowDockerActionCommand.extract: {'source', 'destination'},
         WorkflowDockerActionCommand.pull: set(),
         WorkflowDockerActionCommand.push: set(),
     }
     # image and tag are always allowed; include them accordingly
-    allowed_fields: typing.ClassVar[dict[object, set[str]]] = {
+    allowed_fields: typing.ClassVar[typing.Mapping[typing.Any, set[str]]] = {
         WorkflowDockerActionCommand.build: {'image', 'tag', 'path'},
         WorkflowDockerActionCommand.extract: {
             'image',
@@ -459,7 +470,9 @@ class WorkflowFileAction(validators.CommandRulesMixin, WorkflowAction):
     glob patterns, regex matching, and command-specific field validation.
     """
 
-    type: typing.Literal['file'] = 'file'
+    type: typing.Literal[WorkflowActionTypes.file] = pydantic.Field(
+        default=WorkflowActionTypes.file, frozen=True
+    )
     command: WorkflowFileActionCommand
     path: ResourceUrl | None = None
     pattern: typing.Pattern | None = None
@@ -470,7 +483,7 @@ class WorkflowFileAction(validators.CommandRulesMixin, WorkflowAction):
 
     # CommandRulesMixin configuration
     command_field: typing.ClassVar[str] = 'command'
-    required_fields: typing.ClassVar[dict[object, set[str]]] = {
+    required_fields: typing.ClassVar[typing.Mapping[typing.Any, set[str]]] = {
         WorkflowFileActionCommand.append: {'path', 'content'},
         WorkflowFileActionCommand.copy: {'source', 'destination'},
         WorkflowFileActionCommand.delete: set(),
@@ -478,7 +491,7 @@ class WorkflowFileAction(validators.CommandRulesMixin, WorkflowAction):
         WorkflowFileActionCommand.rename: {'source', 'destination'},
         WorkflowFileActionCommand.write: {'path', 'content'},
     }
-    allowed_fields: typing.ClassVar[dict[object, set[str]]] = {
+    allowed_fields: typing.ClassVar[typing.Mapping[typing.Any, set[str]]] = {
         WorkflowFileActionCommand.append: {'path', 'content', 'encoding'},
         WorkflowFileActionCommand.copy: {'source', 'destination'},
         WorkflowFileActionCommand.delete: {'path', 'pattern'},
@@ -486,9 +499,9 @@ class WorkflowFileAction(validators.CommandRulesMixin, WorkflowAction):
         WorkflowFileActionCommand.rename: {'source', 'destination'},
         WorkflowFileActionCommand.write: {'path', 'content', 'encoding'},
     }
-    validators: typing.ClassVar[tuple] = (
-        _file_delete_requires_path_or_pattern,
-    )
+    validators: typing.ClassVar[
+        typing.Sequence[typing.Callable[[typing.Any], None]]
+    ] = (_file_delete_requires_path_or_pattern,)
 
 
 class WorkflowGitActionCommand(enum.StrEnum):
@@ -519,7 +532,9 @@ class WorkflowGitAction(WorkflowAction):
     commit matching strategies and branch management.
     """
 
-    type: typing.Literal['git'] = 'git'
+    type: typing.Literal[WorkflowActionTypes.git] = pydantic.Field(
+        default=WorkflowActionTypes.git, frozen=True
+    )
     command: WorkflowGitActionCommand
     source: pathlib.Path | None = None
     destination: ResourceUrl | None = None
@@ -577,7 +592,9 @@ class WorkflowGitHubAction(WorkflowAction):
     repository management.
     """
 
-    type: typing.Literal['github'] = 'github'
+    type: typing.Literal[WorkflowActionTypes.github] = pydantic.Field(
+        default=WorkflowActionTypes.github, frozen=True
+    )
     command: WorkflowGitHubCommand
     committable: bool = False
 
@@ -615,7 +632,9 @@ class WorkflowImbiAction(validators.CommandRulesMixin, WorkflowAction):
     it so that existing workflow files continue to load.
     """
 
-    type: typing.Literal['imbi'] = 'imbi'
+    type: typing.Literal[WorkflowActionTypes.imbi] = pydantic.Field(
+        default=WorkflowActionTypes.imbi, frozen=True
+    )
     command: WorkflowImbiActionCommand
     committable: bool = False
 
@@ -640,7 +659,7 @@ class WorkflowImbiAction(validators.CommandRulesMixin, WorkflowAction):
 
     # CommandRulesMixin configuration
     command_field: typing.ClassVar[str] = 'command'
-    required_fields: typing.ClassVar[dict[object, set[str]]] = {
+    required_fields: typing.ClassVar[typing.Mapping[typing.Any, set[str]]] = {
         WorkflowImbiActionCommand.add_project_link: {
             'link_definition_slug',
             'url',
@@ -658,7 +677,7 @@ class WorkflowImbiAction(validators.CommandRulesMixin, WorkflowAction):
         WorkflowImbiActionCommand.update_project: {'attributes'},
         WorkflowImbiActionCommand.update_project_type: {'project_types'},
     }
-    allowed_fields: typing.ClassVar[dict[object, set[str]]] = {
+    allowed_fields: typing.ClassVar[typing.Mapping[typing.Any, set[str]]] = {
         WorkflowImbiActionCommand.add_project_link: {
             'link_definition_slug',
             'url',
@@ -706,7 +725,9 @@ class WorkflowShellAction(WorkflowAction):
     control, and optional error handling.
     """
 
-    type: typing.Literal['shell'] = 'shell'
+    type: typing.Literal[WorkflowActionTypes.shell] = pydantic.Field(
+        default=WorkflowActionTypes.shell, frozen=True
+    )
     command: str
     ignore_errors: bool = False
     working_directory: ResourceUrl = pydantic.AnyUrl('repository:///')
@@ -719,7 +740,9 @@ class WorkflowTemplateAction(WorkflowAction):
     project data, and working directory paths.
     """
 
-    type: typing.Literal['template'] = 'template'
+    type: typing.Literal[WorkflowActionTypes.template] = pydantic.Field(
+        default=WorkflowActionTypes.template, frozen=True
+    )
     source: ResourceUrl | str
     destination: ResourceUrl | str
 
@@ -786,7 +809,7 @@ class WorkflowCondition(validators.ExclusiveGroupsMixin, pydantic.BaseModel):
     remote_file: pathlib.Path | None = None
 
     # ExclusiveGroupsMixin configuration
-    variants_a: typing.ClassVar[tuple[validators.Variant, ...]] = (
+    variants_a: typing.ClassVar[typing.Sequence[validators.Variant]] = (
         validators.Variant(name='file_exists', requires_all=('file_exists',)),
         validators.Variant(
             name='file_not_exists', requires_all=('file_not_exists',)
@@ -804,7 +827,7 @@ class WorkflowCondition(validators.ExclusiveGroupsMixin, pydantic.BaseModel):
         validators.Variant(name='when', requires_all=('when',)),
     )
 
-    variants_b: typing.ClassVar[tuple[validators.Variant, ...]] = (
+    variants_b: typing.ClassVar[typing.Sequence[validators.Variant]] = (
         validators.Variant(
             name='remote_file_exists', requires_all=('remote_file_exists',)
         ),

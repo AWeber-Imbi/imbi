@@ -55,7 +55,7 @@ class Claude(mixins.WorkflowLoggerMixin):
         self.configuration = config
         self.context = context
         self.logger: logging.Logger = LOGGER
-        self.prompt_kwargs = {
+        self.prompt_kwargs: dict[str, typing.Any] = {
             'commit_author': (
                 f'{config.git.user_name} <{config.git.user_email}>'
             ),
@@ -202,7 +202,7 @@ class Claude(mixins.WorkflowLoggerMixin):
         prompt: str,
         tools: list[dict[str, typing.Any]],
         cwd: pathlib.Path,
-        timeout: int,
+        timeout: float,
         engine_prompt: str = '',
         workflow_prompt: str = '',
     ) -> list[dict[str, typing.Any]]:
