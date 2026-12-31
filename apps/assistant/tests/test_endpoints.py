@@ -245,6 +245,41 @@ class BuildApiMessageTestCase(unittest.TestCase):
         result = endpoints._build_api_message(msg)
         self.assertEqual([search], result['content'])
 
+    def test_prune_tool_search(self) -> None:
+        use = {'type': 'server_tool_use', 'id': 's1', 'name': 'x'}
+        found = {
+            'type': 'tool_search_tool_result',
+            'tool_use_id': 's1',
+            'content': {
+                'type': 'tool_search_tool_search_result',
+                'tool_references': [
+                    {'type': 'tool_reference', 'tool_name': 'kept'},
+                    {'type': 'tool_reference', 'tool_name': 'removed'},
+                ],
+            },
+        }
+        messages: list[dict[str, typing.Any]] = [
+            {'role': 'user', 'content': 'Hi'},
+            {'role': 'assistant', 'content': [use, found]},
+        ]
+        result = endpoints._prune_tool_search(
+            messages, [mcp.TOOL_SEARCH, {'name': 'kept'}]
+        )
+        self.assertEqual(
+            ['kept'],
+            [
+                r['tool_name']
+                for r in result[1]['content'][1]['content']['tool_references']
+            ],
+        )
+        # The input is not changed.
+        self.assertEqual(2, len(found['content']['tool_references']))
+        # Without the search tool, the emptied message goes too.
+        self.assertEqual(
+            messages[:1],
+            endpoints._prune_tool_search(messages, [{'name': 'kept'}]),
+        )
+
     def test_user_with_tool_results(self) -> None:
         now = datetime.datetime.now(datetime.UTC)
         tool_results = [

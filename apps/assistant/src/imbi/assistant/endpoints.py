@@ -357,6 +357,47 @@ def _build_api_message(
     return {'role': msg.role, 'content': msg.content}
 
 
+def _prune_tool_search(
+    messages: list[dict[str, typing.Any]],
+    tools: list[dict[str, typing.Any]] | None,
+) -> list[dict[str, typing.Any]]:
+    """Remove stored tool search data that ``tools`` cannot satisfy.
+
+    The API rejects a reference to a tool that is not in ``tools``, so
+    one renamed or removed operation would break a conversation for
+    good. Without the search tool, its blocks are removed too.
+    """
+    names = {tool['name'] for tool in tools or []}
+    pruned: list[dict[str, typing.Any]] = []
+    for message in messages:
+        if isinstance(message['content'], str):
+            pruned.append(message)
+            continue
+        content: list[dict[str, typing.Any]] = []
+        for block in message['content']:
+            if block['type'] in _SERVER_TOOL_BLOCKS:
+                if mcp.TOOL_SEARCH_NAME not in names:
+                    continue
+                result: typing.Any = block.get('content')
+                if 'tool_references' in (result or {}):
+                    found: list[dict[str, str]] = result['tool_references']
+                    references = [
+                        reference
+                        for reference in found
+                        if reference['tool_name'] in names
+                    ]
+                    pruned_block = {
+                        **block,
+                        'content': {**result, 'tool_references': references},
+                    }
+                    content.append(pruned_block)
+                    continue
+            content.append(block)
+        if content:
+            pruned.append({**message, 'content': content})
+    return pruned
+
+
 def _parse_tool_input(raw: str) -> dict[str, typing.Any]:
     """Parse the streamed JSON input of a tool call."""
     try:
@@ -846,7 +887,7 @@ async def _stream_response(
             'model': model,
             'max_tokens': max_tokens,
             'system': system,
-            'messages': api_messages,
+            'messages': _prune_tool_search(api_messages, tools),
             # Each round resends the turn so far: cache it for the next.
             'cache_control': {'type': 'ephemeral'},
         }
