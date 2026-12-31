@@ -712,7 +712,18 @@ class DecisionLogTests(PMProposalTestCase):
             response = await self.client.get(url, params=params)
             seen.extend(p['id'] for p in response.json())
             url, params = response.links.get('next', {}).get('url'), None
+            if seen == [old]:
+                # A decision between two pages does not repeat the row.
+                await self.client.post(
+                    self.path(f'LEADS/proposals/{old}/reject')
+                )
         self.assertEqual(seen, [old, second, first])
+        response = await self.client.get(self.path(f'LEADS/proposals/{old}'))
+        self.assertEqual(response.json()['status'], 'rejected')
+        response = await self.client.get(
+            self.path('LEADS/proposals'), params={'decided_by': '\0'}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
         response = await self.client.get(
             self.path('LEADS/proposals'), params={'cursor': 'bad'}
         )

@@ -100,12 +100,9 @@ function Composer({
   // The decision that "Discuss with PM" attached to the draft.
   const [params, patch] = useUrlPatch()
   const about = params.get('about')
-  const attached = useProposal(
-    orgSlug,
-    initiative.key,
-    about ?? '',
-    !!about && canDirect,
-  ).data
+  const attaching = !!about && canDirect
+  const proposal = useProposal(orgSlug, initiative.key, about ?? '', attaching)
+  const attached = proposal.data
   // shortcut: the decision is text in the message; send its id when a run
   // takes one (the shared conversation).
   const typed = draft.trim()
@@ -113,6 +110,9 @@ function Composer({
     ? `About the decision "${proposalTitle(attached).slice(0, 200)}" (${attached.id}):\n`
     : ''
   const message = typed ? prefix + typed : ''
+  // Do not send the text without the decision that it is about.
+  const waits = !!typed && attaching && !attached
+  const excess = message.length - 4000
   const run = useInitiativeMutation(orgSlug, () =>
     runPMAgent(orgSlug, initiative.key, message),
   )
@@ -131,9 +131,15 @@ function Composer({
         })
       }}
     >
-      {attached && (
+      {attaching && (
         <div className="border-tertiary text-secondary flex items-center gap-2 self-start rounded-md border px-2 py-1 text-xs">
-          <span>About: {proposalTitle(attached)}</span>
+          <span role="status">
+            {attached
+              ? `About: ${proposalTitle(attached)}`
+              : proposal.error
+                ? 'The decision did not load. Remove it to send.'
+                : 'Loading the decision…'}
+          </span>
           <button
             aria-label="Remove the decision"
             onClick={() => patch({ about: null })}
@@ -152,7 +158,16 @@ function Composer({
           value={draft}
         />
       )}
-      <Button className="self-end" disabled={run.isPending} type="submit">
+      {excess > 0 && (
+        <p className="text-danger text-xs" role="alert">
+          With the decision, the message is {excess} characters too long.
+        </p>
+      )}
+      <Button
+        className="self-end"
+        disabled={run.isPending || waits || excess > 0}
+        type="submit"
+      >
         {message ? 'Send' : 'Run PM agent'}
       </Button>
     </form>

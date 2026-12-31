@@ -855,30 +855,46 @@ def _filtered(
     return query
 
 
+# Pending when the first page was read. A decision between two pages does
+# not move a proposal, so no page repeats a row.
+_LISTED_FIRST: typing.LiteralString = (
+    "(status = 'pending' OR coalesce(decided_at >"
+    ' coalesce(%(as_of)s::timestamptz, now()), FALSE))'
+)
+
+
 async def list_for(
     db: graph.Graph,
     org_id: str,
     initiative_id: uuid.UUID,
     limit: int,
-    before: tuple[bool, datetime.datetime, uuid.UUID] | None,
+    before: tuple[bool, datetime.datetime, uuid.UUID, datetime.datetime]
+    | None,
     filters: Filters,
 ) -> list[Row]:
     """Return the proposals of the initiative: the pending ones first,
     then newest first."""
     where, params = _where(filters)
+    params['as_of'] = None
     if before:
         where.append(
-            "(status = 'pending', created_at, id)"
+            '(' + _LISTED_FIRST + ', created_at, id)'
             ' < (%(pending)s, %(at)s, %(id)s)'
         )
-        params |= dict(zip(('pending', 'at', 'id'), before, strict=True))
+        params |= dict(
+            zip(('pending', 'at', 'id', 'as_of'), before, strict=True)
+        )
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            _filtered('SELECT *', where)
-            + " ORDER BY (status = 'pending') DESC, created_at DESC, id DESC"
+            _filtered(
+                'SELECT *, ' + _LISTED_FIRST + ' AS listed_first,'
+                ' coalesce(%(as_of)s::timestamptz, now()) AS as_of',
+                where,
+            )
+            + ' ORDER BY listed_first DESC, created_at DESC, id DESC'
             ' LIMIT %(limit)s',
             params
             | {'org': org_id, 'initiative': initiative_id, 'limit': limit},

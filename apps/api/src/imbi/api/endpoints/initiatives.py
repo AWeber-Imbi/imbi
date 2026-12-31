@@ -2163,7 +2163,7 @@ def _proposal_filters(
         list[pm_proposals.Kind] | None, fastapi.Query()
     ] = None,
     decided_by: typing.Annotated[
-        str | None,
+        _Text | None,
         fastapi.Query(
             max_length=320,
             description='An email, or ``auto`` for the proposals that '
@@ -2211,15 +2211,21 @@ def _proposal(
 
 def _proposal_cursor(
     cursor: str | None,
-) -> tuple[bool, datetime.datetime, uuid.UUID] | None:
+) -> tuple[bool, datetime.datetime, uuid.UUID, datetime.datetime] | None:
     """The place of the last proposal of a page: whether it was
-    pending, when it was made, and its id."""
+    pending, when it was made, its id, and when the first page was
+    read."""
     if cursor is None:
         return None
     if decoded := decode_cursor(cursor):
-        pending, _, value = decoded[1].partition(':')
         with contextlib.suppress(ValueError):
-            return pending == '1', decoded[0], uuid.UUID(value)
+            pending, value, as_of = decoded[1].split(':', 2)
+            return (
+                pending == '1',
+                decoded[0],
+                uuid.UUID(value),
+                datetime.datetime.fromisoformat(as_of),
+            )
     raise fastapi.HTTPException(status_code=400, detail='Invalid cursor')
 
 
@@ -2257,7 +2263,8 @@ async def list_initiative_proposals(
         last = page[-1]
         following = encode_cursor(
             last['created_at'],
-            f'{int(last["status"] == "pending")}:{last["id"]}',
+            f'{int(last["listed_first"])}:{last["id"]}:'
+            f'{last["as_of"].isoformat()}',
         )
     response.headers['Link'] = build_link_header(request, following)
     return [_proposal(auth, row, p) for p in page]

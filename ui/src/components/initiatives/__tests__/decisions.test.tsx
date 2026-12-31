@@ -208,6 +208,20 @@ describe('InitiativeDecisions', () => {
     ).toBeInTheDocument()
   })
 
+  it('keeps the applied filter of an old link', async () => {
+    window.history.pushState({}, '', '/?status=applied')
+    render(<InitiativeDecisions initiative={leads} orgSlug="acme" />)
+    await waitFor(() =>
+      expect(listInitiativeProposals).toHaveBeenLastCalledWith(
+        'acme',
+        'LEADS',
+        expect.objectContaining({ status: 'applied' }),
+        expect.anything(),
+      ),
+    )
+    window.history.pushState({}, '', '/')
+  })
+
   it('sends the outcome tab to the API', async () => {
     render(<InitiativeDecisions initiative={leads} orgSlug="acme" />)
     fireEvent.click(await screen.findByText('Refused 1'))

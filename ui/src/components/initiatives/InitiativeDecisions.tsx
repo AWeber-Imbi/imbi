@@ -198,6 +198,7 @@ export function InitiativeDecisions({
           <Button
             disabled={
               list.isFetchingNextPage ||
+              list.isPlaceholderData ||
               (!list.data?.pages[page + 1] && !list.hasNextPage)
             }
             onClick={() => void older()}
@@ -208,8 +209,12 @@ export function InitiativeDecisions({
           </Button>
         </div>
       </div>
-      <div className="flex flex-wrap items-stretch gap-4" onKeyDown={move}>
-        <div className="border-tertiary h-[35rem] min-w-0 flex-[999_1_35rem] overflow-auto rounded-lg border">
+      <div className="flex flex-wrap items-stretch gap-4">
+        {/* The arrows move in the table only; the panel keeps its own. */}
+        <div
+          className="border-tertiary h-[35rem] min-w-0 flex-[999_1_35rem] overflow-auto rounded-lg border"
+          onKeyDown={move}
+        >
           <Table className="min-w-[48rem] table-fixed">
             <TableHeader>
               <TableRow>
@@ -260,6 +265,8 @@ function filtersOf(params: URLSearchParams): ProposalFilters {
   const outcome =
     params.get('outcome') ??
     (status === 'pending' || status === 'rejected' ? status : null)
+  // `applied` is more than one outcome, so the API takes it as a status.
+  const applied = !outcome && status === 'applied'
   const actions = params.getAll('action')
   return {
     action: actions.length ? (actions as ProposalFilters['action']) : undefined,
@@ -267,6 +274,7 @@ function filtersOf(params: URLSearchParams): ProposalFilters {
     outcome: outcome && outcome in OUTCOME ? [outcome as Outcome] : undefined,
     q: params.get('q') ?? undefined,
     since: params.get('from') ?? undefined,
+    status: applied ? 'applied' : undefined,
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
     until: params.get('to') ?? undefined,
   }
