@@ -57,6 +57,7 @@ const FILTER_SECTIONS: Record<
     title: 'Environments',
     variant: 'success',
   },
+  initiative: { border: '', title: 'Initiatives', variant: 'neutral' },
   label: { border: '', title: 'Labels', variant: 'neutral' },
   priority: {
     border: 'border-warning',

@@ -10,6 +10,7 @@ import { TodoTab } from './TodoTab'
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
+  acceptInitiativeProposal: vi.fn(() => Promise.resolve({})),
   controlTicket: vi.fn(() => Promise.resolve({})),
   getTicket: vi.fn(() => Promise.resolve({ labels: ['bug'] })),
   getWorkNext: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('@/api/endpoints', () => ({
   listTicketTodo: vi.fn(),
   nudgeTicket: vi.fn(() => Promise.resolve(undefined)),
   rankTicket: vi.fn(() => Promise.resolve({})),
+  rejectInitiativeProposal: vi.fn(() => Promise.resolve({})),
   requestPullRequestReviewers: vi.fn(() => Promise.resolve()),
   setTicketProgressNote: vi.fn(() => Promise.resolve({})),
   setTicketStatus: vi.fn(() => Promise.resolve({})),
@@ -212,6 +214,87 @@ beforeEach(() => {
           ],
     ),
   )
+})
+
+describe('Proposals', () => {
+  it('lists each proposal, and accepts it', async () => {
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      proposals: [
+        {
+          actions: [
+            {
+              action: {
+                action: 'move_ticket',
+                reason: 'All checks passed.',
+                ticket: 'SDLC-1',
+              },
+              reason: null,
+              state: 'pending',
+              ticket: null,
+            },
+          ],
+          cost_usd: null,
+          created_at: '2026-12-31T00:00:00Z',
+          decided_at: null,
+          decided_by: null,
+          id: 'p-1',
+          initiative: 'SDLC',
+          initiative_name: 'SDLC flow',
+          may_decide: true,
+          proposed_by: 'imbi-pm',
+          automatic: false,
+          outcome: 'pending',
+          status: 'pending',
+          summary: 'Move SDLC-1 to testing',
+        },
+      ],
+      targets: {
+        answer: 4,
+        by_level: null,
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
+      tickets: [],
+    })
+    render(<TodoTab orgSlug="acme" />)
+    const section = within(
+      await screen.findByRole('region', { name: 'Proposals' }),
+    )
+    expect(section.getByText(/1 proposal waits/)).toBeInTheDocument()
+    expect(section.getByText('All checks passed.')).toBeInTheDocument()
+    expect(
+      section.getByRole('link', { name: 'Move SDLC-1 to testing' }),
+    ).toHaveAttribute('href', '/initiatives/SDLC/decisions/p-1')
+    expect(screen.getByText('No tickets wait on you.')).toBeInTheDocument()
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      proposals: [],
+      targets: {
+        answer: 4,
+        by_level: null,
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
+      tickets: [],
+    })
+    fireEvent.click(section.getByRole('button', { name: 'Accept' }))
+    await waitFor(() =>
+      expect(endpoints.acceptInitiativeProposal).toHaveBeenCalledWith(
+        'acme',
+        'SDLC',
+        'p-1',
+        [],
+      ),
+    )
+    // The decided proposal leaves the list.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('region', { name: 'Proposals' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText('Nothing waits on you.')).toBeInTheDocument()
+  })
 })
 
 describe('Work next', () => {

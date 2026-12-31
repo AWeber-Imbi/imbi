@@ -1250,6 +1250,7 @@ function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
 /** The schema sections of the `Ticket` blueprints that match a ticket. */
 function useTicketSections(orgSlug: string, task: Ticket) {
   const params = {
+    initiative: task.initiative?.key,
     label: task.labels,
     priority: task.priority,
     type: task.type,

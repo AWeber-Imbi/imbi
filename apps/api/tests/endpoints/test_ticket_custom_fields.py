@@ -1,9 +1,12 @@
 """Tests for ticket custom fields (``Ticket`` blueprints)."""
 
 import typing
+import uuid
 from unittest import mock
 
-from apps.api.tests.endpoints import test_person_tickets
+import httpx
+
+from apps.api.tests.endpoints import test_initiatives, test_person_tickets
 from imbi.api.tickets import custom_fields
 from imbi.common import models
 
@@ -268,3 +271,121 @@ class TicketCustomFieldTests(test_person_tickets.PersonTicketTestCase):
             }
             self.assertEqual({k: todo[k] for k in wanted}, wanted)
             self.assertEqual(reads.call_count, 2)
+
+
+class InitiativeFilterTests(test_initiatives.InitiativeTestCase):
+    """A blueprint applies to the tickets of an initiative."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        # Blueprints are global: a key of this test only.
+        self.key = f'BF{uuid.uuid4().hex[:6]}'.upper()
+        await self.made(key=self.key, name='Flow')
+        self.blueprint = models.Blueprint(
+            name=f'Flow {self.key}',
+            type='Ticket',
+            filter={'initiative': [self.key.lower()]},
+            json_schema=models.Schema.model_validate(
+                {
+                    'type': 'object',
+                    'properties': {
+                        'design': {
+                            'type': 'string',
+                            'x-ui': {'summary': True},
+                        }
+                    },
+                }
+            ),
+        )
+        await self.graph.create(self.blueprint)
+        self.addAsyncCleanup(self._delete_blueprint)
+
+    async def _delete_blueprint(self) -> None:
+        await self.graph.execute(
+            'MATCH (b:Blueprint {{id: {id}}}) DETACH DELETE b RETURN 1 AS ok',
+            {'id': self.blueprint.id},
+            ['ok'],
+        )
+
+    async def ticket(self, **body: typing.Any) -> httpx.Response:
+        return await self.client.post(
+            self.url(),
+            json={
+                'assignee_kind': 'person',
+                'title': 'A ticket',
+                'description': 'Do it.',
+            }
+            | body,
+        )
+
+    async def design(self, short_id: str) -> int:
+        """Set the design, and return the status code."""
+        response = await self.client.patch(
+            self.url(short_id), json={'custom_fields': {'design': 'Plan'}}
+        )
+        return response.status_code
+
+    async def test_create(self) -> None:
+        fields = {'design': 'Plan'}
+        made = await self.ticket(initiative=self.key, custom_fields=fields)
+        self.assertEqual(made.status_code, 201, made.text)
+        self.assertEqual(made.json()['custom_fields'], fields)
+        other = await self.ticket(custom_fields=fields)
+        self.assertEqual(other.status_code, 422, other.text)
+        self.assertEqual(
+            other.json()['detail']['error'], 'custom_fields_invalid'
+        )
+
+    async def test_the_fields_follow_the_initiative(self) -> None:
+        short_id = (await self.ticket()).json()['short_id']
+        self.assertEqual(await self.design(short_id), 422)
+        for key, status, shown in (
+            (self.key, 200, ['design']),
+            (None, 422, []),
+        ):
+            with self.subTest(key=key):
+                response = await self.client.put(
+                    self.url(f'{short_id}/initiative'),
+                    json={'initiative': key},
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(await self.design(short_id), status)
+                listed = (await self.client.get(self.url())).json()
+                (row,) = [t for t in listed if t['short_id'] == short_id]
+                self.assertEqual(
+                    [f['key'] for f in row['summary_fields']], shown
+                )
+                # The value stays.
+                self.assertEqual(row['custom_fields'], {'design': 'Plan'})
+
+    async def test_schema(self) -> None:
+        for params, names in (
+            ({'initiative': self.key.lower()}, [self.blueprint.name]),
+            ({}, []),
+        ):
+            response = await self.client.get(self.url('schema'), params=params)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(
+                [
+                    s['name']
+                    for s in response.json()['sections']
+                    if s['name'] == self.blueprint.name
+                ],
+                names,
+            )
+
+    async def test_a_ticket_under_a_parent(self) -> None:
+        """A new ticket gets the initiative of its parent."""
+        store = self.store
+        parent = (await self.ticket(initiative=self.key)).json()['short_id']
+        for initiative, under, expected in (
+            (None, parent, self.key),
+            (self.key, None, self.key),
+            ('NOPE', None, None),
+            (None, None, None),
+        ):
+            with self.subTest(initiative=initiative, parent=under):
+                found, _ = await store.initiative_for_new(
+                    self.org, initiative=initiative, parent=under
+                )
+                self.assertEqual(found, expected)

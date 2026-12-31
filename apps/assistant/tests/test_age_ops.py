@@ -180,6 +180,7 @@ class AddMessageTestCase(
     ) -> None:
         tool_use = [{'id': 't1', 'name': 'list_projects'}]
         tool_results = [{'tool_use_id': 't1', 'content': 'ok'}]
+        server_tool_blocks = [{'type': 'server_tool_use', 'id': 's1'}]
         token_usage = {
             'input_tokens': 100,
             'output_tokens': 50,
@@ -197,8 +198,10 @@ class AddMessageTestCase(
                 tool_use=tool_use,
                 tool_results=tool_results,
                 token_usage=token_usage,
+                server_tool_blocks=server_tool_blocks,
             )
         self.assertEqual(msg.role, 'assistant')
+        self.assertEqual(msg.server_tool_blocks, server_tool_blocks)
         self.assertEqual(msg.tool_use, tool_use)
         self.assertEqual(msg.token_usage, token_usage)
         call_kwargs = db.execute.call_args[0][1]
@@ -213,6 +216,10 @@ class AddMessageTestCase(
         self.assertEqual(
             call_kwargs['token_usage'],
             json.dumps(token_usage),
+        )
+        self.assertEqual(
+            call_kwargs['server_tool_blocks'],
+            json.dumps(server_tool_blocks),
         )
 
     async def test_add_message_missing_conversation(
@@ -252,6 +259,9 @@ class GetMessagesTestCase(
                 'content': 'Result',
                 'tool_use': json.dumps([{'id': 't1'}]),
                 'tool_results': json.dumps([{'content': 'ok'}]),
+                'server_tool_blocks': json.dumps(
+                    [{'type': 'server_tool_use'}]
+                ),
                 'token_usage': json.dumps(
                     {
                         'input_tokens': 10,
@@ -265,6 +275,9 @@ class GetMessagesTestCase(
             self.assertEqual(len(msgs), 1)
             msg = msgs[0]
             self.assertIsInstance(msg.tool_use, list)
+            self.assertEqual(
+                [{'type': 'server_tool_use'}], msg.server_tool_blocks
+            )
             self.assertIsInstance(msg.token_usage, dict)
 
 

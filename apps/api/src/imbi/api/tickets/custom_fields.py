@@ -1,10 +1,10 @@
 """The custom fields of tickets, which ``Ticket`` blueprints define.
 
 A ``Ticket`` blueprint applies to a ticket when its filter matches the
-type, the priority, and the labels of the ticket. Its properties are
-the custom fields of the ticket. A create must give each required
-field that has no default; a ``PATCH`` checks only the fields that it
-sends. A value whose field stops matching stays in the row.
+type, the priority, the labels, and the initiative of the ticket. Its
+properties are the custom fields of the ticket. A create must give each
+required field that has no default; a ``PATCH`` checks only the fields
+that it sends. A value whose field stops matching stays in the row.
 """
 
 import typing
@@ -31,13 +31,15 @@ def matching(
     type: str,
     priority: str,
     labels: abc.Sequence[str],
+    initiative: str | None,
 ) -> list[models.Blueprint]:
     """Return the blueprints of ``candidates`` that match a ticket, in
-    their order."""
+    their order. ``initiative`` is the key of its initiative."""
     context: dict[str, str | list[str]] = {
         'ticket_type': type,
         'priority': priority,
         'label': list(labels),
+        'initiative': [initiative] if initiative else [],
     }
     return [
         bp
@@ -46,12 +48,24 @@ def matching(
     ]
 
 
+def initiative_key(ticket: abc.Mapping[str, typing.Any]) -> str | None:
+    """Return the key of the initiative of a ticket row."""
+    initiative: dict[str, typing.Any] = ticket.get('initiative') or {}
+    return initiative.get('key')
+
+
 async def matched(
-    db: graph.Graph, type: str, priority: str, labels: abc.Sequence[str]
+    db: graph.Graph,
+    type: str,
+    priority: str,
+    labels: abc.Sequence[str],
+    initiative: str | None,
 ) -> list[models.Blueprint]:
     """Return the enabled ``Ticket`` blueprints that match a ticket,
     by priority."""
-    return matching(await all_blueprints(db), type, priority, labels)
+    return matching(
+        await all_blueprints(db), type, priority, labels, initiative
+    )
 
 
 async def for_new(
@@ -59,6 +73,7 @@ async def for_new(
     type: str,
     priority: str,
     labels: abc.Sequence[str],
+    initiative: str | None,
     values: dict[str, typing.Any],
     *,
     process: bool = False,
@@ -68,7 +83,7 @@ async def for_new(
     :func:`blueprint_values.validate`). ``process``: see
     :func:`validate`."""
     return validate(
-        await matched(db, type, priority, labels),
+        await matched(db, type, priority, labels, initiative),
         values,
         partial=False,
         process=process,
@@ -101,6 +116,7 @@ async def declared_values(
     type: str,
     priority: str,
     labels: abc.Sequence[str],
+    initiative: str | None,
     values: dict[str, typing.Any],
 ) -> dict[str, typing.Any]:
     """Return the values whose keys the blueprints that match a ticket
@@ -108,7 +124,7 @@ async def declared_values(
     key) is dropped, so a copy of the values does not fail the check."""
     keys = {
         name
-        for bp in await matched(db, type, priority, labels)
+        for bp in await matched(db, type, priority, labels, initiative)
         for name in bp.json_schema.properties or {}
     }
     return {k: v for k, v in values.items() if k in keys}
@@ -166,22 +182,30 @@ type _Definitions = dict[str, blueprint_sections.BlueprintSectionProperty]
 
 class Summaries:
     """The summary fields of tickets, from one read of the ``Ticket``
-    blueprints. The fields of each distinct type, priority, and labels
-    are resolved once."""
+    blueprints. The fields of each distinct type, priority, labels, and
+    initiative are resolved once."""
 
     def __init__(self, candidates: list[models.Blueprint]) -> None:
         self._candidates = candidates
-        self._cache: dict[tuple[str, str, frozenset[str]], _Definitions] = {}
+        self._cache: dict[
+            tuple[str, str, frozenset[str], str | None], _Definitions
+        ] = {}
 
     def _definitions(
-        self, type: str, priority: str, labels: abc.Sequence[str]
+        self,
+        type: str,
+        priority: str,
+        labels: abc.Sequence[str],
+        initiative: str | None,
     ) -> _Definitions:
-        key = (type, priority, frozenset(labels))
+        key = (type, priority, frozenset(labels), initiative)
         if key not in self._cache:
             # A later blueprint overrides an earlier one for a field,
             # which keeps the place of its first declaration.
             found: _Definitions = {}
-            for bp in matching(self._candidates, type, priority, labels):
+            for bp in matching(
+                self._candidates, type, priority, labels, initiative
+            ):
                 for name, prop in (bp.json_schema.properties or {}).items():
                     found[name] = blueprint_sections.section_property(prop)
             self._cache[key] = {
@@ -210,7 +234,10 @@ class Summaries:
                 }
             )
             for name, prop in self._definitions(
-                ticket['type'], ticket['priority'], ticket['labels'] or []
+                ticket['type'],
+                ticket['priority'],
+                ticket['labels'] or [],
+                initiative_key(ticket),
             ).items()
             if values.get(name) not in (None, '', [])
         ]

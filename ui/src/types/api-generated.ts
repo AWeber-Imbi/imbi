@@ -8125,6 +8125,8 @@ export interface paths {
          *     (``by_level``); ``target_hours`` of a ticket has its factor. A
          *     caller that is not a person has none. A caller without
          *     ``initiative:read`` gets no ``by_level``, and targets with no factor.
+         *     ``proposals`` are the proposals of the PM agent that wait for the
+         *     decision of the caller, oldest first.
          *
          *     Raises:
          *         403: The caller is not a member of the org.
@@ -8434,8 +8436,8 @@ export interface paths {
         /**
          * Get Ticket Schema
          * @description Return the custom fields of a ticket with this type, priority,
-         *     and labels: one section for each ``Ticket`` blueprint that matches,
-         *     by blueprint priority. A later blueprint overrides an earlier one
+         *     labels, and initiative: one section for each ``Ticket`` blueprint that
+         *     matches, by blueprint priority. A later blueprint overrides an earlier one
          *     for the same field. ``filterable`` has the custom fields of every
          *     ``Ticket`` blueprint that the ticket list can filter on.
          *
@@ -11867,8 +11869,9 @@ export interface paths {
          *     and records each action that the PM agent cannot take. It applies
          *     the others at once when the initiative has auto-approve on, or has
          *     no approver and propose only is off. Else the proposal waits for a
-         *     person. After the daily pass, Imbi posts the status digest of each
-         *     initiative with daily digest on to its Slack channel (PRD I4).
+         *     person, and imbi-slackbot asks them. After the daily pass, Imbi
+         *     posts the status digest of each initiative with daily digest on to
+         *     its Slack channel (PRD I4).
          *
          *     Raises:
          *         403: The caller does not have ``initiative:plan``.
@@ -18708,6 +18711,11 @@ export interface components {
              * @default []
              */
             label: string[];
+            /**
+             * Initiative
+             * @default []
+             */
+            initiative: string[];
         };
         /**
          * BlueprintSection
@@ -33895,6 +33903,66 @@ export interface components {
             slug: string;
         };
         /**
+         * TodoProposal
+         * @description A proposal of the PM agent that the caller decides.
+         */
+        TodoProposal: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Summary */
+            summary: string;
+            /** Actions */
+            actions: components["schemas"]["ProposalAction"][];
+            /** Cost Usd */
+            cost_usd: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "applied" | "rejected";
+            /**
+             * Outcome
+             * @description What came of it, from the states of its actions. ``applying``: an action still waits to apply.
+             * @enum {string}
+             */
+            outcome: "pending" | "applying" | "applied" | "partly_applied" | "refused" | "failed" | "rejected" | "recommended";
+            /**
+             * Proposed By
+             * @description The service account of imbi-pm.
+             */
+            proposed_by: string;
+            /**
+             * Decided By
+             * @description The person who decided. None with ``applied``: Imbi applied it at once, because the initiative has auto-approve on or no approver.
+             */
+            decided_by: string | null;
+            /**
+             * Automatic
+             * @description Imbi applied it with nobody deciding.
+             */
+            automatic: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * May Decide
+             * @description Whether the caller can accept or reject it now.
+             * @default false
+             */
+            may_decide: boolean;
+            /** Initiative */
+            initiative: string;
+            /** Initiative Name */
+            initiative_name: string;
+        };
+        /**
          * TodoPullRequest
          * @description A pull request linked to the ticket, as ClickHouse has it.
          *
@@ -33933,6 +34001,11 @@ export interface components {
             targets: components["schemas"]["TodoTargets"];
             /** Tickets */
             tickets: components["schemas"]["TodoTicket"][];
+            /**
+             * Proposals
+             * @default []
+             */
+            proposals: components["schemas"]["TodoProposal"][];
         };
         /** TodoTargets */
         TodoTargets: {
@@ -49691,6 +49764,8 @@ export interface operations {
                 type?: "bug" | "task" | "feature";
                 priority?: "low" | "normal" | "high" | "urgent";
                 label?: string[] | null;
+                /** @description The key of the initiative. */
+                initiative?: string | null;
             };
             header?: never;
             path: {

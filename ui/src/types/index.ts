@@ -2020,6 +2020,8 @@ export type TicketUpdate = Partial<Schemas['TicketUpdate']>
 
 export type TicketWaiting = Schemas['AgentTaskWaiting']
 
+export type TodoProposal = Schemas['TodoProposal']
+
 export type TokenResponse = Schemas['TokenResponse']
 
 // Upload types

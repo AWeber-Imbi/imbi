@@ -33,6 +33,9 @@ and are left out. Tickets are ordered by the design rule: ``(urgent ?
 1e6 : 0) + hours waited / target x (dependents ? 2 : 1)``, most first.
 The level of the initiative of a ticket changes its target (PRD D11).
 ``held`` has no target and follows the other actions, oldest first.
+
+The proposals of the PM agent that wait for the decision of the caller
+are in a list of their own, oldest first (ADR 0040).
 """
 
 from __future__ import annotations
@@ -44,8 +47,9 @@ import typing
 import fastapi
 import pydantic
 
-from imbi.api import teams, tickets
+from imbi.api import pm_notices, pm_proposals, teams, tickets
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import initiatives as initiatives_api
 from imbi.api.endpoints import projects, pull_requests
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.tickets import custom_fields, stages
@@ -169,9 +173,19 @@ class TodoTargets(models.StageTargets):
     )
 
 
+class TodoProposal(initiatives_api.InitiativeProposal):
+    """A proposal of the PM agent that the caller decides."""
+
+    #: The key of the initiative.
+    initiative: str
+    initiative_name: str
+
+
 class TodoResponse(pydantic.BaseModel):
     targets: TodoTargets
     tickets: list[TodoTicket]
+    #: Empty for a caller without ``initiative:read``.
+    proposals: list[TodoProposal] = []
 
 
 class WorkNextInitiative(pydantic.BaseModel):
@@ -415,6 +429,29 @@ def _order(ticket: TodoTicket) -> tuple[int, float, datetime.datetime]:
     return 0, -ticket.score, ticket.since
 
 
+async def _proposals(
+    db: graph.Graph, org_id: str, auth: permissions.AuthContext
+) -> list[TodoProposal]:
+    """The proposals that wait for the caller: they are the person to
+    ask, and they can decide."""
+    if auth.user is None or not tickets_api.holds(auth, 'initiative:read'):
+        return []
+    email = auth.user.email.lower()
+    return [
+        TodoProposal.model_validate(
+            row
+            | {
+                'initiative': row['initiative']['key'],
+                'initiative_name': row['initiative']['name'],
+                'may_decide': True,
+            }
+        )
+        for row in await pm_proposals.pending(db, org_id)
+        if pm_notices.decider(row['initiative']).lower() == email
+        and initiatives_api.refused_decider(auth, row['initiative']) is None
+    ]
+
+
 @ticket_todo_router.get('/todo', response_model=TodoResponse)
 async def list_ticket_todo(
     org_slug: str,
@@ -438,6 +475,8 @@ async def list_ticket_todo(
     (``by_level``); ``target_hours`` of a ticket has its factor. A
     caller that is not a person has none. A caller without
     ``initiative:read`` gets no ``by_level``, and targets with no factor.
+    ``proposals`` are the proposals of the PM agent that wait for the
+    decision of the caller, oldest first.
 
     Raises:
         403: The caller is not a member of the org.
@@ -445,10 +484,11 @@ async def list_ticket_todo(
     """
     email = auth.user.email if auth.user is not None else ''
     show = tickets_api.holds(auth, 'initiative:read')
-    (targets, envs), rows, summaries = await asyncio.gather(
+    (targets, envs), rows, summaries, proposals = await asyncio.gather(
         _org_settings(db, org_id),
         store.todo(org_id, email) if email else asyncio.sleep(0, []),
         custom_fields.summaries(db),
+        _proposals(db, org_id, auth),
     )
     rows = [row for row in rows if not _waits_on_other(row, email)]
     urls = sorted({url for row in rows for url in row['pr_urls']})
@@ -607,7 +647,7 @@ async def list_ticket_todo(
     if not show:
         found = [tickets_api.hide_initiative(t) for t in found]
         shown.by_level = None
-    return TodoResponse(targets=shown, tickets=found)
+    return TodoResponse(targets=shown, tickets=found, proposals=proposals)
 
 
 @ticket_todo_router.get('/next', response_model=WorkNextResponse)

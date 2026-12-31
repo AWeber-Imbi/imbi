@@ -129,16 +129,21 @@ string.
 ## Ticket blueprints
 
 A blueprint of type `Ticket` adds custom fields to tickets. Its filter
-has three lists in place of project types and environments:
+has four lists in place of project types and environments:
 
 | Filter | Matches when |
 |---|---|
 | `ticket_type` | The ticket type (`bug`, `task`, or `feature`) is in the list |
 | `priority` | The ticket priority (`low`, `normal`, `high`, or `urgent`) is in the list |
 | `label` | One or more labels of the ticket are in the list. Imbi normalizes the labels of the filter as it normalizes ticket labels |
+| `initiative` | The key of the initiative of the ticket is in the list. A ticket with a parent has the initiative of its parent |
 
 An empty list matches every ticket. The lists combine with AND. A
 `Ticket` blueprint cannot have a project type or an environment filter.
+
+Blueprints are global, so a key matches the initiative with that key in
+every organization. When you change the key of an initiative, change it in
+the filters too.
 
 Imbi checks the custom fields on every ticket create: from a person, an
 agent, the scheduler, a webhook, or a workflow. A required field with a

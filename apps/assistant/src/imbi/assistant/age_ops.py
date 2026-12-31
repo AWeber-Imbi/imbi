@@ -152,6 +152,7 @@ async def add_message(
     tool_use: list[dict[str, typing.Any]] | None = None,
     tool_results: (list[dict[str, typing.Any]] | None) = None,
     token_usage: dict[str, int] | None = None,
+    server_tool_blocks: list[dict[str, typing.Any]] | None = None,
 ) -> models.Message:
     """Add a message to a conversation."""
     now = datetime.datetime.now(datetime.UTC)
@@ -171,6 +172,7 @@ async def add_message(
         content: {content},
         tool_use: {tool_use},
         tool_results: {tool_results},
+        server_tool_blocks: {server_tool_blocks},
         created_at: {created_at},
         sequence: seq,
         token_usage: {token_usage}
@@ -191,6 +193,9 @@ async def add_message(
             ),
             'created_at': now.isoformat(),
             'token_usage': (json.dumps(token_usage) if token_usage else None),
+            'server_tool_blocks': (
+                json.dumps(server_tool_blocks) if server_tool_blocks else None
+            ),
         },
         ['sequence'],
     )
@@ -206,6 +211,7 @@ async def add_message(
         content=content,
         tool_use=tool_use,
         tool_results=tool_results,
+        server_tool_blocks=server_tool_blocks,
         created_at=now,
         sequence=sequence,
         token_usage=token_usage,
@@ -236,6 +242,7 @@ async def get_messages(
         for field in (
             'tool_use',
             'tool_results',
+            'server_tool_blocks',
             'token_usage',
         ):
             if isinstance(data.get(field), str):
