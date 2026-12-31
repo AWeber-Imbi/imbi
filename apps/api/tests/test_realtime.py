@@ -264,6 +264,7 @@ PUBLISHES = {
     'fail_pm_work': None,
     'finish_pm_work': None,
     'run_pm_agent': None,
+    'post_initiative_message': None,
     'accept_initiative_proposal': None,
     'reject_initiative_proposal': None,
     'set_pm_agent': 'A setting of the organization, on no initiative page',
@@ -283,7 +284,10 @@ class ContractTests(unittest.TestCase):
                 if route.methods <= {'GET', 'HEAD'}:
                     continue
                 if router is initiatives.pm_agent_router or (
-                    'pm-agent' in route.path or 'proposals' in route.path
+                    any(
+                        part in route.path
+                        for part in ('pm-agent', 'proposals', 'messages')
+                    )
                 ):
                     found.add(route.endpoint.__name__)
         self.assertEqual(found, set(PUBLISHES))

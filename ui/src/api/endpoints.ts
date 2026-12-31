@@ -4794,6 +4794,8 @@ export const listInitiativeProposals = async (
     cursor?: string
     limit?: number
     order?: 'newest'
+    /** Only those that the PM conversation shows. */
+    thread?: boolean
   },
   signal?: AbortSignal,
 ): Promise<{ nextCursor?: string; proposals: InitiativeProposal[] }> => {
@@ -4851,13 +4853,26 @@ export const rejectInitiativeProposal = (
 export const listPMRuns = async (
   orgSlug: string,
   key: string,
+  params: { cursor?: string; q?: string },
   signal?: AbortSignal,
-) =>
-  apiClient.get<PMMessage[]>(
+): Promise<{ messages: PMMessage[]; nextCursor?: string }> => {
+  const { data, headers } = await apiClient.getWithHeaders<PMMessage[]>(
     `${initiativePath(orgSlug, key)}/pm-agent/runs`,
-    undefined,
+    { ...params },
     signal,
   )
+  return { messages: data, nextCursor: parseNextCursor(headers) }
+}
+
+/** A message to the people of the initiative; the PM agent does not run. */
+export const postInitiativeMessage = (
+  orgSlug: string,
+  key: string,
+  message: string,
+) =>
+  apiClient.post<PMMessage>(`${initiativePath(orgSlug, key)}/messages`, {
+    message,
+  })
 
 export const runPMAgent = (orgSlug: string, key: string, message: string) =>
   apiClient.post<PMMessage>(`${initiativePath(orgSlug, key)}/pm-agent/runs`, {

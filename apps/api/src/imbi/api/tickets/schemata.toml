@@ -1489,13 +1489,14 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"
 columns = ["project_id", "environment", "sha", "team"]
 
 # The conversation of an initiative with the PM agent (ADR 0040). `kind`
-# is `person`, `pm` (the reply, with the `reasoning` of the model), or
+# is `person`, `team` (people to people, never a run), `pm` (the reply,
+# with the `reasoning` of the model), or
 # `error` (a model call that failed).
 [[tables]]
 name = "pm_messages"
 constraints = [
   "CONSTRAINT pm_messages_initiative_fkey FOREIGN KEY (organization_id, initiative_id) REFERENCES tickets.initiatives (organization_id, id) ON DELETE CASCADE",
-  "CONSTRAINT pm_messages_kind_check CHECK (kind IN ('person', 'pm', 'error'))",
+  "CONSTRAINT pm_messages_kind_check CHECK (kind IN ('person', 'team', 'pm', 'error'))",
 ]
 
 [tables.columns]
@@ -1507,8 +1508,12 @@ author = "TEXT NOT NULL"
 body = "TEXT NOT NULL"
 reasoning = "TEXT NOT NULL DEFAULT ''"
 # For a `person` row: the claim that has this run, and if it is answered.
+# For a `pm` row: the claim that the reply is from.
 claim = "UUID"
 answered = "BOOLEAN NOT NULL DEFAULT FALSE"
+# Where the message was written, and its Slack message id when from Slack.
+source = "TEXT NOT NULL DEFAULT 'web'"
+slack_ts = "TEXT"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 
 [tables.primary_key]
@@ -1686,3 +1691,21 @@ unique = true
 [[tables.indexes]]
 name = "promotions_due_idx"
 columns = ["status", "due_at"]
+
+# People to people messages in the conversation of an initiative.
+[[steps]]
+name = "pm-messages-team"
+after_tables = true
+when = """
+SELECT NOT EXISTS (
+         SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'tickets.pm_messages'::regclass
+            AND conname = 'pm_messages_kind_check'
+            AND pg_get_constraintdef(oid) LIKE '%team%')
+"""
+sql = '''
+ALTER TABLE tickets.pm_messages
+  DROP CONSTRAINT IF EXISTS pm_messages_kind_check,
+  ADD CONSTRAINT pm_messages_kind_check
+    CHECK (kind IN ('person', 'team', 'pm', 'error'));
+'''

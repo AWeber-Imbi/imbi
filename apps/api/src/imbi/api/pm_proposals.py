@@ -820,6 +820,8 @@ class Filters:
     until: datetime.date | None = None
     tz: str = 'UTC'
     q: str = ''
+    #: Only those that the conversation shows.
+    thread: bool = False
 
 
 def _where(filters: Filters) -> tuple[list[typing.LiteralString], Row]:
@@ -864,6 +866,15 @@ def _where(filters: Filters) -> tuple[list[typing.LiteralString], Row]:
             " a->'action'->>'reason', a->>'reason') ILIKE %(q)s))"
         )
         params['q'] = f'%{ticket_store.escape_like(filters.q)}%'
+    if filters.thread:
+        # Never one that Imbi applied with nobody asking.
+        where.append(
+            "(status = 'pending' OR decided_by IS NOT NULL OR EXISTS ("
+            'SELECT 1 FROM tickets.pm_messages AS m'
+            ' WHERE m.organization_id = p.organization_id'
+            ' AND m.initiative_id = p.initiative_id'
+            " AND m.claim = p.claim AND m.kind = 'person'))"
+        )
     return where, params
 
 

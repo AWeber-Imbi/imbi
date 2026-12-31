@@ -38,8 +38,8 @@ Where the core differs from the text below:
   initiative. Other write routes do not publish, and the test does not
   fail for them. Each later consumer adds its routes to the test.
 - The apply of a proposal publishes, so the retry sweep of imbi-api
-  does too. No poller changes yet. The polling of the PM tab goes away
-  with the new PM tab.
+  does too. The PM tab reads its conversation again on these events, and
+  no longer polls. No other poller changes yet.
 
 Related: [ADR 0002](0002-authentication-and-authorization-architecture.md)
 (authentication), [ADR 0019](0019-apache-iggy-message-streaming.md)

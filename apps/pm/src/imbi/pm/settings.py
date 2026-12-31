@@ -13,5 +13,5 @@ class PM(common_settings.InternalApi):
     poll_interval: float = pydantic.Field(
         default=60.0,
         gt=0,
-        description='Seconds between two rounds over the organizations',
+        description='Seconds between two reads of the organizations',
     )

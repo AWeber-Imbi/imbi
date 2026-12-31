@@ -54,12 +54,7 @@ export function InitiativePage() {
   }>()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   useTopic(!!orgSlug && !!key && `initiative:${orgSlug}:${key.toUpperCase()}`)
-  // The PM agent records and clears its failures in the background.
-  const { data: initiative, error } = useInitiative(
-    orgSlug,
-    key,
-    tab === 'pm' && 30_000,
-  )
+  const { data: initiative, error } = useInitiative(orgSlug, key)
   // The count of the pending decisions on their tab.
   const pending = useQuery({
     enabled: !!orgSlug && !!key,

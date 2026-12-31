@@ -4,6 +4,7 @@ import {
   getInitiativeProposal,
   listInitiativeProposals,
   listPMRuns,
+  postInitiativeMessage,
   runPMAgent,
 } from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
@@ -19,6 +20,7 @@ vi.mock('@/api/endpoints', async (importOriginal) => ({
   getInitiativeProposal: vi.fn(),
   listInitiativeProposals: vi.fn(),
   listPMRuns: vi.fn(),
+  postInitiativeMessage: vi.fn(),
   runPMAgent: vi.fn(),
 }))
 
@@ -33,16 +35,21 @@ beforeEach(() => {
   vi.clearAllMocks()
   held.permissions = new Set(['initiative:process', 'initiative:write'])
   vi.mocked(listInitiativeProposals).mockResolvedValue({ proposals: [] })
-  vi.mocked(listPMRuns).mockResolvedValue([
-    {
-      author: 'imbi-pm',
-      body: 'All is on track.',
-      created_at: '2026-12-25T12:00:00Z',
-      id: 'm1',
-      kind: 'pm',
-      reasoning: 'No ticket waits.',
-    } as PMMessage,
-  ])
+  localStorage.clear()
+  vi.mocked(listPMRuns).mockResolvedValue({
+    messages: [
+      {
+        author: 'imbi-pm',
+        body: 'All is on track.',
+        claim: 'c1',
+        created_at: '2026-12-25T12:00:00Z',
+        id: 'm1',
+        kind: 'pm',
+        reasoning: 'No ticket waits.',
+      } as PMMessage,
+    ],
+  })
+  vi.mocked(postInitiativeMessage).mockResolvedValue({} as PMMessage)
   vi.mocked(runPMAgent).mockResolvedValue({} as PMMessage)
 })
 
@@ -109,13 +116,48 @@ describe('InitiativePM', () => {
     window.history.pushState({}, '', '/')
   })
 
-  it('runs with no message field without initiative:process', async () => {
+  it('runs and posts to people without initiative:process', async () => {
     held.permissions.delete('initiative:process')
     render(<InitiativePM initiative={fleet} orgSlug="acme" />)
     fireEvent.click(await screen.findByRole('button', { name: 'Run PM agent' }))
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('radio', { name: 'Ask the PM' }),
+    ).not.toBeInTheDocument()
     await waitFor(() =>
       expect(runPMAgent).toHaveBeenCalledWith('acme', 'FLEET', ''),
     )
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'Are these archived?' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(postInitiativeMessage).toHaveBeenCalledWith(
+        'acme',
+        'FLEET',
+        'Are these archived?',
+      ),
+    )
+  })
+
+  it('shows the decision of a reply in its message', async () => {
+    vi.mocked(listInitiativeProposals).mockResolvedValue({
+      proposals: [
+        {
+          actions: [{ action: { title: 'Rank the fix' } }],
+          claim: 'c1',
+          created_at: '2026-12-25T12:00:00Z',
+          id: 'p1',
+          may_decide: true,
+          outcome: 'pending',
+        } as unknown as InitiativeProposal,
+      ],
+    })
+    render(<InitiativePM initiative={fleet} orgSlug="acme" />)
+    const reply = (await screen.findByText('All is on track.')).closest(
+      'article',
+    )
+    expect(reply).toHaveTextContent('Rank the fix')
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
   })
 })

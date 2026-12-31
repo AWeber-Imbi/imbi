@@ -15,14 +15,15 @@ listens on port 8080: use `http://imbi-pm:8080` for a release named
 
 ## How it works
 
-Each round, `imbi-pm` does these steps:
+`imbi-pm` reads the organizations of its service account
+(`GET /organizations/`) each `IMBI_PM_POLL_INTERVAL` seconds, and runs one
+loop for each. Each loop does these steps:
 
-1. It gets the organizations of its service account
-   (`GET /organizations/`).
-2. For each organization, it claims the next work of the PM agent
-   (`POST /organizations/{org}/pm-agent/claims`). A claim is a wake of one
-   initiative, or the daily pass over all the initiatives. If there is no
-   work, it goes to the next organization.
+1. It claims the next work of the PM agent
+   (`POST /organizations/{org}/pm-agent/claims?wait=25`). A claim is a wake
+   of one initiative, or the daily pass over all the initiatives. imbi-api
+   holds the request for up to `wait` seconds until work is due.
+2. With no work, it claims again.
 3. It runs the `imbi-pm/plan` prompt one time, with the facts of the claim
    (`POST /organizations/{org}/prompts/run`). The facts go into the prompt
    as quoted data. They include the stages of the process, and the stage,
@@ -33,9 +34,7 @@ Each round, `imbi-pm` does these steps:
    (`POST /organizations/{org}/pm-agent/claims/{id}/done`). imbi-api
    checks, stores, and applies the proposal (see
    [The PM agent](../admin/tickets.md#the-pm-agent)). Then it claims
-   again, until the organization has no work.
-
-Then it sleeps for `IMBI_PM_POLL_INTERVAL` seconds.
+   again.
 
 If the model call fails, the claim stays open. imbi-api opens a claim
 again when it is not done in 10 minutes, so the work is tried again.
@@ -84,7 +83,7 @@ for the other Imbi services:
 | `IMBI_API_URL` | imbi-api's public URL, whose path is its route prefix | |
 | `IMBI_PM_SA_CLIENT_ID` | Client id of the service account | |
 | `IMBI_PM_SA_CLIENT_SECRET` | Client secret of the service account | |
-| `IMBI_PM_POLL_INTERVAL` | Seconds between two rounds | `60` |
+| `IMBI_PM_POLL_INTERVAL` | Seconds between two reads of the organizations | `60` |
 
 The container runs it with `IMBI_SERVICE=pm`, which requires all four
 of the first variables. In `all` mode, the container makes and seeds the
