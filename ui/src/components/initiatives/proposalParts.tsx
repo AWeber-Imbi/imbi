@@ -107,6 +107,41 @@ export function ProposalBody({
   )
 }
 
+/** Accept or reject a proposal, and read again what that changes. */
+export function useDecide(
+  orgSlug: string,
+  key: string,
+  id: string,
+  cleared: number[] = [],
+) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (accept: boolean) =>
+      accept
+        ? acceptInitiativeProposal(orgSlug, key, id, cleared)
+        : rejectInitiativeProposal(orgSlug, key, id),
+    onError: (error) => toast.error(extractApiErrorDetail(error)),
+    // A reject changes the log and To do; an accept also makes tickets.
+    onSettled: (_, __, accept) =>
+      Promise.all(
+        [
+          queryKeys.initiatives(orgSlug, key, 'proposals'),
+          // The PM tab has its own list of the proposals.
+          queryKeys.initiatives(orgSlug, key, 'pm-proposals'),
+          // To do has the proposals that wait on the user.
+          queryKeys.tickets(orgSlug),
+          ...(accept
+            ? [
+                queryKeys.initiatives(orgSlug, key),
+                // A change or a close of a ticket.
+                queryKeys.ticket(orgSlug),
+              ]
+            : []),
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ),
+  })
+}
+
 /** One proposal, for a link to one that is not in a loaded list. */
 export function useProposal(
   orgSlug: string,
@@ -222,37 +257,7 @@ function Approval({
   proposal: InitiativeProposal
 }) {
   const [cleared, setCleared] = useState<number[]>([])
-  const queryClient = useQueryClient()
-  const decide = useMutation({
-    mutationFn: (accept: boolean) =>
-      accept
-        ? acceptInitiativeProposal(
-            orgSlug,
-            initiative.key,
-            proposal.id,
-            cleared,
-          )
-        : rejectInitiativeProposal(orgSlug, initiative.key, proposal.id),
-    onError: (error) => toast.error(extractApiErrorDetail(error)),
-    // A reject changes the log and To do; an accept also makes tickets.
-    onSettled: (_, __, accept) =>
-      Promise.all(
-        [
-          queryKeys.initiatives(orgSlug, initiative.key, 'proposals'),
-          // The PM tab has its own list of the proposals.
-          queryKeys.initiatives(orgSlug, initiative.key, 'pm-proposals'),
-          // To do has the proposals that wait on the user.
-          queryKeys.tickets(orgSlug),
-          ...(accept
-            ? [
-                queryKeys.initiatives(orgSlug, initiative.key),
-                // A change or a close of a ticket.
-                queryKeys.ticket(orgSlug),
-              ]
-            : []),
-        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      ),
-  })
+  const decide = useDecide(orgSlug, initiative.key, proposal.id, cleared)
   return (
     <>
       <Actions

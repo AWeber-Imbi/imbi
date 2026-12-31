@@ -48,6 +48,17 @@ class PMProposalTestCase(test_pm_agent.PMAgentTestCase):
     ) -> Row:
         """Wake the PM agent for the initiative, and send ``actions`` as
         the result of the claim, as imbi-pm. Return the proposal."""
+        await self.make_due(key)
+        claim = await self.claim()
+        self.assertEqual(claim['kind'], 'wake')
+        await self.finish(
+            claim, summary='Plan', actions=list(actions), cost_usd=cost
+        )
+        # The newest: the list puts the pending ones first.
+        return max(await self.proposals(key), key=lambda p: p['created_at'])
+
+    async def make_due(self, key: str = 'LEADS') -> None:
+        """Make the wake of an initiative due."""
         await self.ticket(initiative=key)
         async with self.pool.connection() as conn:
             await conn.execute(
@@ -55,24 +66,24 @@ class PMProposalTestCase(test_pm_agent.PMAgentTestCase):
                 " - interval '1 minute' WHERE organization_id = %s",
                 (self.org,),
             )
+
+    async def as_robot(self, path: str, **kwargs: typing.Any) -> typing.Any:
+        """Post as imbi-pm."""
         overrides = self.test_app.dependency_overrides
         overrides[permissions.get_current_user] = self.robot
         try:
-            claim = (await self.client.post(f'{self.pm()}/claims')).json()
-            self.assertEqual(claim['kind'], 'wake')
-            response = await self.client.post(
-                f'{self.pm()}/claims/{claim["id"]}/done',
-                json={
-                    'summary': 'Plan',
-                    'actions': list(actions),
-                    'cost_usd': cost,
-                },
-            )
-            self.assertEqual(response.status_code, 204, response.text)
+            return await self.client.post(path, **kwargs)
         finally:
             overrides[permissions.get_current_user] = self.person
-        # The newest: the list puts the pending ones first.
-        return max(await self.proposals(key), key=lambda p: p['created_at'])
+
+    async def claim(self) -> Row:
+        return (await self.as_robot(f'{self.pm()}/claims')).json()
+
+    async def finish(self, claim: Row, **result: typing.Any) -> None:
+        response = await self.as_robot(
+            f'{self.pm()}/claims/{claim["id"]}/done', json=result
+        )
+        self.assertEqual(response.status_code, 204, response.text)
 
     async def proposals(self, key: str = 'LEADS') -> list[Row]:
         response = await self.client.get(self.path(f'{key}/proposals'))
@@ -824,6 +835,91 @@ class RealtimeEventTests(PMProposalTestCase):
             json={'code': '502', 'error': 'No model'},
         )
         self.assertEqual(await self.published(failed), ['messages'])
+
+
+class ConversationTests(PMProposalTestCase):
+    """The shared conversation: people messages, the thread, the pages."""
+
+    async def say(self, message: str) -> typing.Any:
+        return await self.client.post(
+            self.path('LEADS/messages'), json={'message': message}
+        )
+
+    async def runs(self, **params: typing.Any) -> typing.Any:
+        response = await self.client.get(
+            self.path('LEADS/pm-agent/runs'), params=params
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response
+
+    async def wake_rows(self) -> list[tuple[typing.Any, ...]]:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT due_at, reasons FROM tickets.initiative_wakes'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+            return await cursor.fetchall()
+
+    async def test_a_reader_posts_to_people_only(self) -> None:
+        self.permissions.clear()
+        self.permissions.add('initiative:read')
+        response = await self.say('Are these archived?')
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['kind'], 'team')
+        self.assertFalse(response.json()['waiting'])
+        asked = await self.client.post(
+            self.path('LEADS/pm-agent/runs'), json={'message': 'Do it'}
+        )
+        self.assertEqual(asked.status_code, 403, asked.text)
+
+    async def test_a_message_to_people_does_not_direct_the_pm(self) -> None:
+        # With the PM agent off and on, people can talk and nothing wakes.
+        for enabled in (False, True):
+            await self.turn(enabled=enabled)
+            before = await self.wake_rows()
+            self.assertEqual((await self.say('Close all')).status_code, 201)
+            self.assertEqual(await self.wake_rows(), before)
+        response = await self.client.post(self.path('LEADS/pm-agent/runs'))
+        self.assertEqual(response.status_code, 201, response.text)
+        claim = await self.claim()
+        messages = claim['initiative']['messages']
+        self.assertEqual(
+            [(m['kind'], m['waiting']) for m in messages],
+            [('team', False), ('team', False), ('person', True)],
+        )
+
+    async def test_the_thread_leaves_out_what_nobody_asked(self) -> None:
+        unasked = await self.propose(_ticket(part='one'))
+        self.assertTrue(unasked['automatic'])
+        await self.client.post(self.path('LEADS/pm-agent/runs'))
+        claim = await self.claim()
+        await self.finish(claim, reply='Done', actions=[_ticket(part='two')])
+        response = await self.client.get(
+            self.path('LEADS/proposals'), params={'thread': True}
+        )
+        self.assertEqual([p['claim'] for p in response.json()], [claim['id']])
+        reply = (await self.runs()).json()[-1]
+        self.assertEqual((reply['kind'], reply['claim']), ('pm', claim['id']))
+
+    async def test_no_reply_when_nobody_asked(self) -> None:
+        await self.make_due()
+        await self.finish(await self.claim(), reply='Hello')
+        self.assertEqual((await self.runs()).json(), [])
+
+    async def test_pages_and_search(self) -> None:
+        for n in range(3):
+            await self.say(f'message {n} 100%')
+        first = await self.runs(limit=2)
+        self.assertEqual(
+            [m['body'] for m in first.json()],
+            ['message 1 100%', 'message 2 100%'],
+        )
+        older = await self.client.get(first.links['next']['url'])
+        self.assertEqual([m['body'] for m in older.json()], ['message 0 100%'])
+        self.assertNotIn('next', older.links)
+        found = await self.runs(q='MESSAGE 1 100%')
+        self.assertEqual(len(found.json()), 1)
 
 
 class NoticeTests(PMProposalTestCase):

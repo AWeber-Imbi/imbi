@@ -155,7 +155,10 @@ OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
     },
 ]
 
-#: Seconds to wait for a model call: imbi-api stops one after 165.
+#: Seconds that imbi-api holds a claim request until work is due.
+CLAIM_WAIT = 25
+#: The least seconds between two claims that found no work.
+MIN_ROUND = 5.0
 
 HTTP_NO_CONTENT = 204
 HTTP_UNAUTHORIZED = 401
@@ -223,7 +226,7 @@ class Planner:
 
         """
         base = f'/organizations/{org}/pm-agent/claims'
-        response = await self.api.request('POST', base)
+        response = await self.api.request('POST', f'{base}?wait={CLAIM_WAIT}')
         if response.status_code == HTTP_NO_CONTENT:
             return False
         claim = typing.cast('dict[str, typing.Any]', response.json())
@@ -322,31 +325,45 @@ class Planner:
                 exc_info=True,
             )
 
-    async def run_round(self) -> bool:
-        """Do one unit of work in each organization, so that one busy
-        organization does not stop the others. Returns ``True`` when
-        some work was done."""
-        # ponytail: one claim request for each organization each round;
-        # a claim route across organizations if the count grows large.
-        busy = False
-        for org in await self.organizations():
-            try:
-                busy = await self.work_once(org) or busy
-            except httpx.HTTPError:
-                LOGGER.warning(
-                    'PM agent work in %s failed', org, exc_info=True
-                )
-        return busy
-
-    async def run_forever(self, stop: asyncio.Event) -> None:
-        """Do a round, then sleep, until ``stop`` is set."""
+    async def run_org(self, org: str, stop: asyncio.Event) -> None:
+        """Claim and do the work of ``org`` until ``stop`` is set."""
+        loop = asyncio.get_running_loop()
         while not stop.is_set():
+            # An API that does not hold the request is not asked at once.
+            until = loop.time() + MIN_ROUND
             try:
-                if await self.run_round():
+                if await self.work_once(org):
                     continue  # there can be more work: no sleep
             except Exception:
-                LOGGER.exception('PM agent round failed')
+                LOGGER.exception('PM agent work in %s failed', org)
+                until = loop.time() + self.config.poll_interval
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(
-                    stop.wait(), timeout=self.config.poll_interval
+                    stop.wait(), timeout=until - loop.time()
                 )
+
+    async def run_forever(self, stop: asyncio.Event) -> None:
+        """Run one task for each organization, so that a slow one does
+        not hold up the others, until ``stop`` is set."""
+        tasks: dict[str, asyncio.Task[None]] = {}
+        try:
+            while not stop.is_set():
+                try:
+                    found = set(await self.organizations())
+                except Exception:
+                    LOGGER.exception('Could not read the organizations')
+                else:
+                    for org in tasks.keys() - found:
+                        tasks.pop(org).cancel()
+                    for org in found - tasks.keys():
+                        tasks[org] = asyncio.create_task(
+                            self.run_org(org, stop)
+                        )
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        stop.wait(), timeout=self.config.poll_interval
+                    )
+        finally:
+            for task in tasks.values():
+                task.cancel()
+            await asyncio.gather(*tasks.values(), return_exceptions=True)

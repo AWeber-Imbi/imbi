@@ -35,6 +35,8 @@ const BRIDGE: Record<string, TopicType> = {
   initiative: {
     all: changedByProposal,
     resources: {
+      // A message between people changes the conversation only.
+      chat: (org, key) => [initiative(org, key, 'pm-runs')],
       // The initiative itself shows a failure of the PM agent.
       messages: (org, key) => [initiative(org, key)],
       proposals: changedByProposal,

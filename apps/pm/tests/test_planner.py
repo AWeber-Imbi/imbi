@@ -1,6 +1,7 @@
 """Tests for the PM agent loop. imbi-api is a fake behind
 ``httpx.MockTransport``."""
 
+import asyncio
 import json
 import unittest
 import unittest.mock
@@ -109,7 +110,7 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
         return [c for c in self.fake.calls if c[1].endswith('/done')]
 
     async def test_claim_runs_the_prompt_and_marks_done(self) -> None:
-        self.assertTrue(await self.planner.run_round())
+        self.assertTrue(await self.planner.work_once('acme'))
 
         self.assertEqual(
             self._done(),
@@ -137,13 +138,13 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
                 'reasoning': '',
             },
         )
-        # One claim for each organization each round; the next is empty.
-        self.assertFalse(await self.planner.run_round())
+        # The next claim is empty.
+        self.assertFalse(await self.planner.work_once('acme'))
 
     async def test_no_work_does_nothing(self) -> None:
         self.fake.claims = []
 
-        self.assertFalse(await self.planner.run_round())
+        self.assertFalse(await self.planner.work_once('acme'))
 
         self.assertNotIn(
             '/api/organizations/acme/prompts/run',
@@ -154,11 +155,37 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_failed_model_call_leaves_the_claim_open(self) -> None:
         self.fake.run_status = 503
 
-        await self.planner.run_round()
+        await self.planner.work_once('acme')
 
         self.assertEqual(self._done(), [])
         self.assertEqual(self.fake.claims, [CLAIM])
         self.assertEqual(self.fake.failed_body['code'], '503')
+
+    async def test_a_slow_organization_does_not_hold_up_others(self) -> None:
+        stop = asyncio.Event()
+        slow_started = asyncio.Event()
+        done: list[str] = []
+
+        async def work_once(org: str) -> bool:
+            if org == 'slow':
+                slow_started.set()
+                await asyncio.Event().wait()
+            await slow_started.wait()
+            done.append(org)
+            stop.set()
+            return False
+
+        with (
+            unittest.mock.patch.object(
+                self.planner,
+                'organizations',
+                return_value=['slow', 'acme'],
+            ),
+            unittest.mock.patch.object(self.planner, 'work_once', work_once),
+        ):
+            await asyncio.wait_for(self.planner.run_forever(stop), 5)
+
+        self.assertEqual(done, ['acme'])
 
     def test_output_fields_are_valid(self) -> None:
         fields = pydantic.TypeAdapter(list[agent.OutputField]).validate_python(
@@ -170,7 +197,7 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
         self.fake.done_failures = 2
 
         with unittest.mock.patch.object(planner.asyncio, 'sleep'):
-            self.assertTrue(await self.planner.run_round())
+            self.assertTrue(await self.planner.work_once('acme'))
 
         self.assertEqual(len(self._done()), 3)
         self.assertEqual(self.fake.claims, [])
@@ -180,7 +207,7 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_unauthorized_drops_the_token(self) -> None:
         self.fake.run_status = 401
 
-        await self.planner.run_round()
+        await self.planner.work_once('acme')
 
         self.assertIsNone(self.planner.api.credentials._token)
         self.assertEqual(self._done(), [])

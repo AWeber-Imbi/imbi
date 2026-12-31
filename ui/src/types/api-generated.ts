@@ -11462,10 +11462,13 @@ export interface paths {
         };
         /**
          * List Pm Runs
-         * @description Return the newest 200 runs of the PM agent that people asked for,
-         *     its replies, and its errors, oldest first.
+         * @description Return the conversation of the initiative: the runs of the PM agent
+         *     that people asked for, its replies and errors, and the messages of
+         *     people to people. A page has the newest messages before ``cursor``,
+         *     oldest first. The ``next`` link has the older ones.
          *
          *     Raises:
+         *         400: The cursor is not valid.
          *         404: No such initiative.
          */
         get: operations["list_pm_runs_api_organizations__org_slug__initiatives__key__pm_agent_runs_get"];
@@ -11485,6 +11488,32 @@ export interface paths {
          *             paused, or 20 runs wait for an answer.
          */
         post: operations["run_pm_agent_api_organizations__org_slug__initiatives__key__pm_agent_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Initiative Message
+         * @description Post a message to the people of the initiative. It does not run
+         *     the PM agent, and it works when the PM agent is off. A later run
+         *     reads it as data.
+         *
+         *     Raises:
+         *         403: The caller is not a person.
+         *         404: No such initiative.
+         */
+        post: operations["post_initiative_message_api_organizations__org_slug__initiatives__key__messages_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -22983,6 +23012,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Claim
+             * @description The claim of the PM agent that made it.
+             */
+            claim?: string | null;
             /** Summary */
             summary: string;
             /** Actions */
@@ -25944,7 +25978,7 @@ export interface components {
             coverage?: components["schemas"]["PMCoverage"] | null;
             /**
              * Messages
-             * @description The runs that wait for this answer, and the newest 20 messages between people and the PM agent, oldest first. The list can have more than 20 messages.
+             * @description The runs that wait for this answer, and the newest 20 messages between people and the PM agent, oldest first, with the newest 10 between people (``team``). The list can have more than 20 messages.
              */
             messages?: components["schemas"]["PMMessage"][];
             /**
@@ -25990,9 +26024,10 @@ export interface components {
             id: string;
             /**
              * Kind
+             * @description ``person``: a run that a person asked for. ``team``: from a person to the people, not to the PM agent.
              * @enum {string}
              */
-            kind: "person" | "pm" | "error";
+            kind: "person" | "team" | "pm" | "error";
             /** Author */
             author: string;
             /** Body */
@@ -26008,6 +26043,11 @@ export interface components {
              * @default false
              */
             waiting: boolean;
+            /**
+             * Claim
+             * @description The claim of a run or a reply. A proposal of the same claim came with the reply.
+             */
+            claim?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -26235,6 +26275,11 @@ export interface components {
             gate: boolean;
             /** On No */
             on_no: string | null;
+        };
+        /** PMTeamMessage */
+        PMTeamMessage: {
+            /** Message */
+            message: string;
         };
         /**
          * PMTicket
@@ -33955,6 +34000,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Claim
+             * @description The claim of the PM agent that made it.
+             */
+            claim?: string | null;
             /** Summary */
             summary: string;
             /** Actions */
@@ -53646,7 +53696,12 @@ export interface operations {
     };
     list_pm_runs_api_organizations__org_slug__initiatives__key__pm_agent_runs_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                /** @description Text that the message has. */
+                q?: string;
+            };
             header?: never;
             path: {
                 key: string;
@@ -53712,12 +53767,50 @@ export interface operations {
             };
         };
     };
+    post_initiative_message_api_organizations__org_slug__initiatives__key__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PMTeamMessage"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PMMessage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     list_initiative_proposals_api_organizations__org_slug__initiatives__key__proposals_get: {
         parameters: {
             query?: {
                 limit?: number;
                 cursor?: string | null;
                 order?: "pending" | "newest";
+                /** @description Only those that the conversation shows: pending, decided by a person, or from a run that a person asked for. */
+                thread?: boolean;
                 status?: ("pending" | "applied" | "rejected") | null;
                 outcome?: ("pending" | "applying" | "applied" | "partly_applied" | "refused" | "failed" | "rejected" | "recommended")[] | null;
                 action?: ("create_ticket" | "create_analysis_ticket" | "change_ticket" | "move_ticket" | "ask_person" | "close_ticket" | "rank_ticket" | "answer_request" | "state_conflict" | "recommend_level")[] | null;
@@ -54285,7 +54378,10 @@ export interface operations {
     };
     claim_pm_work_api_organizations__org_slug__pm_agent_claims_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Seconds to wait for work to be due. */
+                wait?: number;
+            };
             header?: never;
             path: {
                 org_slug: string;

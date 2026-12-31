@@ -12,6 +12,7 @@ Every route needs the caller to be a member of the organization
 
 import asyncio
 import contextlib
+import dataclasses
 import datetime
 import decimal
 import typing
@@ -1697,7 +1698,10 @@ class PMMessage(pydantic.BaseModel):
     """A message of the conversation of an initiative with the PM agent."""
 
     id: uuid.UUID
-    kind: typing.Literal['person', 'pm', 'error']
+    kind: typing.Literal['person', 'team', 'pm', 'error'] = pydantic.Field(
+        description='``person``: a run that a person asked for. ``team``: '
+        'from a person to the people, not to the PM agent.'
+    )
     author: str
     body: str
     reasoning: str = pydantic.Field(
@@ -1707,6 +1711,11 @@ class PMMessage(pydantic.BaseModel):
         default=False,
         description='A run with no answer yet. In a claim: one that this '
         'claim must answer.',
+    )
+    claim: uuid.UUID | None = pydantic.Field(
+        default=None,
+        description='The claim of a run or a reply. A proposal of the same '
+        'claim came with the reply.',
     )
     created_at: datetime.datetime
 
@@ -1783,8 +1792,9 @@ class PMInitiative(pydantic.BaseModel):
     messages: list[PMMessage] = pydantic.Field(
         default_factory=list[PMMessage],
         description='The runs that wait for this answer, and the newest 20 '
-        'messages between people and the PM agent, oldest first. The list '
-        'can have more than 20 messages.',
+        'messages between people and the PM agent, oldest first, with the '
+        'newest 10 between people (``team``). The list can have more than '
+        '20 messages.',
     )
     now: datetime.datetime | None = pydantic.Field(
         default=None, description='The time of the claim.'
@@ -1833,7 +1843,17 @@ class PMClaim(pydantic.BaseModel):
     responses={204: {'description': 'The PM agent has no work now.'}},
 )
 async def claim_pm_work(
-    org_slug: str, org_id: OrgId, db: graph.Pool, auth: PlanAuth
+    org_slug: str,
+    org_id: OrgId,
+    db: graph.Pool,
+    auth: PlanAuth,
+    request: fastapi.Request,
+    wait: typing.Annotated[
+        int,
+        fastapi.Query(
+            ge=0, le=30, description='Seconds to wait for work to be due.'
+        ),
+    ] = 0,
 ) -> PMClaim | fastapi.Response:
     """Claim the next work of the PM agent, for imbi-pm. A claim with no
     result in 10 minutes opens again.
@@ -1842,7 +1862,15 @@ async def claim_pm_work(
         403: The caller does not have ``initiative:plan``.
 
     """
-    found = await pm_claims.claim(db, org_id)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait
+    while (
+        found := await pm_claims.claim(db, org_id)
+    ) is None and loop.time() < deadline:
+        await asyncio.sleep(2)
+        # A claim for a caller that left stays closed for 10 minutes.
+        if await request.is_disconnected():
+            break
     if found is None:
         return fastapi.Response(status_code=204)
     claimed = PMClaim.model_validate(found)
@@ -2035,6 +2063,9 @@ class InitiativeProposal(pydantic.BaseModel):
     """A proposal of the PM agent, and its decision (ADR 0040)."""
 
     id: uuid.UUID
+    claim: uuid.UUID | None = pydantic.Field(
+        default=None, description='The claim of the PM agent that made it.'
+    )
     summary: str
     actions: list[ProposalAction]
     cost_usd: decimal.Decimal | None
@@ -2110,22 +2141,88 @@ class PMRun(pydantic.BaseModel):
 
 @initiatives_router.get('/{key}/pm-agent/runs')
 async def list_pm_runs(
-    org_id: OrgId, key: str, db: graph.Pool, _: ReadAuth
+    org_id: OrgId,
+    key: str,
+    db: graph.Pool,
+    _: ReadAuth,
+    request: fastapi.Request,
+    response: fastapi.Response,
+    limit: typing.Annotated[
+        int, fastapi.Query(ge=1, le=pm_chat.MAX_LISTED)
+    ] = pm_chat.MAX_LISTED,
+    cursor: str | None = None,
+    q: typing.Annotated[
+        str,
+        pydantic.StringConstraints(strip_whitespace=True, max_length=200),
+        pydantic.AfterValidator(_no_nul),
+        fastapi.Query(description='Text that the message has.'),
+    ] = '',
 ) -> list[PMMessage]:
-    """Return the newest 200 runs of the PM agent that people asked for,
-    its replies, and its errors, oldest first.
+    """Return the conversation of the initiative: the runs of the PM agent
+    that people asked for, its replies and errors, and the messages of
+    people to people. A page has the newest messages before ``cursor``,
+    oldest first. The ``next`` link has the older ones.
 
     Raises:
+        400: The cursor is not valid.
         404: No such initiative.
 
     """
     row = await _initiative(db, org_id, key)
-    return [
-        PMMessage.model_validate(m)
-        for m in await pm_chat.recent(
-            db, org_id, row['id'], pm_chat.MAX_LISTED
-        )
+    found = await pm_chat.page(
+        db,
+        org_id,
+        row['id'],
+        limit,
+        decode_uuid_cursor(cursor) if cursor else None,
+        q,
+    )
+    page = found[:limit]
+    following = None
+    if len(found) > limit:
+        following = encode_cursor(page[-1]['created_at'], str(page[-1]['id']))
+    response.headers['Link'] = build_link_header(request, following)
+    return [PMMessage.model_validate(m) for m in reversed(page)]
+
+
+class PMTeamMessage(pydantic.BaseModel):
+    message: typing.Annotated[
+        str,
+        pydantic.StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=4000
+        ),
+        pydantic.AfterValidator(_no_nul),
     ]
+
+
+@initiatives_router.post('/{key}/messages', status_code=201)
+async def post_initiative_message(
+    org_slug: str,
+    org_id: OrgId,
+    key: str,
+    data: PMTeamMessage,
+    db: graph.Pool,
+    auth: ReadAuth,
+) -> PMMessage:
+    """Post a message to the people of the initiative. It does not run
+    the PM agent, and it works when the PM agent is off. A later run
+    reads it as data.
+
+    Raises:
+        403: The caller is not a person.
+        404: No such initiative.
+
+    """
+    if auth.user is None:
+        raise fastapi.HTTPException(
+            status_code=403, detail='Only a person can post a message'
+        )
+    row = await _initiative(db, org_id, key)
+    message = await pm_chat.post(
+        db, org_id, row['id'], auth.principal_name, data.message
+    )
+    await pm_events.publish(org_slug, row['key'], auth.principal_name, 'chat')
+    return PMMessage.model_validate(message)
 
 
 @initiatives_router.post('/{key}/pm-agent/runs', status_code=201)
@@ -2272,6 +2369,13 @@ async def list_initiative_proposals(
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
     order: typing.Literal['pending', 'newest'] = 'pending',
+    thread: typing.Annotated[
+        bool,
+        fastapi.Query(
+            description='Only those that the conversation shows: pending, '
+            'decided by a person, or from a run that a person asked for.'
+        ),
+    ] = False,
 ) -> list[InitiativeProposal]:
     """Return the proposals of the PM agent for the initiative: its
     decision log, the pending ones first and then newest first.
@@ -2293,7 +2397,7 @@ async def list_initiative_proposals(
         row['id'],
         limit + 1,
         _proposal_cursor(cursor),
-        filters,
+        dataclasses.replace(filters, thread=thread),
         newest=order == 'newest',
     )
     page = found[:limit]

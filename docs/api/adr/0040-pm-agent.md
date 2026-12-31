@@ -105,6 +105,24 @@ imbi-api keeps the wakes. imbi-pm claims a due wake from imbi-api, with the
 facts of the initiative, and returns the proposal for that claim. An
 initiative has no more than one open claim.
 
+### One conversation for each initiative
+
+All who can read the initiative see one conversation and can write to the
+other people in it. To ask the PM agent needs the permissions of a run. A
+message to the people never wakes the PM agent. A later wake gives it to the
+PM agent as data: it is never an instruction or an approval, so a person who
+can only read the initiative cannot direct the PM agent with it.
+
+The PM agent replies only to a run that a person asked for. To ask people
+something without that, it makes a proposal. The conversation shows a
+proposal when it waits, when a person decided it, or when it came with such a
+reply. It does not show one that Imbi applied with nobody asking; the
+decision log has all of them.
+
+imbi-pm holds its claim request open until work is due, so that an answer
+starts at once. It does this for each organization on its own, so a slow
+model call in one does not delay another.
+
 ### Its work is not tickets
 
 A wake is not a ticket. The cost of each model call counts toward the
