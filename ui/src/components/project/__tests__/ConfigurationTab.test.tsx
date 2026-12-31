@@ -10,7 +10,7 @@ import {
 } from '@/api/endpoints'
 import { ConfigurationTab } from '@/components/project/ConfigurationTab'
 import { ThemeProvider } from '@/contexts/ThemeContext'
-import { render, screen, waitFor } from '@/test/utils'
+import { act, render, screen, waitFor } from '@/test/utils'
 import type { ConfigKeyValueResponse, Environment } from '@/types'
 
 vi.mock('@/api/endpoints', () => ({
@@ -271,6 +271,54 @@ describe('ConfigurationTab value save', () => {
     finish()
     expect(await screen.findByText('Staging saved')).toBeInTheDocument()
     expect(input).toHaveValue('new-staging')
+  })
+})
+
+describe('ConfigurationTab unacknowledged writes', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(listConfigurationKeys).mockImplementation(
+      async () => keyList() as never,
+    )
+    stubValues({
+      production: async () => [value(PASSWORD_KEY, 'old-prod')],
+      staging: async () => [value(PASSWORD_KEY, 'old-staging')],
+    })
+  })
+
+  const edit = async (input: HTMLElement, text: string) => {
+    const user = userEvent.setup()
+    await user.clear(input)
+    await user.keyboard(text)
+    await user.tab()
+  }
+
+  it('keeps the value when the refetch after a save fails', async () => {
+    vi.mocked(setConfigurationValue).mockResolvedValue(undefined as never)
+    renderTab()
+    const input = await screen.findByDisplayValue('old-staging')
+    stubValues({ staging: () => Promise.reject(new ApiError(403, 'no')) })
+    await edit(input, 'new-staging')
+    expect(await screen.findByText('Staging saved')).toBeInTheDocument()
+    expect(input).toHaveValue('new-staging')
+  })
+
+  it('keeps a newer pending value when an older save fails', async () => {
+    const fail: (() => void)[] = []
+    vi.mocked(setConfigurationValue).mockImplementation(
+      () =>
+        new Promise<void>((_, reject) =>
+          fail.push(() => reject(new ApiError(500, 'no'))),
+        ) as never,
+    )
+    renderTab()
+    const input = await screen.findByDisplayValue('old-staging')
+    await edit(input, 'a')
+    await edit(input, 'b')
+    await edit(input, 'a')
+    await waitFor(() => expect(fail).toHaveLength(3))
+    await act(async () => fail[0]())
+    expect(input).toHaveValue('a')
   })
 })
 

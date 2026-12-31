@@ -152,9 +152,10 @@ interface EnvRowProps {
 
 interface LocalWrite {
   env: string
+  id: number
   key: string
+  savedAt?: number
   source: string | undefined
-  status: 'saved' | 'saving'
   value: string
 }
 
@@ -210,6 +211,9 @@ export function ConfigurationTab({
   // Values this tab wrote, shown until the server data has them.
   const [writes, setWrites] = useState<Record<string, LocalWrite>>({})
   const { flash: flashWrite, saved: flashedWrites } = useSavedFlash(3000)
+  // The newest request for each write, so an older one cannot settle it.
+  const latestWrite = useRef<Record<string, number>>({})
+  const lastWriteId = useRef(0)
   const [typeOverride, setTypeOverride] = useState<null | {
     key: string
     type: DataType
@@ -392,47 +396,62 @@ export function ConfigurationTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sortedEnvironments, ...valueQueries.map((q) => q.data)])
 
-  // An in-flight write wins over the server value. A finished write only
-  // fills the gap while a new key or environment is still loading.
+  // A write wins over the server value until a later response has its key.
   const shownValuesByEnv = { ...valuesByEnv }
   for (const w of Object.values(writes)) {
     if (w.source !== activeSource) continue
-    const server = valuesByEnv[w.env]?.[w.key]
-    if (w.status !== 'saving' && server !== undefined) continue
     shownValuesByEnv[w.env] = {
       ...shownValuesByEnv[w.env],
       [w.key]: w.value,
     }
   }
 
-  const writeRef = (env: string, key: string) => `${activeSource}:${env}:${key}`
-
-  const startWrite = (env: string, key: string, value: string) =>
-    setWrites((prev) => ({
-      ...prev,
-      [writeRef(env, key)]: {
-        env,
-        key,
-        source: activeSource,
-        status: 'saving',
-        value,
-      },
-    }))
-
-  // Marks a write as saved, or drops it if it failed. Does nothing if a
-  // newer value replaced it.
-  const settleWrite = (ref: string, value: string, ok: boolean) =>
+  // Drop each write the server data now covers. A failed refetch keeps the
+  // old ``dataUpdatedAt``, so the write stays.
+  useEffect(() => {
+    const covered = Object.entries(writes).filter(([, w]) => {
+      const idx = envSlugs.indexOf(w.env)
+      return (
+        w.source === activeSource &&
+        w.savedAt !== undefined &&
+        (valueQueries[idx]?.dataUpdatedAt ?? 0) >= w.savedAt &&
+        valuesByEnv[w.env]?.[w.key] !== undefined
+      )
+    })
+    if (covered.length === 0) return
     setWrites((prev) => {
-      if (prev[ref]?.value !== value) return prev
       const next = { ...prev }
-      if (ok) next[ref] = { ...next[ref], status: 'saved' }
-      else delete next[ref]
+      for (const [ref, w] of covered) {
+        if (next[ref]?.id === w.id) delete next[ref]
+      }
       return next
     })
+  })
 
-  const markSaved = (env: string, key: string, value: string) => {
-    settleWrite(writeRef(env, key), value, true)
-    flashWrite(writeRef(env, key))
+  const writeRef = (env: string, key: string) => `${activeSource}:${env}:${key}`
+
+  const startWrite = (env: string, key: string, value: string) => {
+    const ref = writeRef(env, key)
+    const id = ++lastWriteId.current
+    latestWrite.current[ref] = id
+    setWrites((prev) => ({
+      ...prev,
+      [ref]: { env, id, key, source: activeSource, value },
+    }))
+    return { id, ref }
+  }
+
+  // Records the result of a request. ``savedAt`` is absent if it failed.
+  const settleWrite = (ref: string, id: number, savedAt?: number) => {
+    if (latestWrite.current[ref] !== id) return
+    if (savedAt !== undefined) flashWrite(ref)
+    setWrites((prev) => {
+      if (prev[ref]?.id !== id) return prev
+      const next = { ...prev }
+      if (savedAt === undefined) delete next[ref]
+      else next[ref] = { ...next[ref], savedAt }
+      return next
+    })
   }
 
   // Per-env load state for the values query. The keys list can resolve
@@ -543,12 +562,16 @@ export function ConfigurationTab({
       environment,
       key,
       secret,
+      source,
       value,
     }: {
       data_type: DataType
       environment: string
+      id: number
       key: string
+      ref: string
       secret: boolean
+      source: string | undefined
       value: string
     }) =>
       setConfigurationValue(
@@ -556,13 +579,14 @@ export function ConfigurationTab({
         projectId,
         key,
         { data_type, secret, value },
-        { environment, source: activeSource },
+        { environment, source },
       ),
     onError: (err, vars) => {
-      settleWrite(writeRef(vars.environment, vars.key), vars.value, false)
+      settleWrite(vars.ref, vars.id)
       toast.error(extractApiErrorDetail(err) ?? 'Failed to save value')
     },
     onSuccess: (_, vars) => {
+      const savedAt = Date.now()
       // Invalidate both the keys list (in case data_type/secret flipped)
       // *and* the per-env values so EnvRow rehydrates from fresh data on
       // blur instead of snapping back to a stale cached value.
@@ -572,7 +596,7 @@ export function ConfigurationTab({
             'config-keys',
             orgSlug,
             projectId,
-            activeSource,
+            vars.source,
             vars.environment,
           ],
         }),
@@ -581,11 +605,11 @@ export function ConfigurationTab({
             'config-values',
             orgSlug,
             projectId,
-            activeSource,
+            vars.source,
             vars.environment,
           ],
         }),
-      ]).then(() => markSaved(vars.environment, vars.key, vars.value))
+      ]).then(() => settleWrite(vars.ref, vars.id, savedAt))
       // A save adds a version, and a blur save can land while the
       // history dialog is open.
       void queryClient.invalidateQueries({
@@ -593,7 +617,7 @@ export function ConfigurationTab({
           'config-history',
           orgSlug,
           projectId,
-          activeSource,
+          vars.source,
           vars.environment,
         ],
       })
@@ -601,7 +625,13 @@ export function ConfigurationTab({
   })
 
   const deleteMutation = useMutation({
-    mutationFn: async (key: string) => {
+    mutationFn: async ({
+      key,
+      source,
+    }: {
+      key: string
+      source: string | undefined
+    }) => {
       // Delete from every environment where the key is set.
       const targets = envSlugs.filter(
         (slug) => aggregated.find((a) => a.key === key)?.envs[slug],
@@ -610,7 +640,7 @@ export function ConfigurationTab({
         targets.map((env) =>
           deleteConfigurationKey(orgSlug, projectId, key, {
             environment: env,
-            source: activeSource,
+            source,
           }),
         ),
       )
@@ -618,13 +648,15 @@ export function ConfigurationTab({
     onError: (err) => {
       toast.error(extractApiErrorDetail(err) ?? 'Failed to delete key')
     },
-    onSuccess: (_, key) => {
+    onSuccess: (_, { key, source }) => {
       toast.success(`Key "${key}" deleted`)
       setConfirmDelete(null)
       setSelectedKey(null)
       setWrites((prev) =>
         Object.fromEntries(
-          Object.entries(prev).filter(([, w]) => w.key !== key),
+          Object.entries(prev).filter(
+            ([, w]) => w.key !== key || w.source !== source,
+          ),
         ),
       )
       void queryClient.invalidateQueries({
@@ -646,12 +678,13 @@ export function ConfigurationTab({
   const handleCommitValue = (envSlug: string, value: string) => {
     if (!selected) return
     // Not in ``onMutate``: that runs late, and the field shows the old value.
-    startWrite(envSlug, selected.key, value)
     setMutation.mutate({
+      ...startWrite(envSlug, selected.key, value),
       data_type: selected.data_type,
       environment: envSlug,
       key: selected.key,
       secret: selected.secret,
+      source: activeSource,
       value,
     })
   }
@@ -728,13 +761,18 @@ export function ConfigurationTab({
         ),
       )
       const key = draft.key.trim()
+      const savedAt = Date.now()
       // Wait for the key lists, or the pane falls back to another key.
       await queryClient.invalidateQueries({
         queryKey: ['config-keys', orgSlug, projectId],
       })
       targets.forEach((env) => {
-        startWrite(env, key, draft.values[env])
-        markSaved(env, key, draft.values[env])
+        const { id, ref } = startWrite(env, key, draft.values[env])
+        settleWrite(ref, id, savedAt)
+      })
+      // An existing key of the same name has cached values.
+      void queryClient.invalidateQueries({
+        queryKey: ['config-values', orgSlug, projectId],
       })
       toast.success(`Key "${key}" created`)
       setMode('view')
@@ -887,10 +925,15 @@ export function ConfigurationTab({
               typeOverride={selectedTypeOverride}
               valueLoadingByEnv={valueLoadingByEnv}
               valuesByEnv={shownValuesByEnv}
-              writeStatus={(env) => ({
-                flash: Boolean(flashedWrites[writeRef(env, selected.key)]),
-                written: Boolean(writes[writeRef(env, selected.key)]),
-              })}
+              writeStatus={(env) => {
+                const ref = writeRef(env, selected.key)
+                const write = writes[ref]
+                const saving = write && write.savedAt === undefined
+                return {
+                  flash: !saving && Boolean(flashedWrites[ref]),
+                  written: Boolean(write),
+                }
+              }}
             />
           ) : (
             <EmptyState onAdd={startCreate} />
@@ -902,7 +945,8 @@ export function ConfigurationTab({
         description={`Delete key "${confirmDelete ?? ''}" from every environment? This cannot be undone.${supportsHistory ? ' The version history of the key is also deleted.' : ''}`}
         onCancel={() => setConfirmDelete(null)}
         onConfirm={() => {
-          if (confirmDelete) deleteMutation.mutate(confirmDelete)
+          if (confirmDelete)
+            deleteMutation.mutate({ key: confirmDelete, source: activeSource })
         }}
         open={confirmDelete !== null}
         title="Delete Configuration Key"
