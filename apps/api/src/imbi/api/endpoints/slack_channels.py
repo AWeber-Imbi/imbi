@@ -13,15 +13,23 @@ from imbi.common import slack_messages
 
 slack_channels_router = fastapi.APIRouter(tags=['Slack'])
 
-#: A holder of a permission that edits a Slack channel field.
-EditorAuth = typing.Annotated[
+#: A holder of a permission that shows or edits a Slack channel field.
+#: A viewer sees channel names, so the read permissions are accepted.
+#: ``team:read`` is first: it is the stamped ``x-imbi-permission``.
+ChannelListAuth = typing.Annotated[
     permissions.AuthContext,
     fastapi.Depends(
         permissions.require_any_permission(
+            'team:read',
+            'agent:read',
+            'initiative:read',
+            'swarm:read',
+            'workflow:read',
             'team:create',
             'team:update',
             'agent:create',
             'agent:write',
+            'initiative:process',
             'initiative:write',
             'swarm:write',
             'workflow:create',
@@ -34,7 +42,7 @@ EditorAuth = typing.Annotated[
 @slack_channels_router.get('/channels')
 async def list_slack_channels(
     org_id: organizations.MemberOrgId,
-    auth: EditorAuth,
+    auth: ChannelListAuth,
 ) -> slack_messages.Channels:
     """List the public channels of the Slack workspace of the
     organization.

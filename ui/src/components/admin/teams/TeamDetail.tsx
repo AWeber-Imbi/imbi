@@ -12,6 +12,7 @@ import {
 } from '@/api/endpoints'
 import { DefaultModelSelect } from '@/components/admin/ai-models/DefaultModelSelect'
 import { PersonPicker, usePeople } from '@/components/agents/ticketAttributes'
+import { SlackChannelName } from '@/components/SlackChannelPicker'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -159,9 +160,14 @@ export function TeamDetail({ onBack, onEdit, team }: TeamDetailProps) {
             <div>
               <div className="text-secondary text-sm">Slack channel</div>
               <div className="text-primary mt-1">
-                {/^[CG][A-Z0-9]{8,}$/.test(team.slack_channel ?? '')
-                  ? team.slack_channel
-                  : `#${team.slack_channel || team.slug}`}
+                {team.slack_channel ? (
+                  <SlackChannelName
+                    orgSlug={team.organization.slug}
+                    value={team.slack_channel}
+                  />
+                ) : (
+                  `#${team.slug}`
+                )}
               </div>
             </div>
             <div>

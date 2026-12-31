@@ -60,6 +60,7 @@ class Params(pydantic.BaseModel):
         pattern=_CHANNEL,
         description='Channel ID, for example C0123456789. Invite the '
         'Imbi bot to the channel first. Set this, user, or team_of.',
+        json_schema_extra={'x-imbi-slack-channel': True},
     )
     user: str | None = pydantic.Field(
         default=None,
@@ -81,6 +82,7 @@ class Params(pydantic.BaseModel):
         pattern=_CHANNEL,
         description='Channel ID to use when the team of team_of has no '
         'Slack channel. Without it, the step posts nothing.',
+        json_schema_extra={'x-imbi-slack-channel': True},
     )
     text: str = pydantic.Field(
         min_length=1,

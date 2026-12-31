@@ -8,8 +8,10 @@ import {
   removeInitiativeDependency,
 } from '@/api/endpoints'
 import { useAgentList } from '@/components/agents/agentQueries'
+import { SlackChannelPicker } from '@/components/SlackChannelPicker'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ChipsPicker } from '@/components/ui/chips-picker'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -26,7 +28,6 @@ import {
   useInitiatives,
 } from './initiativeData'
 import { InitiativeForm } from './InitiativeForm'
-import { ChipsPicker } from './parts'
 
 /** Change the fields of an initiative, and what it waits on. */
 export function InitiativeSettings({
@@ -309,11 +310,13 @@ function LimitFields({
   draft,
   invalid,
   onChange,
+  orgSlug,
 }: {
   disabled: boolean
   draft: Record<LimitField, string>
   invalid: boolean
   onChange: (change: Partial<Record<LimitField, string>>) => void
+  orgSlug: string
 }) {
   const fields = [
     ['spending_cap', 'Spending cap (USD)', 'No cap', 'Agent and PM cost.'],
@@ -322,12 +325,6 @@ function LimitFields({
       'Ticket limit',
       'The limit of the org',
       'Open tickets that the PM agent made.',
-    ],
-    [
-      'slack_channel',
-      'Slack channel ID',
-      'No digest',
-      'Gets the daily digest, such as C0123456789.',
     ],
   ] as const
   return (
@@ -340,7 +337,7 @@ function LimitFields({
             </span>
             <Input
               disabled={disabled}
-              inputMode={field === 'slack_channel' ? undefined : 'decimal'}
+              inputMode="decimal"
               onChange={(e) => onChange({ [field]: e.target.value })}
               placeholder={placeholder}
               value={draft[field]}
@@ -348,6 +345,25 @@ function LimitFields({
             <span className="text-tertiary text-[12.5px]">{hint}</span>
           </label>
         ))}
+        <div className="flex flex-col gap-1.5">
+          <label
+            className="text-secondary text-[13px] font-medium"
+            htmlFor="initiative-slack-channel"
+          >
+            Slack channel
+          </label>
+          <SlackChannelPicker
+            disabled={disabled}
+            id="initiative-slack-channel"
+            onChange={(slack_channel) => onChange({ slack_channel })}
+            orgSlug={orgSlug}
+            placeholder="No digest"
+            value={draft.slack_channel}
+          />
+          <span className="text-tertiary text-[12.5px]">
+            Gets the daily digest. Type the ID of a private channel.
+          </span>
+        </div>
       </div>
       {invalid && (
         <p className="text-danger text-xs" role="alert">
@@ -470,6 +486,7 @@ function PMLimits({
         draft={draft}
         invalid={invalid && !cadenceInvalid}
         onChange={(change) => setDraft({ ...draft, ...change })}
+        orgSlug={orgSlug}
       />
       <SwitchRow
         checked={draft.daily_digest}

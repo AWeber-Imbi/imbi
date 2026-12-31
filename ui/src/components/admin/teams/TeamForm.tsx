@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Save, X } from 'lucide-react'
 
 import { getTeamSchema } from '@/api/endpoints'
+import { SlackChannelPicker } from '@/components/SlackChannelPicker'
 import { Card, CardContent } from '@/components/ui/card'
 import { IconPicker } from '@/components/ui/icon-picker'
 import { Label } from '@/components/ui/label'
@@ -270,17 +271,18 @@ export function TeamForm({
               >
                 Slack channel
               </Label>
-              <Input
+              <SlackChannelPicker
                 disabled={isLoading}
                 id="team-slack-channel"
-                onChange={(e) => setSlackChannel(e.target.value)}
+                onChange={setSlackChannel}
+                orgSlug={orgSlug}
                 placeholder={slug ? `#${slug}` : '#team-channel'}
                 value={slackChannel}
               />
               <p className="text-tertiary mt-1 text-xs">
-                A channel ID or name. Gets ticket requests that wait past the
-                agent&apos;s response SLA (empty uses the team slug), and
-                workflow posts to the owning team.
+                Type a private channel name or ID. Gets ticket requests that
+                wait past the agent&apos;s response SLA (empty uses the team
+                slug), and workflow posts to the owning team.
               </p>
             </div>
 

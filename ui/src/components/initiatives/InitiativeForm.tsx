@@ -8,6 +8,7 @@ import {
   rolesOf,
   usePeople,
 } from '@/components/agents/ticketAttributes'
+import { ChipsPicker } from '@/components/ui/chips-picker'
 import { DatePicker } from '@/components/ui/date-picker'
 import { Input } from '@/components/ui/input'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
@@ -21,7 +22,7 @@ import { useTeams } from '@/hooks/useOrgResources'
 import type { Initiative, InitiativeWrite } from '@/types'
 
 import { labelOf } from './initiativeData'
-import { ChipsPicker, LevelPicker } from './parts'
+import { LevelPicker } from './parts'
 
 type Draft = Required<
   Pick<

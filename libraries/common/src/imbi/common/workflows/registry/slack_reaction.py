@@ -43,6 +43,7 @@ class Params(pydantic.BaseModel):
         'the Imbi bot to each channel. Empty means every public channel '
         'that the bot is in; a private channel must be in the list, and the '
         'person who activates the workflow must be a member of it.',
+        json_schema_extra={'x-imbi-slack-channel': True},
     )
     users: slack_message.Names = pydantic.Field(
         default=[],
