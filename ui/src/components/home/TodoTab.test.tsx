@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
-import type { TicketListItem, TicketTodoItem } from '@/types'
+import type { TicketListItem, TicketTodoItem, TodoProposal } from '@/types'
 
 import { TodoTab } from './TodoTab'
 
@@ -70,6 +70,28 @@ const todo = (over: Partial<TicketTodoItem>): TicketTodoItem => ({
   title: 'A ticket',
   track: [],
   waited_hours: 10,
+  ...over,
+})
+
+const proposal = (over: Partial<TodoProposal>): TodoProposal => ({
+  actions: [],
+  automatic: false,
+  cost_usd: null,
+  created_at: '2026-12-31T00:00:00Z',
+  decided_at: null,
+  decided_by: null,
+  id: 'p-1',
+  initiative: 'SDLC',
+  initiative_name: 'SDLC flow',
+  may_decide: true,
+  outcome: 'pending',
+  proposed_by: 'imbi-pm',
+  score: 2,
+  stage: 'decide',
+  status: 'pending',
+  summary: 'A proposal',
+  target_hours: 4,
+  waited_hours: 8,
   ...over,
 })
 
@@ -217,10 +239,34 @@ beforeEach(() => {
 })
 
 describe('Proposals', () => {
-  it('lists each proposal, and accepts it', async () => {
+  it('ranks a proposal with the tickets, and opens it to decide', async () => {
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      proposals: [proposal({ id: 'p-2', summary: 'Close SDLC-2' })],
+      targets: {
+        answer: 4,
+        by_level: null,
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
+      tickets: [
+        todo({ score: 3, short_id: 'T-1', title: 'Higher' }),
+        todo({ score: 1, short_id: 'T-2', title: 'Lower' }),
+      ],
+    })
+    render(<TodoTab orgSlug="acme" />)
+    const row = (await screen.findByText('Close SDLC-2')).closest('tr')!
+    expect(row).toHaveTextContent(/^2/)
+    expect(screen.getByRole('radio', { name: 'Decide 1' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull()
+    fireEvent.click(within(row).getByRole('button', { name: 'Decide' }))
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+  })
+
+  it('shows a proposal that ranks first as Do next, and accepts it', async () => {
     vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
       proposals: [
-        {
+        proposal({
           actions: [
             {
               action: {
@@ -233,20 +279,8 @@ describe('Proposals', () => {
               ticket: null,
             },
           ],
-          automatic: false,
-          cost_usd: null,
-          created_at: '2026-12-31T00:00:00Z',
-          decided_at: null,
-          decided_by: null,
-          id: 'p-1',
-          initiative: 'SDLC',
-          initiative_name: 'SDLC flow',
-          may_decide: true,
-          outcome: 'pending',
-          proposed_by: 'imbi-pm',
-          status: 'pending',
           summary: 'Move SDLC-1 to testing',
-        },
+        }),
       ],
       targets: {
         answer: 4,
@@ -259,14 +293,13 @@ describe('Proposals', () => {
     })
     render(<TodoTab orgSlug="acme" />)
     const section = within(
-      await screen.findByRole('region', { name: 'Proposals' }),
+      await screen.findByRole('region', { name: 'Do next' }),
     )
-    expect(section.getByText(/1 proposal waits/)).toBeInTheDocument()
+    expect(screen.getByText(/1 item waits/)).toBeInTheDocument()
     expect(section.getByText('All checks passed.')).toBeInTheDocument()
     expect(
       section.getByRole('link', { name: 'Move SDLC-1 to testing' }),
     ).toHaveAttribute('href', '/initiatives/SDLC/decisions/p-1')
-    expect(screen.getByText('No tickets wait on you.')).toBeInTheDocument()
     vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
       proposals: [],
       targets: {
@@ -290,7 +323,7 @@ describe('Proposals', () => {
     // The decided proposal leaves the list.
     await waitFor(() =>
       expect(
-        screen.queryByRole('region', { name: 'Proposals' }),
+        screen.queryByRole('region', { name: 'Do next' }),
       ).not.toBeInTheDocument(),
     )
     expect(screen.getByText('Nothing waits on you.')).toBeInTheDocument()

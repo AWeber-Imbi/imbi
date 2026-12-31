@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Link } from 'react-router-dom'
 
@@ -7,7 +7,7 @@ import { ProgressNote } from '@/components/agents/ProgressNote'
 import { formatElapsed, statusLabel } from '@/components/agents/taskEvents'
 import { initiativePath } from '@/components/initiatives/initiativeData'
 import { ProposalBody } from '@/components/initiatives/proposalParts'
-import { Card } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import {
   SegmentedControl,
@@ -39,8 +39,10 @@ import {
   handedOff,
   handoffLine,
   isLate,
+  isProposal,
   isUrgent,
   logWidth,
+  mixRows,
   overLabel,
   returnLabel,
   type Stage,
@@ -48,6 +50,7 @@ import {
   STAGES,
   targetsLine,
   todoLine,
+  type TodoRow,
   urgentLabel,
 } from './todoMath'
 
@@ -63,7 +66,10 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   const todo = useTodo(orgSlug, canRead)
   const owned = useHandedOffTickets(orgSlug, canRead)
   // A late ticket comes first; only then is there time for other work.
-  const late = !todo.data || todo.data.tickets.some(isLate)
+  const late =
+    !todo.data ||
+    todo.data.tickets.some(isLate) ||
+    (todo.data.proposals ?? []).some(isLate)
   const workNext = useWorkNext(orgSlug, canRead && !late)
   const [stage, setStage] = useUrlParam<'all' | Stage>('stage', 'all', [
     'all',
@@ -84,11 +90,12 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   const active = todo.data.tickets.filter((t) => t.stage !== 'held')
   const held = todo.data.tickets.filter((t) => t.stage === 'held')
   const proposals = todo.data.proposals ?? []
-  const [next, ...rest] = active
+  const mixed = mixRows(active, proposals)
+  const [next, ...rest] = mixed
   const counts = { all: rest.length } as Record<'all' | Stage, number>
   for (const s of STAGE_ORDER)
-    counts[s] = rest.filter((t) => t.stage === s).length
-  const rows = rest.filter((t) => stage === 'all' || t.stage === stage)
+    counts[s] = rest.filter((r) => r.stage === s).length
+  const rows = rest.filter((r) => stage === 'all' || r.stage === stage)
   const others = handedOff(
     owned.data ?? [],
     new Set(todo.data.tickets.map((t) => t.short_id)),
@@ -103,19 +110,19 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   return (
     <section aria-label="To do" className="flex flex-col gap-4">
       <p className="text-secondary text-base">
-        {active.length === 0 ? (
+        {mixed.length === 0 ? (
           <strong className="text-primary font-medium">
-            {proposals.length
-              ? 'No tickets wait on you.'
-              : 'Nothing waits on you.'}
+            Nothing waits on you.
           </strong>
         ) : (
           <>
             <strong className="text-primary font-medium">
-              {plural(active.length, {
-                one: '# ticket waits',
-                other: '# tickets wait',
-              })}{' '}
+              {plural(
+                mixed.length,
+                proposals.length
+                  ? { one: '# item waits', other: '# items wait' }
+                  : { one: '# ticket waits', other: '# tickets wait' },
+              )}{' '}
               on you,
             </strong>{' '}
             in the order to do them: urgent first, then by how far each is past
@@ -124,20 +131,20 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
         )}
       </p>
 
-      {proposals.length > 0 && (
-        <Proposals orgSlug={orgSlug} proposals={proposals} />
-      )}
-
       {next && (
         <>
           <p className="text-overline text-tertiary -mb-1 uppercase">Do next</p>
-          <DoNext
-            me={me}
-            onRank={toggleRank(next.short_id)}
-            orgSlug={orgSlug}
-            rank={rankPanel(next)}
-            t={next}
-          />
+          {isProposal(next) ? (
+            <DecideNext key={next.id} orgSlug={orgSlug} p={next} />
+          ) : (
+            <DoNext
+              me={me}
+              onRank={toggleRank(next.short_id)}
+              orgSlug={orgSlug}
+              rank={rankPanel(next)}
+              t={next}
+            />
+          )}
         </>
       )}
 
@@ -163,7 +170,7 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                   </TableHead>
                   <TableHead className={`${head} w-32`}>Waited</TableHead>
                   <TableHead className={`${head} w-28`}>Action</TableHead>
-                  <TableHead className={`${head} w-[28%]`}>Ticket</TableHead>
+                  <TableHead className={`${head} w-[28%]`}>Item</TableHead>
                   <TableHead className={head}>What to do</TableHead>
                   <TableHead className={`${head} w-82.5 pr-4.5 text-right`}>
                     Actions
@@ -171,49 +178,79 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((t) => (
-                  <Fragment key={t.short_id}>
-                    <TableRow className="border-border border-t border-b-0 align-top first:border-t-0">
-                      <TableCell className="text-tertiary p-0 py-2.5 pr-2.5 pl-4.5 text-right align-[inherit] tabular-nums">
-                        {rest.indexOf(t) + 2}
-                      </TableCell>
-                      <TableCell className="p-0 p-2.5 align-[inherit]">
-                        <Waited t={t} />
-                      </TableCell>
-                      <TableCell className="p-0 p-2.5 align-[inherit]">
-                        <StageMark stage={t.stage} />
-                      </TableCell>
-                      <TableCell className="p-0 p-2.5 align-[inherit]">
-                        <TicketTitle orgSlug={orgSlug} t={t} />
-                        <SummaryChips
-                          className="ml-1.5 align-text-bottom"
-                          fields={t.summary_fields}
-                        />
-                        <Meta orgSlug={orgSlug} t={t} />
-                      </TableCell>
-                      <TableCell className="p-0 p-2.5 align-[inherit]">
-                        <WhatToDo me={me} orgSlug={orgSlug} t={t} />
-                      </TableCell>
-                      <TableCell className="p-0 py-2.5 pr-4.5 pl-2.5 align-[inherit]">
+                {rows.map((t) =>
+                  isProposal(t) ? (
+                    <ThenRow
+                      actions={
+                        <div className="flex justify-end">
+                          <Button
+                            aria-expanded={ranking === t.id}
+                            onClick={toggleRank(t.id)}
+                            size="sm"
+                            variant="outline"
+                          >
+                            {ranking === t.id ? 'Close' : 'Decide'}
+                          </Button>
+                        </div>
+                      }
+                      key={t.id}
+                      panel={
+                        ranking === t.id && (
+                          <div className="flex flex-col gap-3">
+                            <ProposalBody
+                              initiative={{ key: t.initiative }}
+                              orgSlug={orgSlug}
+                              proposal={t}
+                            />
+                          </div>
+                        )
+                      }
+                      position={rest.indexOf(t) + 2}
+                      row={t}
+                      title={
+                        <>
+                          <ProposalTitle p={t} />
+                          <InitiativeMeta p={t} />
+                        </>
+                      }
+                      what={
+                        <div className="text-secondary">
+                          The PM agent proposes{' '}
+                          {plural(t.actions.length, {
+                            one: '# action',
+                            other: '# actions',
+                          })}
+                          .
+                        </div>
+                      }
+                    />
+                  ) : (
+                    <ThenRow
+                      actions={
                         <TodoActions
                           onRank={toggleRank(t.short_id)}
                           orgSlug={orgSlug}
                           t={t}
                         />
-                      </TableCell>
-                    </TableRow>
-                    {ranking === t.short_id && (
-                      <TableRow className="bg-amber-bg/40 hover:bg-amber-bg/40 border-b-0">
-                        <TableCell
-                          className="p-0 px-4 pb-5 align-[inherit]"
-                          colSpan={6}
-                        >
-                          {rankPanel(t)}
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </Fragment>
-                ))}
+                      }
+                      key={t.short_id}
+                      panel={rankPanel(t)}
+                      position={rest.indexOf(t) + 2}
+                      row={t}
+                      title={
+                        <>
+                          <TicketTitle orgSlug={orgSlug} t={t} />
+                          <SummaryChips
+                            className="ml-1.5 align-text-bottom"
+                            fields={t.summary_fields}
+                          />
+                          <Meta orgSlug={orgSlug} t={t} />
+                        </>
+                      }
+                      what={<WhatToDo me={me} orgSlug={orgSlug} t={t} />}
+                    />
+                  ),
+                )}
               </TableBody>
             </Table>
           </div>
@@ -342,6 +379,31 @@ export function TodoTab({ orgSlug }: { orgSlug: string }) {
   )
 }
 
+/** The Do next card of a proposal of the PM agent. */
+function DecideNext({ orgSlug, p }: { orgSlug: string; p: TodoProposal }) {
+  return (
+    <NextCard stage="decide">
+      <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="text-[13.5px]">
+            <StageMark stage="decide" />
+          </div>
+          <h2 className="text-[21px] leading-snug font-medium">
+            <ProposalTitle p={p} />
+          </h2>
+          <InitiativeMeta p={p} />
+        </div>
+        <WaitFigure t={p} />
+      </div>
+      <ProposalBody
+        initiative={{ key: p.initiative }}
+        orgSlug={orgSlug}
+        proposal={p}
+      />
+    </NextCard>
+  )
+}
+
 function DoNext({
   me,
   onRank,
@@ -363,11 +425,7 @@ function DoNext({
       ? `${Math.round(t.waited_hours / (t.target_hours ?? 1))}× past its target`
       : '')
   return (
-    <section
-      aria-label="Do next"
-      className="border-border bg-card flex flex-col gap-4 rounded-lg border border-t-[3px] px-5.5 py-5"
-      style={{ borderTopColor: STAGES[t.stage].color }}
-    >
+    <NextCard stage={t.stage}>
       <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
         <div className="flex min-w-0 flex-[1_1_560px] flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
@@ -384,22 +442,12 @@ function DoNext({
           </div>
         </div>
         <div className="flex flex-col items-end gap-3">
-          <div className="text-right">
-            <div
-              className={cn(
-                'text-[28px] leading-tight font-medium tabular-nums',
-                (isLate(t) || isUrgent(t)) && 'text-danger',
-              )}
-            >
-              {formatWait(t.waited_hours)}
-            </div>
-            <div className="text-tertiary text-xs">{overLabel(t)}</div>
-          </div>
+          <WaitFigure t={t} />
           <TodoActions onRank={onRank} orgSlug={orgSlug} t={t} />
         </div>
       </div>
       {rank}
-    </section>
+    </NextCard>
   )
 }
 
@@ -466,6 +514,14 @@ function Filters({
   )
 }
 
+function InitiativeMeta({ p }: { p: TodoProposal }) {
+  return (
+    <div className="text-tertiary text-xs">
+      <span className="font-mono">{p.initiative}</span> · {p.initiative_name}
+    </div>
+  )
+}
+
 function Meta({ orgSlug, t }: { orgSlug: string; t: TicketTodoItem }) {
   const projects = projectsLabel(t)
   return (
@@ -481,51 +537,33 @@ function Meta({ orgSlug, t }: { orgSlug: string; t: TicketTodoItem }) {
   )
 }
 
+/** The shell of a Do next card. */
+function NextCard({ children, stage }: { children: ReactNode; stage: Stage }) {
+  return (
+    <section
+      aria-label="Do next"
+      className="border-border bg-card flex flex-col gap-4 rounded-lg border border-t-[3px] px-5.5 py-5"
+      style={{ borderTopColor: STAGES[stage].color }}
+    >
+      {children}
+    </section>
+  )
+}
+
 /** The project of a ticket, or how many it has; null with none. */
 function projectsLabel(t: TicketTodoItem): null | string {
   if (t.projects.length > 1) return `${t.projects.length} projects`
   return t.projects[0]?.slug ?? null
 }
 
-/** The proposals of the PM agent that the user decides, oldest first. */
-function Proposals({
-  orgSlug,
-  proposals,
-}: {
-  orgSlug: string
-  proposals: TodoProposal[]
-}) {
+function ProposalTitle({ p }: { p: TodoProposal }) {
   return (
-    <section aria-label="Proposals" className="flex flex-col gap-3">
-      <p className="text-overline text-tertiary -mb-1 uppercase">
-        {plural(proposals.length, {
-          one: '# proposal waits',
-          other: '# proposals wait',
-        })}{' '}
-        for your decision
-      </p>
-      {proposals.map((p) => (
-        <Card className="flex flex-col gap-3 p-4" key={p.id}>
-          <div className="flex flex-col gap-0.5">
-            <Link
-              className="text-primary text-sm font-medium hover:underline"
-              to={initiativePath(p.initiative, 'decisions', p.id)}
-            >
-              {p.summary}
-            </Link>
-            <span className="text-tertiary text-xs">
-              <span className="font-mono">{p.initiative}</span> ·{' '}
-              {p.initiative_name}
-            </span>
-          </div>
-          <ProposalBody
-            initiative={{ key: p.initiative }}
-            orgSlug={orgSlug}
-            proposal={p}
-          />
-        </Card>
-      ))}
-    </section>
+    <Link
+      className="font-medium hover:underline"
+      to={initiativePath(p.initiative, 'decisions', p.id)}
+    >
+      {p.summary}
+    </Link>
   )
 }
 
@@ -676,6 +714,51 @@ function TableCard({
   )
 }
 
+/** A row of the Then table, with what opens below it. */
+function ThenRow({
+  actions,
+  panel,
+  position,
+  row,
+  title,
+  what,
+}: {
+  actions: ReactNode
+  panel: ReactNode
+  position: number
+  row: TodoRow
+  title: ReactNode
+  what: ReactNode
+}) {
+  return (
+    <>
+      <TableRow className="border-border border-t border-b-0 align-top first:border-t-0">
+        <TableCell className="text-tertiary p-0 py-2.5 pr-2.5 pl-4.5 text-right align-[inherit] tabular-nums">
+          {position}
+        </TableCell>
+        <TableCell className="p-0 p-2.5 align-[inherit]">
+          <Waited t={row} />
+        </TableCell>
+        <TableCell className="p-0 p-2.5 align-[inherit]">
+          <StageMark stage={row.stage} />
+        </TableCell>
+        <TableCell className="p-0 p-2.5 align-[inherit]">{title}</TableCell>
+        <TableCell className="p-0 p-2.5 align-[inherit]">{what}</TableCell>
+        <TableCell className="p-0 py-2.5 pr-4.5 pl-2.5 align-[inherit]">
+          {actions}
+        </TableCell>
+      </TableRow>
+      {panel && (
+        <TableRow className="bg-amber-bg/40 hover:bg-amber-bg/40 border-b-0">
+          <TableCell className="p-0 px-4 pb-5 align-[inherit]" colSpan={6}>
+            {panel}
+          </TableCell>
+        </TableRow>
+      )}
+    </>
+  )
+}
+
 /** A ticket's title, linked to the ticket like its short id. */
 function TicketTitle({
   orgSlug,
@@ -694,7 +777,7 @@ function TicketTitle({
   )
 }
 
-function Waited({ t }: { t: TicketTodoItem }) {
+function Waited({ t }: { t: TodoRow }) {
   const hot = isLate(t) || isUrgent(t)
   return (
     <>
@@ -727,6 +810,23 @@ function Waited({ t }: { t: TicketTodoItem }) {
         {overLabel(t)}
       </div>
     </>
+  )
+}
+
+/** The large wait of a Do next card. */
+function WaitFigure({ t }: { t: TodoRow }) {
+  return (
+    <div className="text-right">
+      <div
+        className={cn(
+          'text-[28px] leading-tight font-medium tabular-nums',
+          (isLate(t) || isUrgent(t)) && 'text-danger',
+        )}
+      >
+        {formatWait(t.waited_hours)}
+      </div>
+      <div className="text-tertiary text-xs">{overLabel(t)}</div>
+    </div>
   )
 }
 
