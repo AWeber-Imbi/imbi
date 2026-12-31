@@ -1609,6 +1609,35 @@ class UpdateTicketTestCase(TicketStepTestCase):
         row = await self.get(task['short_id'])
         self.assertEqual(row['initiative']['key'], 'LEADS')
 
+    async def test_the_join_rechecks_stage_from(self) -> None:
+        await self.make_initiative(self.tasks, {})
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        short_id = (await self.ticket(labels=[label]))['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        real = self.tasks.join_initiative
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            await self.tasks.set_fields_changed(
+                self.org,
+                short_id,
+                {'custom_fields': {'stage': 'released'}},
+                actor,
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'join_initiative', racing):
+            response = await self.update(
+                {
+                    'ticket': short_id,
+                    'initiative': 'LEADS',
+                    'stage_from': [''],
+                }
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        self.assertIsNone((await self.get(short_id))['initiative'])
+
     async def test_a_subticket_follows_its_parent(self) -> None:
         await self.make_initiative(self.tasks, {})
         parent = await self.ticket()

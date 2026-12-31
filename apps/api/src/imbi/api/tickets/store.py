@@ -4617,18 +4617,27 @@ class TicketStore:
         short_id: str,
         initiative: str,
         actor: Actor,
+        *,
+        check: abc.Callable[[Row], bool] | None = None,
     ) -> tuple[Row, bool]:
         """Put a task that has no initiative, with its descendants, in
         the initiative with this key. Return it, and whether it changed.
+        ``check`` gets the locked row before the task joins.
 
         Raises:
             OtherInitiative: The task is in a different initiative.
+            TaskChanged: ``check`` returned false.
 
         And the errors of :meth:`set_initiative`.
 
         """
         return await self._set_initiative(
-            organization_id, short_id, initiative, actor, join=True
+            organization_id,
+            short_id,
+            initiative,
+            actor,
+            join=True,
+            check=check,
         )
 
     async def _set_initiative(
@@ -4640,8 +4649,9 @@ class TicketStore:
         *,
         skip_gates: bool = False,
         join: bool = False,
+        check: abc.Callable[[Row], bool] | None = None,
     ) -> tuple[Row, bool]:
-        """See :meth:`set_initiative` and, for ``join``,
+        """See :meth:`set_initiative` and, for ``join`` and ``check``,
         :meth:`join_initiative`."""
         async with self._pool.connection() as conn:
             async with conn.transaction():
@@ -4658,6 +4668,8 @@ class TicketStore:
                     raise OtherInitiative(short_id)
                 if task['parent_id'] is not None:
                     raise FollowsParent(short_id)
+                if check is not None and not check(task):
+                    raise TaskChanged(short_id)
                 moved = await _move(
                     conn,
                     [task['id']],

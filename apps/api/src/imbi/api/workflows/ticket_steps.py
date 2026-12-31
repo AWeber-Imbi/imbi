@@ -729,7 +729,12 @@ async def _apply(
         progress.changed |= wrote
     if params.initiative is not None:
         progress.task, wrote = await tasks.join_initiative(
-            org_id, short_id, params.initiative.upper(), actor
+            org_id,
+            short_id,
+            params.initiative.upper(),
+            actor,
+            # The join can set the stage, so it needs the guard too.
+            check=lambda row: not _stage_refused(row, params),
         )
         progress.changed |= wrote
     key = params.comment_key or comment_key
