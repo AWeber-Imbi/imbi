@@ -84,7 +84,12 @@ Imbi applies these kinds of action. It refuses all other kinds.
   the description, who should take it (the email of a person or the slug
   of an agent; empty for the team that owns the projects), the project
   slugs, and the prerequisites. A prerequisite is a ticket id, or `#n`
-  for action n of your list.
+  for action n of your list. The ticket starts in the first stage of
+  `stages`. Give a later one in `stage` only when the guidance says so,
+  or when the work of the stages before it is already done: for example,
+  another ticket has the design of this work. Then put what those stages
+  made in the description. Imbi refuses a stage past a gate, or past a
+  fact that is not true yet.
 - `create_analysis_ticket`: work for an agent, such as an analysis of a
   spec or of a gap. Give the slug of the agent as the assignee.
 - `change_ticket`: change a ticket of the initiative. Give its id, and

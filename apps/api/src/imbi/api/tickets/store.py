@@ -2003,11 +2003,7 @@ class TicketStore:
                     for p in prerequisites
                 ):
                     status = 'held'
-                process = (
-                    await _process_of(conn, initiative_id)
-                    if follows_process(task.origin_kind, task.origin)
-                    else None
-                )
+                process = await _process_for_new(conn, task, initiative_id)
                 # The process sets the stage, after the insert.
                 fields, stage = (
                     stages.split(task.custom_fields)
@@ -7460,6 +7456,28 @@ async def _process_of(
     return row if row and row['in_force'] else None
 
 
+async def _process_for_new(
+    conn: Conn, task: NewTask, initiative_id: uuid.UUID | None
+) -> Row | None:
+    """The process that a new ticket follows.
+
+    Raises:
+        stages.StageRefused: The PM agent chose a stage, and the
+            initiative has no process now.
+
+    """
+    if not follows_process(task.origin_kind, task.origin):
+        return None
+    process = await _process_of(conn, initiative_id)
+    if (
+        process is None
+        and task.origin_kind == PM_ORIGIN
+        and stages.FIELD in task.custom_fields
+    ):
+        raise stages.StageRefused('the initiative has no process now')
+    return process
+
+
 async def _process(write: _Write) -> Row | None:
     """The process that the ticket follows."""
     task = write.task
@@ -7834,7 +7852,10 @@ async def _start(
     if stage is None:
         await _enter(write, process, 0, actor)
     else:
-        await _request_move(write, process, stage, None, actor)
+        # The PM agent can start a ticket past the first stage, with the
+        # limits of its moves.
+        pm = write.task['origin_kind'] == PM_ORIGIN
+        await _request_move(write, process, stage, None, actor, pm=pm)
 
 
 def _place(process: Row, stage: typing.Any) -> int:
