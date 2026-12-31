@@ -159,6 +159,12 @@ class NormalizedComponent(pydantic.BaseModel):
     groups: list[str] = pydantic.Field(default_factory=list)
 
 
+class _JsonBom(typing.Protocol):
+    """``from_json``, which py_serializable adds to ``Bom``."""
+
+    def from_json(self, data: dict[str, typing.Any]) -> cdx_bom.Bom: ...
+
+
 def parse(payload: object) -> list[NormalizedComponent]:
     """Validate and normalize a CycloneDX 1.7 payload.
 
@@ -182,10 +188,8 @@ def parse(payload: object) -> list[NormalizedComponent]:
         raise UnsupportedSpecVersionError(spec_version)
 
     try:
-        # ``from_json`` is dynamically injected by py_serializable and
-        # is therefore invisible to the type checkers.
-        bom = cdx_bom.Bom.from_json(  # type: ignore[attr-defined]
-            typing.cast(typing.Any, payload)
+        bom = typing.cast('_JsonBom', cdx_bom.Bom).from_json(
+            typing.cast('dict[str, typing.Any]', payload)
         )
     except (
         cyclonedx.exception.model.CycloneDxModelException,

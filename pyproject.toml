@@ -323,10 +323,6 @@ error-on-warning = false
 [tool.ty.environment]
 extra-paths = ["typings"]
 
-[tool.ty.analysis]
-# Its class decorator returns an intersection that hides each CycloneDX class.
-replace-imports-with-any = ["py_serializable", "py_serializable.**"]
-
 [tool.ty.src]
 exclude = ["ui", "typings", "docs"]
 
