@@ -42,9 +42,11 @@ import type { Initiative, InitiativeProposal } from '@/types'
 import { initiativePath, useInitiativeMutation } from './initiativeData'
 import { type ThreadItem, useMessages, useThread } from './pmRuns'
 import {
+  kindLabel,
   OUTCOME,
   outcomeLabel,
   proposalTitle,
+  ticketOf,
   useDecide,
   useProposal,
 } from './proposalParts'
@@ -328,8 +330,16 @@ function DecisionRow({
       <StatusBadge status={OUTCOME[p.outcome].kind}>
         {outcomeLabel(p.outcome, p.may_decide)}
       </StatusBadge>
-      <span className="text-primary min-w-48 flex-1 text-sm font-medium">
-        {proposalTitle(p)}
+      <span className="min-w-48 flex-1 text-sm">
+        <span className="text-primary block font-medium">
+          {proposalTitle(p)}
+        </span>
+        {/* The title is text of the model: name what Accept applies. */}
+        <span className="text-secondary block text-xs">
+          {p.actions
+            .map((a) => [kindLabel(a), ticketOf(a)].filter(Boolean).join(' '))
+            .join(' · ')}
+        </span>
       </span>
       {p.may_decide && (
         <>
@@ -339,7 +349,7 @@ function DecisionRow({
             size="sm"
             type="button"
           >
-            Accept
+            {plural(p.actions.length, { one: 'Accept', other: 'Accept all' })}
           </Button>
           <Button
             disabled={decide.isPending}

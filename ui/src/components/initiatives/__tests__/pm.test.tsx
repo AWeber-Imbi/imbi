@@ -143,7 +143,15 @@ describe('InitiativePM', () => {
     vi.mocked(listInitiativeProposals).mockResolvedValue({
       proposals: [
         {
-          actions: [{ action: { title: 'Rank the fix' } }],
+          actions: [
+            {
+              action: {
+                action: 'close_ticket',
+                ticket: 'FLEET-1',
+                title: 'Rank the fix',
+              },
+            },
+          ],
           claim: 'c1',
           created_at: '2026-12-25T12:00:00Z',
           id: 'p1',
@@ -157,6 +165,7 @@ describe('InitiativePM', () => {
       'article',
     )
     expect(reply).toHaveTextContent('Rank the fix')
+    expect(reply).toHaveTextContent(/close.ticket FLEET-1/i)
     expect(screen.getAllByRole('article')).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
   })
