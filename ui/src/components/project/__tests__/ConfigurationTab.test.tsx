@@ -241,6 +241,39 @@ describe('ConfigurationTab Duplicate action', () => {
   })
 })
 
+describe('ConfigurationTab value save', () => {
+  it('keeps the typed value during the write, then marks it saved', async () => {
+    vi.mocked(listConfigurationKeys).mockImplementation(
+      async () => keyList() as never,
+    )
+    stubValues({
+      production: async () => [value(PASSWORD_KEY, 'old-prod')],
+      staging: async () => [value(PASSWORD_KEY, 'old-staging')],
+    })
+    let finish = () => {}
+    vi.mocked(setConfigurationValue).mockImplementation(
+      () => new Promise<void>((resolve) => (finish = resolve)) as never,
+    )
+    renderTab()
+    const user = userEvent.setup()
+    const input = await screen.findByDisplayValue('old-staging')
+    await user.clear(input)
+    // Not `type`: its click loses focus to the panels in jsdom.
+    await user.keyboard('new-staging')
+    await user.tab()
+    expect(input).toHaveValue('new-staging')
+    expect(screen.queryByText('Staging saved')).not.toBeInTheDocument()
+
+    stubValues({
+      production: async () => [value(PASSWORD_KEY, 'old-prod')],
+      staging: async () => [value(PASSWORD_KEY, 'new-staging')],
+    })
+    finish()
+    expect(await screen.findByText('Staging saved')).toBeInTheDocument()
+    expect(input).toHaveValue('new-staging')
+  })
+})
+
 describe('ConfigurationTab session replay', () => {
   beforeEach(() => {
     vi.clearAllMocks()

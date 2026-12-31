@@ -49,6 +49,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
+import { SavedIndicator } from '@/components/ui/saved-indicator'
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -57,6 +58,7 @@ import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { IconTooltip } from '@/components/ui/tooltip'
 import { useTheme } from '@/contexts/ThemeContext'
+import { useSavedFlash } from '@/hooks/useSavedFlash'
 import { useUrlParam, useUrlSearch } from '@/hooks/useUrlParam'
 import { apiErrorDetail, extractApiErrorDetail } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
@@ -122,6 +124,7 @@ interface DetailPaneProps {
   typeOverride?: DataType | null
   valueLoadingByEnv?: Record<string, boolean>
   valuesByEnv?: Record<string, Record<string, unknown>>
+  writeStatus?: (envSlug: string) => { flash: boolean; written: boolean }
 }
 
 interface DuplicateGateInput {
@@ -143,7 +146,16 @@ interface EnvRowProps {
   onShowHistory?: () => void
   onToggleReveal: () => void
   revealed: boolean
+  saved?: boolean
   value: string | undefined
+}
+
+interface LocalWrite {
+  env: string
+  key: string
+  source: string | undefined
+  status: 'saved' | 'saving'
+  value: string
 }
 
 interface ParamListProps {
@@ -195,6 +207,9 @@ export function ConfigurationTab({
     key: string
   }>(null)
   const [savedFlash, setSavedFlash] = useState(false)
+  // Values this tab wrote, shown until the server data has them.
+  const [writes, setWrites] = useState<Record<string, LocalWrite>>({})
+  const { flash: flashWrite, saved: flashedWrites } = useSavedFlash(3000)
   const [typeOverride, setTypeOverride] = useState<null | {
     key: string
     type: DataType
@@ -377,6 +392,49 @@ export function ConfigurationTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sortedEnvironments, ...valueQueries.map((q) => q.data)])
 
+  // An in-flight write wins over the server value. A finished write only
+  // fills the gap while a new key or environment is still loading.
+  const shownValuesByEnv = { ...valuesByEnv }
+  for (const w of Object.values(writes)) {
+    if (w.source !== activeSource) continue
+    const server = valuesByEnv[w.env]?.[w.key]
+    if (w.status !== 'saving' && server !== undefined) continue
+    shownValuesByEnv[w.env] = {
+      ...shownValuesByEnv[w.env],
+      [w.key]: w.value,
+    }
+  }
+
+  const writeRef = (env: string, key: string) => `${activeSource}:${env}:${key}`
+
+  const startWrite = (env: string, key: string, value: string) =>
+    setWrites((prev) => ({
+      ...prev,
+      [writeRef(env, key)]: {
+        env,
+        key,
+        source: activeSource,
+        status: 'saving',
+        value,
+      },
+    }))
+
+  // Marks a write as saved, or drops it if it failed. Does nothing if a
+  // newer value replaced it.
+  const settleWrite = (ref: string, value: string, ok: boolean) =>
+    setWrites((prev) => {
+      if (prev[ref]?.value !== value) return prev
+      const next = { ...prev }
+      if (ok) next[ref] = { ...next[ref], status: 'saved' }
+      else delete next[ref]
+      return next
+    })
+
+  const markSaved = (env: string, key: string, value: string) => {
+    settleWrite(writeRef(env, key), value, true)
+    flashWrite(writeRef(env, key))
+  }
+
   // Per-env load state for the values query. The keys list can resolve
   // before its matching value fetch, so we surface this to EnvRow to
   // gate edit/reveal until each env's values are actually present —
@@ -443,7 +501,7 @@ export function ConfigurationTab({
         key: selected,
         valueErrorByEnv,
         valueLoadingByEnv,
-        valuesByEnv,
+        valuesByEnv: shownValuesByEnv,
       })
     : null
 
@@ -470,7 +528,9 @@ export function ConfigurationTab({
       values: Object.fromEntries(
         envSlugs.map((s) => [
           s,
-          selected.envs[s] ? (valuesByEnv[s]?.[selected.key] as string) : '',
+          selected.envs[s]
+            ? (shownValuesByEnv[s]?.[selected.key] as string)
+            : '',
         ]),
       ),
     })
@@ -498,11 +558,11 @@ export function ConfigurationTab({
         { data_type, secret, value },
         { environment, source: activeSource },
       ),
-    onError: (err) => {
+    onError: (err, vars) => {
+      settleWrite(writeRef(vars.environment, vars.key), vars.value, false)
       toast.error(extractApiErrorDetail(err) ?? 'Failed to save value')
     },
     onSuccess: (_, vars) => {
-      flashSaved()
       // Invalidate both the keys list (in case data_type/secret flipped)
       // *and* the per-env values so EnvRow rehydrates from fresh data on
       // blur instead of snapping back to a stale cached value.
@@ -525,18 +585,18 @@ export function ConfigurationTab({
             vars.environment,
           ],
         }),
-        // A save adds a version, and a blur save can land while the
-        // history dialog is open.
-        queryClient.invalidateQueries({
-          queryKey: [
-            'config-history',
-            orgSlug,
-            projectId,
-            activeSource,
-            vars.environment,
-          ],
-        }),
-      ])
+      ]).then(() => markSaved(vars.environment, vars.key, vars.value))
+      // A save adds a version, and a blur save can land while the
+      // history dialog is open.
+      void queryClient.invalidateQueries({
+        queryKey: [
+          'config-history',
+          orgSlug,
+          projectId,
+          activeSource,
+          vars.environment,
+        ],
+      })
     },
   })
 
@@ -562,6 +622,11 @@ export function ConfigurationTab({
       toast.success(`Key "${key}" deleted`)
       setConfirmDelete(null)
       setSelectedKey(null)
+      setWrites((prev) =>
+        Object.fromEntries(
+          Object.entries(prev).filter(([, w]) => w.key !== key),
+        ),
+      )
       void queryClient.invalidateQueries({
         queryKey: ['config-keys', orgSlug, projectId],
       })
@@ -580,6 +645,8 @@ export function ConfigurationTab({
 
   const handleCommitValue = (envSlug: string, value: string) => {
     if (!selected) return
+    // Not in ``onMutate``: that runs late, and the field shows the old value.
+    startWrite(envSlug, selected.key, value)
     setMutation.mutate({
       data_type: selected.data_type,
       environment: envSlug,
@@ -602,7 +669,7 @@ export function ConfigurationTab({
     Promise.all(
       targets.map((env) => {
         const cached =
-          (valuesByEnv[env]?.[selected.key] as string | undefined) ?? ''
+          (shownValuesByEnv[env]?.[selected.key] as string | undefined) ?? ''
         return setConfigurationValue(
           orgSlug,
           projectId,
@@ -660,12 +727,18 @@ export function ConfigurationTab({
           ),
         ),
       )
-      toast.success(`Key "${draft.key.trim()}" created`)
-      setMode('view')
-      if (mounted.current) setSelectedKey(draft.key.trim())
-      void queryClient.invalidateQueries({
+      const key = draft.key.trim()
+      // Wait for the key lists, or the pane falls back to another key.
+      await queryClient.invalidateQueries({
         queryKey: ['config-keys', orgSlug, projectId],
       })
+      targets.forEach((env) => {
+        startWrite(env, key, draft.values[env])
+        markSaved(env, key, draft.values[env])
+      })
+      toast.success(`Key "${key}" created`)
+      setMode('view')
+      if (mounted.current) setSelectedKey(key)
     } catch (err) {
       toast.error(extractApiErrorDetail(err) ?? 'Failed to create key')
     }
@@ -813,7 +886,11 @@ export function ConfigurationTab({
               selected={selected}
               typeOverride={selectedTypeOverride}
               valueLoadingByEnv={valueLoadingByEnv}
-              valuesByEnv={valuesByEnv}
+              valuesByEnv={shownValuesByEnv}
+              writeStatus={(env) => ({
+                flash: Boolean(flashedWrites[writeRef(env, selected.key)]),
+                written: Boolean(writes[writeRef(env, selected.key)]),
+              })}
             />
           ) : (
             <EmptyState onAdd={startCreate} />
@@ -975,6 +1052,7 @@ function DetailPane({
   typeOverride,
   valueLoadingByEnv,
   valuesByEnv,
+  writeStatus,
 }: DetailPaneProps) {
   const duplicateHintId = useId()
   // Defensively force `secret` to win over `data_type` so the picker
@@ -1095,13 +1173,17 @@ function DetailPane({
               : ((valuesByEnv?.[env.slug]?.[currentKey] as
                   | string
                   | undefined) ?? undefined)
-            const isSet = !isCreate && Boolean(selected?.envs[env.slug])
+            const status = isCreate ? undefined : writeStatus?.(env.slug)
+            const isSet =
+              !isCreate && Boolean(selected?.envs[env.slug] || status?.written)
             // Treat the row as loading when the env claims this key is
             // set but its value query hasn't landed yet — that's the
             // window where an editable input could overwrite a value
             // the user never saw.
             const isLoadingValue =
-              !isCreate && isSet && Boolean(valueLoadingByEnv?.[env.slug])
+              isSet &&
+              envValue === undefined &&
+              Boolean(valueLoadingByEnv?.[env.slug])
             return (
               <EnvRow
                 dataType={currentType}
@@ -1136,6 +1218,7 @@ function DetailPane({
                 revealed={
                   !isCreate && Boolean(revealed?.[`${env.slug}::${currentKey}`])
                 }
+                saved={Boolean(status?.flash)}
                 value={envValue}
               />
             )
@@ -1244,6 +1327,7 @@ function EnvRow({
   onShowHistory,
   onToggleReveal,
   revealed,
+  saved,
   value,
 }: EnvRowProps) {
   const { isDarkMode } = useTheme()
@@ -1357,6 +1441,10 @@ function EnvRow({
             value={display}
           />
         )}
+        <span aria-live="polite" className="relative h-9 w-4 shrink-0">
+          <SavedIndicator className="right-0" show={Boolean(saved)} />
+          {saved && <span className="sr-only">{env.name} saved</span>}
+        </span>
         {showRevealButton && (
           <Button
             aria-label={revealed ? 'Hide value' : 'Reveal value'}
