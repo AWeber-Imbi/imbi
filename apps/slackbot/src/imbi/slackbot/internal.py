@@ -26,7 +26,7 @@ from imbi.common import (
 )
 from imbi.common.auth import core
 from imbi.common.workflows.registry import slack as slack_step
-from imbi.slackbot import settings
+from imbi.slackbot import identity, settings
 
 LOGGER = logging.getLogger(__name__)
 
@@ -224,9 +224,15 @@ _list_lock = asyncio.Lock()
 
 
 @router.post(slack_messages.CHANNELS_PATH)
-async def channels() -> slack_messages.Channels:
+async def channels(
+    request: slack_messages.ChannelsRequest,
+) -> slack_messages.Channels:
     """List the public channels that are not archived."""
     slack = _slack()
+    if request.organization_id != await identity.workspace_org_id():
+        raise fastapi.HTTPException(
+            status_code=503, detail={'error': 'slack_not_configured'}
+        )
     found: list[slack_messages.Channel] = []
     try:
         # The limit includes the wait for the lock, so that a request

@@ -549,9 +549,24 @@ class ChannelsTests(InternalTestCase):
         await super().asyncSetUp()
         internal._listed.clear()
         self.addCleanup(internal._listed.clear)
+        patcher = mock.patch.object(
+            internal.identity,
+            'workspace_org_id',
+            mock.AsyncMock(return_value='org-1'),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-    async def _channels(self) -> httpx.Response:
-        return await self.client.post(slack_messages.CHANNELS_PATH, json={})
+    async def _channels(self, org_id: str = 'org-1') -> httpx.Response:
+        return await self.client.post(
+            slack_messages.CHANNELS_PATH, json={'organization_id': org_id}
+        )
+
+    async def test_refuses_another_organization(self) -> None:
+        self.slack.conversations_list = mock.AsyncMock()
+        response = await self._channels('org-2')
+        self.assertEqual(503, response.status_code)
+        self.slack.conversations_list.assert_not_awaited()
 
     async def test_lists_all_pages_sorted_and_cached(self) -> None:
         async def pages() -> abc.AsyncIterator[dict[str, typing.Any]]:
@@ -581,7 +596,7 @@ class ChannelsTests(InternalTestCase):
     async def test_needs_a_token(self) -> None:
         response = await self.client.post(
             slack_messages.CHANNELS_PATH,
-            json={},
+            json={'organization_id': 'org-1'},
             headers={'Authorization': 'Bearer nope'},
         )
         self.assertEqual(401, response.status_code)

@@ -49,7 +49,7 @@ class SlackChannelsTestCase(support.SharedAppTestCase):
         call.assert_awaited_once_with(
             'http://slackbot',
             slack_messages.CHANNELS_PATH,
-            slack_messages.ChannelsRequest(),
+            slack_messages.ChannelsRequest(organization_id='org-1'),
             posts=False,
         )
 

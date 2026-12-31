@@ -20,7 +20,8 @@ Errors of the routes have a ``detail`` of ``{'error': <code>}``:
   Slack may have posted.
 - ``503 slack_lookup_failed`` (resolve and channels): a lookup failed. Nothing
   was posted.
-- ``503 slack_not_configured``: imbi-slackbot is not connected to Slack.
+- ``503 slack_not_configured``: imbi-slackbot is not connected to Slack,
+  or (channels) the workspace is not of the organization.
 """
 
 import pydantic
@@ -31,7 +32,11 @@ CHANNELS_PATH = '/internal/slack/channels'
 
 
 class ChannelsRequest(pydantic.BaseModel):
-    """The request of :data:`CHANNELS_PATH`. It has no fields."""
+    """The request of :data:`CHANNELS_PATH`."""
+
+    #: The organization of the caller. Only the organization of the
+    #: Slack workspace gets its channels.
+    organization_id: str
 
 
 class Channel(pydantic.BaseModel):

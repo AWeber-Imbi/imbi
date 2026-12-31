@@ -36,7 +36,8 @@ async def list_slack_channels(
     org_id: organizations.MemberOrgId,
     auth: EditorAuth,
 ) -> slack_messages.Channels:
-    """List the public channels of the Slack workspace.
+    """List the public channels of the Slack workspace of the
+    organization.
 
     Raises:
         429: ``slack_ratelimited``.
@@ -52,7 +53,7 @@ async def list_slack_channels(
     found = await slackbot.call(
         url,
         slack_messages.CHANNELS_PATH,
-        slack_messages.ChannelsRequest(),
+        slack_messages.ChannelsRequest(organization_id=org_id),
         posts=False,
     )
     return slack_messages.Channels.model_validate(found)

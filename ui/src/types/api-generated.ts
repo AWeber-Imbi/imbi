@@ -2232,7 +2232,8 @@ export interface paths {
         };
         /**
          * List Slack Channels
-         * @description List the public channels of the Slack workspace.
+         * @description List the public channels of the Slack workspace of the
+         *     organization.
          *
          *     Raises:
          *         429: ``slack_ratelimited``.
