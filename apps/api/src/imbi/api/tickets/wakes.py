@@ -82,8 +82,10 @@ _WAKE: typing.LiteralString = (
 
 def _stage(payload: typing.Mapping[str, object], side: str) -> object:
     """The stage in one side of a ``custom_fields.changed`` event."""
-    fields = payload.get(side)
-    return fields.get('stage') if isinstance(fields, dict) else None
+    fields = typing.cast(
+        'typing.Mapping[str, object]', payload.get(side) or {}
+    )
+    return fields.get('stage')
 
 
 def wakes(
