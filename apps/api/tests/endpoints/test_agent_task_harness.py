@@ -725,7 +725,12 @@ class EventTests(HarnessTestCase):
                         'event_id': new_id(),
                         'type': 'check.reported',
                         'schema_version': 2,
-                        'payload': {'name': 'tests', 'verdict': 'pass'},
+                        # Only Imbi says that a check got no result.
+                        'payload': {
+                            'name': 'tests',
+                            'verdict': 'fail',
+                            'timed_out': True,
+                        },
                     },
                 ],
             },
@@ -735,6 +740,9 @@ class EventTests(HarnessTestCase):
         self.assertEqual(response.json()['duplicates'], [])
         self.assertEqual([e['seq'] for e in written], [4, 5, 6, 7, 8])
         self.assertEqual(written, (await self.events())[3:])
+        self.assertEqual(
+            written[-1]['payload'], {'name': 'tests', 'verdict': 'fail'}
+        )
         self.assertTrue(all(e['session_id'] == session['id'] for e in written))
         self.assertEqual(written[0]['actor_id'], self.agent_id)
         self.assertEqual(written[1]['actor_kind'], 'subagent')

@@ -1419,7 +1419,7 @@ class PlanTestCase(ProcessTestCase):
             await self.fail_checks([claim['id']], ['error-rate'])
             self.assertEqual(await self.stage_of(), 'production')
             self.assertEqual(await self.check_failed(), [])
-        # A harness can write the flag as false: that is a real failure.
+        # Only ``true`` means that it got no result.
         await self.report(
             name='error-rate',
             environment='production',
