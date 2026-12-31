@@ -105,11 +105,15 @@ _Avoid_: sensitive release period
 An admin's permission for one commit of one project to enter one environment during a release period. It ends with the period and can be revoked.
 
 **CI Status**:
-The result of CI for one commit, such as pass, fail or unknown.
+The result of CI for one commit, such as pass, fail, pending or unknown.
 _Avoid_: check status
 
+**Deployment Verification**:
+The CI that a deployment starts when it succeeds, such as acceptance tests against the environment it reached. A deployment can have none.
+_Avoid_: post-deploy checks, smoke status
+
 **CI Override**:
-A person's recorded decision to deploy, promote or release a commit whose CI failed. Only a person can make one.
+A person's recorded decision to deploy, promote or release a commit whose CI or deployment verification failed. Only a person can make one.
 
 **Drift**:
 Changes that exist but have not shipped yet. Imbi tracks drift across each promotion step, between a project's latest release and newer commits, and on a release's own commit.
