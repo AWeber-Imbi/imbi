@@ -759,6 +759,8 @@ class NoticeTextTests(unittest.TestCase):
         full = entry([move | {'reason': 'x' * 900}] * 12)['why']
         self.assertEqual(full.count('x' * 900), 12)
         self.assertIn('- #12 ', full)
+        long = {'action': 'create_ticket', 'title': 'x' * 900}
+        self.assertIn('x' * 900, entry([long])['why'])
         change = {
             'action': 'change_ticket',
             'ticket': 'T-1',

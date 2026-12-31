@@ -50,7 +50,8 @@ async def decided(
     are the indexes of the actions that they accepted: the message says
     which of these Imbi did not apply, and why."""
     missed = [
-        f'Not applied: {_what(item["action"])}. {item["reason"]}'
+        f'Not applied: {_what(item["action"], lambda v: _cut(v, _MAX_TITLE))}.'
+        f' {item["reason"]}'
         for item in (proposal['actions'][at] for at in accepted)
         if item['state'] in ('refused', 'failed')
     ]
@@ -119,7 +120,7 @@ def _what(action: Row, show: abc.Callable[[str], str] = str) -> str:
     """What an action does, and to what. ``show`` formats each value."""
     what = str(action.get('action', '')).replace('_', ' ').capitalize()
     if key := _subject(action):
-        what += f' {show(_cut(action[key], _MAX_TITLE))}'
+        what += f' {show(_text(action[key]))}'
     if action.get('stage'):
         what += (
             f' from {show(_text(action.get("from_stage")))}'
