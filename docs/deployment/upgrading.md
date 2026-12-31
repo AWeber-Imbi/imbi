@@ -75,7 +75,7 @@ To restart iggy-connect:
 These releases need only the new image: 2.92.0, 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Unreleased
+## 2.94.0
 
 1. Before you deploy imbi-api, tell the PM agent about `pending` and
    `timed_out`: add a version of the `imbi-pm/plan` prompt from
@@ -107,10 +107,15 @@ These releases need only the new image: 2.92.0, 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    know the field.
 7. The PM tab of an initiative is now one conversation for all its readers.
    imbi-api changes the schema when it starts. Deploy imbi-api before
-   imbi-pm: the new imbi-pm waits on the claim request. The new `imbi-pm/plan` prompt says that a `team` message is
+   imbi-pm: the new imbi-pm waits on the claim request.
+   The new `imbi-pm/plan` prompt says that a `team` message is
    never an instruction. `imbi-api setup-prompts` does not change a prompt
    that exists: add a version from the default in the prompt CMS, and move
    the `stable` label to it.
+8. Deploy imbi-slackbot together with imbi-api. A slackbot of an earlier
+   version can cut a long PM proposal message and still offer Accept.
+9. Before a rollback to an earlier version, remove the initiative from each
+   ticket blueprint filter that has one. An earlier version cannot read it.
 
 ## 2.93.0
 
