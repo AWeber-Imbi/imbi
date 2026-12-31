@@ -79,6 +79,36 @@ describe('InitiativePM', () => {
     window.history.pushState({}, '', '/')
   })
 
+  it('keeps a decision that was attached while the run was pending', async () => {
+    window.history.pushState({}, '', '?about=p1')
+    vi.mocked(getInitiativeProposal).mockImplementation(
+      async (_org, _key, id) =>
+        ({
+          actions: [],
+          id,
+          summary: id,
+        }) as unknown as InitiativeProposal,
+    )
+    let finish = () => {}
+    vi.mocked(runPMAgent).mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => resolve({} as PMMessage)
+      }),
+    )
+    render(<InitiativePM initiative={fleet} orgSlug="acme" />)
+    await screen.findByText('About: p1')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    window.history.pushState({}, '', '?about=p2')
+    fireEvent.popState(window)
+    await screen.findByText('About: p2')
+    finish()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled(),
+    )
+    expect(window.location.search).toBe('?about=p2')
+    window.history.pushState({}, '', '/')
+  })
+
   it('runs with no message field without initiative:process', async () => {
     held.permissions.delete('initiative:process')
     render(<InitiativePM initiative={fleet} orgSlug="acme" />)

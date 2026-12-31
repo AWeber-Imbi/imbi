@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
@@ -106,6 +106,10 @@ function Composer({
   // The decision that "Discuss with PM" attached to the draft.
   const [params, patch] = useUrlPatch()
   const about = params.get('about')
+  const latestAbout = useRef(about)
+  useLayoutEffect(() => {
+    latestAbout.current = about
+  }, [about])
   const attaching = !!about && canDirect
   const proposal = useProposal(orgSlug, initiative.key, about ?? '', attaching)
   const attached = proposal.data
@@ -133,7 +137,8 @@ function Composer({
         run.mutate(undefined, {
           onSuccess: () => {
             if (edits.current === sent) setDraft('')
-            if (prefix) patch({ about: null })
+            // Keep a decision that was attached while the request ran.
+            if (prefix && latestAbout.current === about) patch({ about: null })
           },
         })
       }}
