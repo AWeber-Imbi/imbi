@@ -9,13 +9,16 @@ takes the idempotency key of the step, so a failure there posted
 nothing and is retried. :data:`POST_PATH` posts: imbi-api calls it with
 the key taken.
 
-Errors of both routes have a ``detail`` of ``{'error': <code>}``:
+:data:`CHANNELS_PATH` only reads from Slack: it lists the public channels
+for the channel fields of the UI.
+
+Errors of the routes have a ``detail`` of ``{'error': <code>}``:
 
 - ``429 slack_ratelimited``: Slack refused with a rate limit. Nothing
   was posted.
 - ``502 slack_unreachable`` (post only): the call to Slack failed, and
   Slack may have posted.
-- ``503 slack_lookup_failed`` (resolve only): a lookup failed. Nothing
+- ``503 slack_lookup_failed`` (resolve and channels): a lookup failed. Nothing
   was posted.
 - ``503 slack_not_configured``: imbi-slackbot is not connected to Slack.
 """
@@ -24,6 +27,22 @@ import pydantic
 
 RESOLVE_PATH = '/internal/slack/resolve'
 POST_PATH = '/internal/slack/post'
+CHANNELS_PATH = '/internal/slack/channels'
+
+
+class ChannelsRequest(pydantic.BaseModel):
+    """The request of :data:`CHANNELS_PATH`. It has no fields."""
+
+
+class Channel(pydantic.BaseModel):
+    id: str
+    name: str
+
+
+class Channels(pydantic.BaseModel):
+    """The public channels of the workspace, sorted by name."""
+
+    channels: list[Channel]
 
 
 class Ticket(pydantic.BaseModel):

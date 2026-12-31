@@ -80,6 +80,8 @@ REFUSED_MODULES = frozenset(
         # The runner routes of swarm tickets take the agent token.
         'imbi.api.endpoints.swarm_harness',
         'imbi.api.identity.endpoints',
+        # For the channel fields of the forms that people edit.
+        'imbi.api.endpoints.slack_channels',
     }
 )
 #: Only the reads of these modules accept the token.

@@ -2223,6 +2223,31 @@ export interface paths {
         patch: operations["update_member_role_api_organizations__org_slug__members__email__patch"];
         trace?: never;
     };
+    "/api/organizations/{org_slug}/slack/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Slack Channels
+         * @description List the public channels of the Slack workspace.
+         *
+         *     Raises:
+         *         429: ``slack_ratelimited``.
+         *         503: ``slack_not_configured``, ``slack_lookup_failed``, or
+         *             ``slackbot_unavailable``.
+         */
+        get: operations["list_slack_channels_api_organizations__org_slug__slack_channels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/teams/": {
         parameters: {
             query?: never;
@@ -19140,6 +19165,21 @@ export interface components {
             headers: {
                 [key: string]: string[];
             };
+        };
+        /** Channel */
+        Channel: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * Channels
+         * @description The public channels of the workspace, sorted by name.
+         */
+        Channels: {
+            /** Channels */
+            channels: components["schemas"]["Channel"][];
         };
         /**
          * ChildRun
@@ -39077,6 +39117,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_slack_channels_api_organizations__org_slug__slack_channels_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Channels"];
+                };
             };
             /** @description Validation Error */
             422: {

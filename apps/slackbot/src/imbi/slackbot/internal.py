@@ -17,7 +17,13 @@ from slack_sdk import errors
 from slack_sdk.web import async_client
 from slackwright import render
 
-from imbi.common import slack_markdown, slack_messages, slack_threads, valkey
+from imbi.common import (
+    cache,
+    slack_markdown,
+    slack_messages,
+    slack_threads,
+    valkey,
+)
 from imbi.common.auth import core
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.slackbot import settings
@@ -47,6 +53,12 @@ _AMBIGUOUS = frozenset(
 _TIMEOUT = 20
 _SEND_TIMEOUT = 30
 _PERMALINK_TIMEOUT = 5.0
+#: Seconds that a list of the channels may take, under the 15 seconds
+#: that imbi-api waits, and seconds that the list is kept:
+#: ``conversations.list`` has a low rate limit.
+_LIST_TIMEOUT = 12
+_LIST_TTL = 300
+_LIST_PAGE_SIZE = 1000
 _HTTP_SERVER_ERROR = 500
 _HTTP_TOO_MANY_REQUESTS = 429
 
@@ -202,6 +214,46 @@ async def _direct_channel(slack: SlackClient, email: str) -> str | None:
             return None
         raise _lookup_error(error) from None
     except (*_TRANSPORT_ERRORS, KeyError):
+        raise _lookup_failed() from None
+
+
+_listed: cache.LRUCache[str, slack_messages.Channels] = cache.LRUCache(
+    1, ttl=_LIST_TTL
+)
+_list_lock = asyncio.Lock()
+
+
+@router.post(slack_messages.CHANNELS_PATH)
+async def channels() -> slack_messages.Channels:
+    """List the public channels that are not archived."""
+    slack = _slack()
+    found: list[slack_messages.Channel] = []
+    try:
+        # The limit includes the wait for the lock, so that a request
+        # does not list after imbi-api stopped waiting.
+        # shortcut: a workspace that takes more than _LIST_TIMEOUT to
+        # list always fails; refresh in the background if one does.
+        async with asyncio.timeout(_LIST_TIMEOUT), _list_lock:
+            if cached := _listed.get('public'):
+                return cached
+            pages = await slack.conversations_list(
+                types='public_channel',
+                exclude_archived=True,
+                limit=_LIST_PAGE_SIZE,
+            )
+            async for page in pages:
+                found.extend(
+                    slack_messages.Channel(id=c['id'], name=c['name'])
+                    for c in page['channels']
+                )
+            result = slack_messages.Channels(
+                channels=sorted(found, key=lambda c: c.name)
+            )
+            _listed.set('public', result)
+            return result
+    except errors.SlackApiError as error:
+        raise _lookup_error(error) from None
+    except _TRANSPORT_ERRORS:
         raise _lookup_failed() from None
 
 
