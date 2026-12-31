@@ -123,6 +123,7 @@ from .service_accounts import (
     org_service_account_manager,
     org_service_accounts_router,
 )
+from .slack_channels import slack_channels_router
 from .swarm_harness import swarm_harness_router
 from .swarm_sources import swarm_sources_router
 from .swarms import swarms_router
@@ -163,6 +164,7 @@ org_router = fastapi.APIRouter(
 )
 
 org_router.include_router(org_members_router)
+org_router.include_router(slack_channels_router, prefix='/slack')
 org_router.include_router(
     teams_router,
     prefix='/teams',

@@ -2223,6 +2223,32 @@ export interface paths {
         patch: operations["update_member_role_api_organizations__org_slug__members__email__patch"];
         trace?: never;
     };
+    "/api/organizations/{org_slug}/slack/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Slack Channels
+         * @description List the public channels of the Slack workspace of the
+         *     organization.
+         *
+         *     Raises:
+         *         429: ``slack_ratelimited``.
+         *         503: ``slack_not_configured``, ``slack_lookup_failed``, or
+         *             ``slackbot_unavailable``.
+         */
+        get: operations["list_slack_channels_api_organizations__org_slug__slack_channels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/teams/": {
         parameters: {
             query?: never;
@@ -11474,16 +11500,67 @@ export interface paths {
         };
         /**
          * List Initiative Proposals
-         * @description Return the proposals of the PM agent for the initiative, newest
-         *     first: its decision log. ``status`` keeps the proposals with that
-         *     status. ``may_decide`` says whether the caller can decide a pending
+         * @description Return the proposals of the PM agent for the initiative: its
+         *     decision log, the pending ones first and then newest first.
+         *     ``order=newest`` gives newest first only.
+         *     ``outcome`` and ``action`` can repeat. ``q`` searches the summary,
+         *     and the title, projects, ticket, reason and refusal of each action.
+         *     ``may_decide`` says whether the caller can decide a pending
          *     proposal. The ``Link`` header has the next page.
          *
          *     Raises:
-         *         400: The cursor is not valid.
+         *         400: The cursor or the time zone is not valid.
          *         404: No such initiative.
          */
         get: operations["list_initiative_proposals_api_organizations__org_slug__initiatives__key__proposals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/proposals/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Initiative Proposals
+         * @description Count the proposals of the initiative by outcome and by day,
+         *     for the filters of the list. A day starts at midnight in ``tz``.
+         *
+         *     Raises:
+         *         400: The time zone is not valid.
+         *         404: No such initiative.
+         */
+        get: operations["count_initiative_proposals_api_organizations__org_slug__initiatives__key__proposals_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/initiatives/{key}/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Initiative Proposal
+         * @description Return one proposal of the PM agent.
+         *
+         *     Raises:
+         *         404: No such initiative or proposal.
+         */
+        get: operations["get_initiative_proposal_api_organizations__org_slug__initiatives__key__proposals__proposal_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -19149,6 +19226,21 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** Channel */
+        Channel: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * Channels
+         * @description The public channels of the workspace, sorted by name.
+         */
+        Channels: {
+            /** Channels */
+            channels: components["schemas"]["Channel"][];
+        };
         /**
          * ChildRun
          * @description The run that a ``run_workflow`` step started.
@@ -22903,6 +22995,12 @@ export interface components {
              */
             status: "pending" | "applied" | "rejected";
             /**
+             * Outcome
+             * @description What came of it, from the states of its actions. ``applying``: an action still waits to apply.
+             * @enum {string}
+             */
+            outcome: "pending" | "applying" | "applied" | "partly_applied" | "refused" | "failed" | "rejected" | "recommended";
+            /**
              * Proposed By
              * @description The service account of imbi-pm.
              */
@@ -22912,6 +23010,11 @@ export interface components {
              * @description The person who decided. None with ``applied``: Imbi applied it at once, because the initiative has auto-approve on or no approver.
              */
             decided_by: string | null;
+            /**
+             * Automatic
+             * @description Imbi applied it with nobody deciding.
+             */
+            automatic: boolean;
             /**
              * Created At
              * Format: date-time
@@ -28379,6 +28482,51 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** ProposalCounts */
+        ProposalCounts: {
+            /**
+             * Outcomes
+             * @description The counts for all the filters but ``outcome``.
+             */
+            outcomes: {
+                [key: string]: number;
+            };
+            /**
+             * Days
+             * @description The counts per day for all the filters but ``since`` and ``until``.
+             */
+            days: components["schemas"]["ProposalDayCount"][];
+            /**
+             * Pending
+             * @description All the pending proposals, with no filter.
+             */
+            pending: number;
+            /**
+             * Deciders
+             * @description The people who decided a proposal, with no filter.
+             */
+            deciders: string[];
+            /**
+             * May Decide
+             * @description Whether the caller can decide a pending proposal.
+             */
+            may_decide: boolean;
+        };
+        /** ProposalDayCount */
+        ProposalDayCount: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "pending" | "applying" | "applied" | "partly_applied" | "refused" | "failed" | "rejected" | "recommended";
+            /** Count */
+            count: number;
+        };
         /**
          * ProviderKeyUsage
          * @description Marks a binding as a provider key, for example a GitHub App key.
@@ -33817,6 +33965,12 @@ export interface components {
              */
             status: "pending" | "applied" | "rejected";
             /**
+             * Outcome
+             * @description What came of it, from the states of its actions. ``applying``: an action still waits to apply.
+             * @enum {string}
+             */
+            outcome: "pending" | "applying" | "applied" | "partly_applied" | "refused" | "failed" | "rejected" | "recommended";
+            /**
              * Proposed By
              * @description The service account of imbi-pm.
              */
@@ -33826,6 +33980,11 @@ export interface components {
              * @description The person who decided. None with ``applied``: Imbi applied it at once, because the initiative has auto-approve on or no approver.
              */
             decided_by: string | null;
+            /**
+             * Automatic
+             * @description Imbi applied it with nobody deciding.
+             */
+            automatic: boolean;
             /**
              * Created At
              * Format: date-time
@@ -39139,6 +39298,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_slack_channels_api_organizations__org_slug__slack_channels_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Channels"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -53519,7 +53709,17 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string | null;
+                order?: "pending" | "newest";
                 status?: ("pending" | "applied" | "rejected") | null;
+                outcome?: ("pending" | "applying" | "applied" | "partly_applied" | "refused" | "failed" | "rejected" | "recommended")[] | null;
+                action?: ("create_ticket" | "create_analysis_ticket" | "change_ticket" | "move_ticket" | "ask_person" | "close_ticket" | "rank_ticket" | "answer_request" | "state_conflict" | "recommend_level")[] | null;
+                /** @description An email, or ``auto`` for the proposals that Imbi applied with nobody deciding. */
+                decided_by?: string | null;
+                since?: string | null;
+                until?: string | null;
+                /** @description The time zone of the days. */
+                tz?: string;
+                q?: string;
             };
             header?: never;
             path: {
@@ -53537,6 +53737,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InitiativeProposal"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    count_initiative_proposals_api_organizations__org_slug__initiatives__key__proposals_counts_get: {
+        parameters: {
+            query?: {
+                status?: ("pending" | "applied" | "rejected") | null;
+                outcome?: ("pending" | "applying" | "applied" | "partly_applied" | "refused" | "failed" | "rejected" | "recommended")[] | null;
+                action?: ("create_ticket" | "create_analysis_ticket" | "change_ticket" | "move_ticket" | "ask_person" | "close_ticket" | "rank_ticket" | "answer_request" | "state_conflict" | "recommend_level")[] | null;
+                /** @description An email, or ``auto`` for the proposals that Imbi applied with nobody deciding. */
+                decided_by?: string | null;
+                since?: string | null;
+                until?: string | null;
+                /** @description The time zone of the days. */
+                tz?: string;
+                q?: string;
+            };
+            header?: never;
+            path: {
+                key: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalCounts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_initiative_proposal_api_organizations__org_slug__initiatives__key__proposals__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                proposal_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeProposal"];
                 };
             };
             /** @description Validation Error */

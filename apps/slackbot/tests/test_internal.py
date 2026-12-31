@@ -1,6 +1,7 @@
 import asyncio
 import typing
 import uuid
+from collections import abc
 from unittest import mock
 
 import fastapi
@@ -541,3 +542,61 @@ class ResolveTests(InternalTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['channel'], DM)
         self.assertIsNone(response.json()['thread_ts'])
+
+
+class ChannelsTests(InternalTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        internal._listed.clear()
+        self.addCleanup(internal._listed.clear)
+        patcher = mock.patch.object(
+            internal.identity,
+            'workspace_org_id',
+            mock.AsyncMock(return_value='org-1'),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def _channels(self, org_id: str = 'org-1') -> httpx.Response:
+        return await self.client.post(
+            slack_messages.CHANNELS_PATH, json={'organization_id': org_id}
+        )
+
+    async def test_refuses_another_organization(self) -> None:
+        self.slack.conversations_list = mock.AsyncMock()
+        response = await self._channels('org-2')
+        self.assertEqual(503, response.status_code)
+        self.slack.conversations_list.assert_not_awaited()
+
+    async def test_lists_all_pages_sorted_and_cached(self) -> None:
+        async def pages() -> abc.AsyncIterator[dict[str, typing.Any]]:
+            yield {'channels': [{'id': 'C2', 'name': 'ops'}]}
+            yield {'channels': [{'id': 'C1', 'name': 'dev'}]}
+
+        self.slack.conversations_list = mock.AsyncMock(return_value=pages())
+        expected = {
+            'channels': [
+                {'id': 'C1', 'name': 'dev'},
+                {'id': 'C2', 'name': 'ops'},
+            ]
+        }
+        self.assertEqual(expected, (await self._channels()).json())
+        self.assertEqual(expected, (await self._channels()).json())
+        self.slack.conversations_list.assert_awaited_once()
+        kwargs = self.slack.conversations_list.await_args.kwargs
+        self.assertEqual('public_channel', kwargs['types'])
+
+    async def test_slack_refusal_is_not_cached(self) -> None:
+        self.slack.conversations_list = mock.AsyncMock(
+            side_effect=refused('ratelimited')
+        )
+        self.assertEqual(429, (await self._channels()).status_code)
+        self.assertEqual(0, len(internal._listed))
+
+    async def test_needs_a_token(self) -> None:
+        response = await self.client.post(
+            slack_messages.CHANNELS_PATH,
+            json={'organization_id': 'org-1'},
+            headers={'Authorization': 'Bearer nope'},
+        )
+        self.assertEqual(401, response.status_code)

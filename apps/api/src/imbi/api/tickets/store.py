@@ -1755,7 +1755,7 @@ def _search_filters(
             for v in values:
                 params += [field, pg_json.Jsonb(v)]
     if text:
-        pattern = '%' + _escape_like(text) + '%'
+        pattern = '%' + escape_like(text) + '%'
         conditions.append(
             sql.SQL(
                 '(title ILIKE %s OR short_id ILIKE %s'
@@ -3897,7 +3897,7 @@ class TicketStore:
                 ' AND NOT hidden'
                 ' GROUP BY label'
                 ' ORDER BY label = %s DESC, count(*) DESC, label LIMIT %s',
-                (organization_id, _escape_like(prefix) + '%', prefix, limit),
+                (organization_id, escape_like(prefix) + '%', prefix, limit),
             )
             return await cursor.fetchall()
 
@@ -9216,5 +9216,5 @@ async def _ranked_above(
     return above
 
 
-def _escape_like(value: str) -> str:
+def escape_like(value: str) -> str:
     return value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')

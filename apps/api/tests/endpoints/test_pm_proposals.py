@@ -7,6 +7,7 @@ import uuid
 from unittest import mock
 
 import orjson
+from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_pm_agent
 from imbi.api import models, pm_notices, pm_proposals
@@ -69,7 +70,8 @@ class PMProposalTestCase(test_pm_agent.PMAgentTestCase):
             self.assertEqual(response.status_code, 204, response.text)
         finally:
             overrides[permissions.get_current_user] = self.person
-        return (await self.proposals(key))[0]
+        # The newest: the list puts the pending ones first.
+        return max(await self.proposals(key), key=lambda p: p['created_at'])
 
     async def proposals(self, key: str = 'LEADS') -> list[Row]:
         response = await self.client.get(self.path(f'{key}/proposals'))
@@ -590,6 +592,187 @@ class ApprovalTests(PMProposalTestCase):
         self.assertEqual(await self.pm_tickets(), 2)
 
 
+class DecisionLogTests(PMProposalTestCase):
+    """The outcome, the filters, the paging and the counts."""
+
+    async def add(
+        self,
+        *states: str,
+        status: str = 'applied',
+        decided_by: str | None = None,
+        at: str = '2026-01-10T12:00:00+00:00',
+        summary: str = 'Plan',
+        action: Row | None = None,
+        reason: str | None = None,
+    ) -> str:
+        """Store a proposal with an action in each of ``states``."""
+        actions = [
+            {
+                'action': action or _ticket(),
+                'state': state,
+                'reason': reason,
+                'ticket': None,
+            }
+            for state in states
+        ]
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'INSERT INTO tickets.initiative_proposals (organization_id,'
+                ' initiative_id, claim, summary, actions, status,'
+                ' proposed_by, decided_by, created_at)'
+                ' SELECT organization_id, id, gen_random_uuid(), %s, %s, %s,'
+                " 'sa', %s, %s FROM tickets.initiatives"
+                " WHERE organization_id = %s AND key = 'LEADS'"
+                ' RETURNING id',
+                (
+                    summary,
+                    pg_json.Jsonb(actions),
+                    status,
+                    decided_by,
+                    at,
+                    self.org,
+                ),
+            )
+            row = await cursor.fetchone()
+        assert row is not None
+        return str(row[0])
+
+    async def ids(self, **params: typing.Any) -> list[str]:
+        response = await self.client.get(
+            self.path('LEADS/proposals'), params=params
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return [p['id'] for p in response.json()]
+
+    async def test_outcome(self) -> None:
+        cases: list[tuple[str, tuple[str, ...], str]] = [
+            ('pending', ('pending', 'refused'), 'pending'),
+            ('rejected', ('rejected', 'refused'), 'rejected'),
+            ('applied', ('applied', 'pending'), 'applying'),
+            ('applied', ('recommended', 'recommended'), 'recommended'),
+            ('applied', ('cleared', 'cleared'), 'rejected'),
+            ('applied', ('cleared', 'recommended'), 'rejected'),
+            ('applied', ('applied', 'cleared', 'recommended'), 'applied'),
+            ('applied', ('applied', 'refused'), 'partly_applied'),
+            ('applied', ('applied', 'failed'), 'partly_applied'),
+            ('applied', ('failed', 'refused'), 'failed'),
+            ('applied', ('refused', 'refused'), 'refused'),
+            ('applied', ('refused', 'cleared'), 'refused'),
+        ]
+        for status, states, outcome in cases:
+            with self.subTest(states=states):
+                proposal_id = await self.add(*states, status=status)
+                response = await self.client.get(
+                    self.path(f'LEADS/proposals/{proposal_id}')
+                )
+                self.assertEqual(response.json()['outcome'], outcome)
+                self.assertIn(proposal_id, await self.ids(outcome=outcome))
+
+    async def test_filters(self) -> None:
+        refused = await self.add(
+            'refused', reason='The cadence is 50% full', summary='First'
+        )
+        person = await self.add(
+            'applied',
+            decided_by='Pat@example.com',
+            at='2026-01-11T23:30:00+00:00',
+            action={'action': 'ask_person', 'ticket': 'ABC-1'},
+        )
+        auto = await self.add('applied', at='2026-01-12T12:00:00+00:00')
+        for params, expected in (
+            ({'outcome': ['refused']}, [refused]),
+            ({'outcome': ['refused', 'applied']}, [auto, person, refused]),
+            ({'action': ['ask_person']}, [person]),
+            ({'decided_by': 'pat@example.com'}, [person]),
+            ({'decided_by': 'auto'}, [auto]),
+            ({'since': '2026-01-11', 'until': '2026-01-11'}, [person]),
+            # 23:30 UTC on the 11th is the 12th in Berlin.
+            ({'since': '2026-01-12', 'tz': 'Europe/Berlin'}, [auto, person]),
+            ({'q': 'first'}, [refused]),
+            ({'q': 'abc-1'}, [person]),
+            ({'q': 'the index'}, [auto, refused]),
+            ({'q': '50%'}, [refused]),
+            ({'q': '5_%'}, []),
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(await self.ids(**params), expected)
+        response = await self.client.get(
+            self.path('LEADS/proposals'), params={'tz': 'Nowhere'}
+        )
+        self.assertEqual(response.status_code, 400, response.text)
+
+    async def test_paging_puts_pending_first(self) -> None:
+        old = await self.add(
+            'pending', status='pending', at='2025-01-01T00:00:00+00:00'
+        )
+        first = await self.add('applied')
+        second = await self.add('applied', at='2026-01-11T00:00:00+00:00')
+        self.assertEqual(await self.ids(order='newest'), [second, first, old])
+        url = self.path('LEADS/proposals')
+        params: Row | None = {'limit': 1}
+        seen: list[str] = []
+        while url:
+            response = await self.client.get(url, params=params)
+            seen.extend(p['id'] for p in response.json())
+            url, params = response.links.get('next', {}).get('url'), None
+            if seen == [old]:
+                # A decision between two pages does not repeat the row.
+                await self.client.post(
+                    self.path(f'LEADS/proposals/{old}/reject')
+                )
+        self.assertEqual(seen, [old, second, first])
+        response = await self.client.get(self.path(f'LEADS/proposals/{old}'))
+        self.assertEqual(response.json()['status'], 'rejected')
+        response = await self.client.get(
+            self.path('LEADS/proposals'), params={'decided_by': '\0'}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        response = await self.client.get(
+            self.path('LEADS/proposals'), params={'cursor': 'bad'}
+        )
+        self.assertEqual(response.status_code, 400, response.text)
+
+    async def test_counts(self) -> None:
+        await self.add('refused')
+        await self.add(
+            'applied', decided_by='a@b.co', at='2026-01-11T12:00:00+00:00'
+        )
+        await self.add('pending', status='pending')
+        response = await self.client.get(
+            self.path('LEADS/proposals/counts'),
+            params={'outcome': 'refused', 'since': '2026-01-11'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        # The outcomes ignore ``outcome``; the days ignore ``since``.
+        self.assertEqual(
+            response.json(),
+            {
+                'outcomes': {'applied': 1},
+                'days': [
+                    {'day': '2026-01-10', 'outcome': 'refused', 'count': 1}
+                ],
+                'pending': 1,
+                'deciders': ['a@b.co'],
+                'may_decide': True,
+            },
+        )
+
+    async def test_read_needs_initiative_read(self) -> None:
+        proposal_id = await self.add('applied')
+        self.permissions.clear()
+        for path in ('', '/counts', f'/{proposal_id}'):
+            response = await self.client.get(
+                self.path(f'LEADS/proposals{path}')
+            )
+            self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_no_such_proposal_to_read(self) -> None:
+        response = await self.client.get(
+            self.path(f'LEADS/proposals/{uuid.uuid4()}')
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+
+
 class NoticeTests(PMProposalTestCase):
     """A proposal that waits is sent to Slack and is in To do."""
 
@@ -630,7 +813,8 @@ class NoticeTests(PMProposalTestCase):
         # Only the actions that wait.
         self.assertEqual(
             entry['why'],
-            '- **Create ticket Add the index**: Part 3 has no ticket.',
+            '- #1 **Create ticket Add the index**: Part 3 has no ticket.\n'
+            '  - description: Add the index of part 3.',
         )
 
     async def test_the_decision_closes_the_form(self) -> None:
@@ -752,9 +936,32 @@ class NoticeTextTests(unittest.TestCase):
         self.assertEqual(found['title'], 'Proposal')
         self.assertEqual(
             found['why'],
-            '- **Move ticket T-1 from review to testing**: All checks passed.',
+            '- #1 **Move ticket T-1 from review to testing**: '
+            'All checks passed.',
         )
-        long = entry([move | {'reason': 'x' * 900}])['why']
-        self.assertTrue(long.endswith('…'))
-        self.assertLess(len(long), 600)
-        self.assertTrue(entry([move] * 12)['why'].endswith('\n- and 2 more'))
+        full = entry([move | {'reason': 'x' * 900}] * 12)['why']
+        self.assertEqual(full.count('x' * 900), 12)
+        self.assertIn('- #12 ', full)
+        long = {'action': 'create_ticket', 'title': 'x' * 900}
+        self.assertIn('x' * 900, entry([long])['why'])
+        change = {
+            'action': 'change_ticket',
+            'ticket': 'T-1',
+            'title': 'New',
+            'assignee': 'a@x.io',
+            'prerequisites': ['T-2', 'T-3'],
+            'reason': 'Why.',
+        }
+        self.assertEqual(
+            entry([change])['why'],
+            '- #1 **Change ticket T-1**: Why.\n'
+            '  - title: New\n'
+            '  - assignee: a@x.io\n'
+            '  - prerequisites: T-2, T-3',
+        )
+        rank = {'action': 'rank_ticket', 'ticket': 'T-1', 'after': None}
+        self.assertIn('after: first', entry([rank])['why'])
+        hidden = move | {'reason': 'See [docs](http://x) <!-- y'}
+        self.assertIn(
+            r'See \[docs\]\(http://x\) &lt;!-- y', entry([hidden])['why']
+        )

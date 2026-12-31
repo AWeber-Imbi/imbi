@@ -6,7 +6,7 @@ import { ticketsPath } from '@/components/agents/agentsNav'
 import { ProgressNote } from '@/components/agents/ProgressNote'
 import { formatElapsed, statusLabel } from '@/components/agents/taskEvents'
 import { initiativePath } from '@/components/initiatives/initiativeData'
-import { ProposalBody } from '@/components/initiatives/InitiativeDecisions'
+import { ProposalBody } from '@/components/initiatives/proposalParts'
 import { Card } from '@/components/ui/card'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import {
@@ -520,7 +520,6 @@ function Proposals({
           </div>
           <ProposalBody
             initiative={{ key: p.initiative }}
-            open
             orgSlug={orgSlug}
             proposal={p}
           />
