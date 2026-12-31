@@ -1793,8 +1793,8 @@ class PMInitiative(pydantic.BaseModel):
         default_factory=list[PMMessage],
         description='The runs that wait for this answer, and the newest 20 '
         'messages between people and the PM agent, oldest first, with the '
-        'newest 10 between people (``team``). The list can have more than '
-        '20 messages.',
+        'newest 10 between people (``team``) from people who have '
+        '``initiative:process``. The list can have more than 20 messages.',
     )
     now: datetime.datetime | None = pydantic.Field(
         default=None, description='The time of the claim.'
@@ -2206,7 +2206,8 @@ async def post_initiative_message(
 ) -> PMMessage:
     """Post a message to the people of the initiative. It does not run
     the PM agent, and it works when the PM agent is off. A later run
-    reads it as data.
+    reads it as data, only when the caller has ``initiative:process``:
+    a person who cannot direct the PM agent cannot reach it.
 
     Raises:
         403: The caller is not a person.
@@ -2219,7 +2220,12 @@ async def post_initiative_message(
         )
     row = await _initiative(db, org_id, key)
     message = await pm_chat.post(
-        db, org_id, row['id'], auth.principal_name, data.message
+        db,
+        org_id,
+        row['id'],
+        auth.principal_name,
+        data.message,
+        for_pm=tickets_api.holds(auth, 'initiative:process'),
     )
     await pm_events.publish(org_slug, row['key'], auth.principal_name, 'chat')
     return PMMessage.model_validate(message)

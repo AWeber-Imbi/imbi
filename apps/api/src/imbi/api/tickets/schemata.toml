@@ -1514,6 +1514,9 @@ answered = "BOOLEAN NOT NULL DEFAULT FALSE"
 # Where the message was written, and its Slack message id when from Slack.
 source = "TEXT NOT NULL DEFAULT 'web'"
 slack_ts = "TEXT"
+# For a `team` row: the PM agent reads it. True when the author could
+# direct the PM agent when they posted.
+for_pm = "BOOLEAN NOT NULL DEFAULT FALSE"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT clock_timestamp()"
 
 [tables.primary_key]
