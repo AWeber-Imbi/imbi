@@ -10,7 +10,7 @@ fileGroups:
     - 'tests/**/*'
 
 # Shared, workspace-wide inputs. Because every member resolves against one
-# uv.lock and the root pyproject (ruff/pytest/coverage/basedpyright config all
+# uv.lock and the root pyproject (ruff/pytest/coverage/ty config all
 # live there), a change to any of them must bust every cached task.
 implicitInputs:
   - '/pyproject.toml'

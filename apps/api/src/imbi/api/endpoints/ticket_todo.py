@@ -166,9 +166,9 @@ class TodoTicket(pydantic.BaseModel):
     handoff: TodoHandoff | None = None
 
 
-class TodoTargets(models.StageTargets):
+class TodoTargets(models.ActionTargets):
     #: ``None`` for a caller without ``initiative:read``.
-    by_level: models.TargetFactors | None = pydantic.Field(  # type: ignore[assignment]  # pyright: ignore[reportIncompatibleVariableOverride]
+    by_level: models.TargetFactors | None = pydantic.Field(
         default_factory=models.TargetFactors
     )
 
@@ -257,7 +257,7 @@ async def _pull_requests(
     ``unknown``, like a PR that is not synced.
     """
     found = {url: TodoPullRequest(url=url, state='unknown') for url in urls}
-    fetch_projects = pull_requests._fetch_org_projects  # pyright: ignore[reportPrivateUsage]
+    fetch_projects = pull_requests._fetch_org_projects
     org_projects = list(await fetch_projects(db, org_slug)) if urls else []
     if not org_projects:
         return found
@@ -284,7 +284,7 @@ async def _pull_requests(
         )
     if not merged_projects:
         return found
-    deployed = await pull_requests._last_terminal_deploys(  # pyright: ignore[reportPrivateUsage]
+    deployed = await pull_requests._last_terminal_deploys(
         db,
         sorted(merged_projects),
         pull_requests.terminal_environment_slugs(envs),
@@ -501,7 +501,7 @@ async def list_ticket_todo(
     )
     prs, releases = await asyncio.gather(
         _pull_requests(db, org_slug, urls, envs),
-        projects._fetch_current_releases(db, single)  # pyright: ignore[reportPrivateUsage]
+        projects._fetch_current_releases(db, single)
         if single
         else asyncio.sleep(
             0, projects.CurrentReleaseState(current={}, latest={})

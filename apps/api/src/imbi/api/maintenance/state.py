@@ -218,7 +218,7 @@ async def start_run(
     ids = list(project_ids)
     started_at = _now_iso()
     started = await _resolve(
-        client.eval(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        client.eval(
             _START,
             5,
             _key(slug, 'lock'),
@@ -265,9 +265,7 @@ async def read_run_meta(client: valkey.Valkey, slug: str) -> tuple[str, str]:
     raw = typing.cast(
         'list[object]',
         await _resolve(
-            client.hmget(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
-                _key(slug, 'run'), ['run_id', 'started_by']
-            )
+            client.hmget(_key(slug, 'run'), ['run_id', 'started_by'])
         ),
     )
     run_id, started_by = raw[0], raw[1]
@@ -285,7 +283,7 @@ async def checkout(client: valkey.Valkey, slug: str) -> tuple[str, str] | None:
     """
     token = str(time.time())
     popped = await _resolve(
-        client.eval(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        client.eval(
             _CHECKOUT,
             2,
             _key(slug, 'pending'),
@@ -313,7 +311,7 @@ async def record_outcome(
     """
     detail = error[:MAX_ERROR_LEN] if outcome == 'failed' else ''
     recorded = await _resolve(
-        client.eval(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        client.eval(
             _RECORD_OUTCOME,
             3,
             _key(slug, 'run'),
@@ -338,7 +336,7 @@ async def requeue(
     was already recorded, or the lease was reclaimed.
     """
     requeued = await _resolve(
-        client.eval(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        client.eval(
             _REQUEUE,
             2,
             _key(slug, 'pending'),
@@ -357,7 +355,7 @@ async def reclaim(client: valkey.Valkey, slug: str) -> int:
     recording an outcome or requeueing it.
     """
     reclaimed = await _resolve(
-        client.eval(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        client.eval(
             _RECLAIM,
             2,
             _key(slug, 'processing'),
@@ -390,7 +388,7 @@ async def _finish(
     state: typing.Literal['completed', 'cancelled'],
 ) -> bool:
     finished = await _resolve(
-        client.eval(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        client.eval(
             _FINISH,
             5,
             _key(slug, 'lock'),
@@ -456,21 +454,13 @@ async def read_status(client: valkey.Valkey, slug: str) -> RunStatus:
     state rather than stored.
     """
     async with client.pipeline(transaction=False) as pipe:
-        pipe.exists(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'lock')
-        )
-        pipe.hgetall(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'run')
-        )
-        pipe.scard(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'pending')
-        )
-        pipe.hlen(  # pyright: ignore[reportUnknownMemberType]
-            _key(slug, 'processing')
-        )
+        pipe.exists(_key(slug, 'lock'))
+        pipe.hgetall(_key(slug, 'run'))
+        pipe.scard(_key(slug, 'pending'))
+        pipe.hlen(_key(slug, 'processing'))
         results = typing.cast(
             'list[object]',
-            await pipe.execute(),  # pyright: ignore[reportUnknownMemberType]
+            await pipe.execute(),
         )
     locked, raw_run, pending, processing = results
     run = {
@@ -506,10 +496,6 @@ async def read_failures(client: valkey.Valkey, slug: str) -> dict[str, str]:
     """Per-project failure detail for the current/last run."""
     raw = typing.cast(
         'dict[object, object]',
-        await _resolve(
-            client.hgetall(  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
-                _key(slug, 'failures')
-            )
-        ),
+        await _resolve(client.hgetall(_key(slug, 'failures'))),
     )
     return {_decode(k): _decode(v) for k, v in raw.items()}

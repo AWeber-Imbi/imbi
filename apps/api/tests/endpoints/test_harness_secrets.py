@@ -461,7 +461,7 @@ class RouteTests(SecretRunnerTestCase):
         model_graph = mock.Mock()
         model_graph.execute = mock.AsyncMock(side_effect=records)
         patcher = mock.patch.object(
-            providers._Host,  # pyright: ignore[reportPrivateUsage]
+            providers._Host,
             'graph',
             return_value=model_graph,
         )

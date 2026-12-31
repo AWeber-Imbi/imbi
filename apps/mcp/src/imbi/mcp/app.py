@@ -118,5 +118,5 @@ def serve(  # noqa: PLR0913 - CLI options map 1:1 to parameters
 
 
 @cli.callback()
-def _callback() -> None:  # pyright: ignore[reportUnusedFunction]
+def _callback() -> None:
     """Imbi MCP CLI"""

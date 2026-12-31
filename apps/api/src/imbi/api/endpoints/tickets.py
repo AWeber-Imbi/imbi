@@ -601,13 +601,12 @@ def hide_initiative[T: dict[str, typing.Any] | pydantic.BaseModel](
     """Return the ticket row or response with ``None`` in the fields
     that come from its initiative, for a caller without
     ``initiative:read`` (PRD I2)."""
-    if isinstance(ticket, pydantic.BaseModel):
-        names = type(ticket).model_fields
-        return ticket.model_copy(
-            update={n: None for n in INITIATIVE_FIELDS if n in names}
-        )
-    return typing.cast(
-        T, {**ticket, **{n: None for n in INITIATIVE_FIELDS if n in ticket}}
+    if isinstance(ticket, dict):
+        hidden = {n: None for n in INITIATIVE_FIELDS if n in ticket}
+        return typing.cast(T, {**ticket, **hidden})
+    names = type(ticket).model_fields
+    return ticket.model_copy(
+        update={n: None for n in INITIATIVE_FIELDS if n in names}
     )
 
 

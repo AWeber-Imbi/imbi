@@ -52,8 +52,8 @@ from imbi.common import graph
 from imbi.common.plugins import secrets
 from imbi.plugins.github import _app_auth, _hosts, _repos
 from imbi.plugins.github.deployment import (
-    _accept_header,  # pyright: ignore[reportPrivateUsage]
-    _auth_headers,  # pyright: ignore[reportPrivateUsage]
+    _accept_header,
+    _auth_headers,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -499,9 +499,7 @@ class GitHubApp(secrets.SecretProvider):
             task_id=task_id,
         )
         key = material.value.decode()
-        app_jwt = _app_auth._app_jwt(  # pyright: ignore[reportPrivateUsage]
-            locator['app_id'], key
-        )
+        app_jwt = _app_auth._app_jwt(locator['app_id'], key)
         async with httpx.AsyncClient(
             base_url=base,
             headers=_auth_headers(app_jwt),
@@ -554,7 +552,7 @@ class GitHubApp(secrets.SecretProvider):
         repositories: list[str] | None = None,
         repository_ids: list[int] | None = None,
     ) -> tuple[str, datetime.datetime]:
-        token, expires_at = await _app_auth._mint(  # pyright: ignore[reportPrivateUsage]
+        token, expires_at = await _app_auth._mint(
             client,
             installation_id,
             _app_auth.freeze_scope(permissions),

@@ -13,7 +13,7 @@ from collections import abc
 from unittest import mock
 
 import httpx
-from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+from botocore import (
     exceptions as botocore_exceptions,
 )
 
@@ -197,14 +197,14 @@ class AwsStsIdentityTestCase(unittest.IsolatedAsyncioTestCase):
 
     def test_endpoint(self) -> None:
         self.assertEqual(
-            web_identity._endpoint('cn-north-1'),  # pyright: ignore[reportPrivateUsage]
+            web_identity._endpoint('cn-north-1'),
             'https://sts.cn-north-1.amazonaws.com.cn/',
         )
         with mock.patch.dict(
             'os.environ', {'IMBI_SECRETS_AWS_ENDPOINT_URL': 'http://ls:4566'}
         ):
             self.assertEqual(
-                web_identity._endpoint('us-east-1'),  # pyright: ignore[reportPrivateUsage]
+                web_identity._endpoint('us-east-1'),
                 'http://ls:4566',
             )
 

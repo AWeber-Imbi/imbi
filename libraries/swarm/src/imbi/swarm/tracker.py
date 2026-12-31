@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportOperatorIssue=false, reportOptionalSubscript=false
+# Moved from imbi-automations (ADR 0029).
 import collections
 import logging
 import typing

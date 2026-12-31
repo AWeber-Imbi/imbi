@@ -164,7 +164,7 @@ class ReferenceTestCase(unittest.TestCase):
             uuid.uuid4(),
             'imh_secret',
             'active',
-            mock.sentinel.at,  # pyright: ignore[reportArgumentType]
+            mock.sentinel.at,
             'stdin',
             None,
         )
@@ -1303,7 +1303,7 @@ class ModelKeyTestCase(secret_support.SecretCase):
         self.graph = mock.Mock()
         self.graph.execute = mock.AsyncMock(side_effect=self._records)
         patcher = mock.patch.object(
-            providers._Host,  # pyright: ignore[reportPrivateUsage]
+            providers._Host,
             'graph',
             return_value=self.graph,
         )

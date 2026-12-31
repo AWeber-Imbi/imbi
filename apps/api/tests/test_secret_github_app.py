@@ -69,9 +69,7 @@ class GitHubAppBrokerTestCase(secret_support.SecretCase):
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        self.app = secret_provider.GitHubApp(
-            providers._Host()  # pyright: ignore[reportPrivateUsage]
-        )
+        self.app = secret_provider.GitHubApp(providers._Host())
         patcher = mock.patch.dict(
             providers.PROVIDERS, {'github_app': self.app}
         )

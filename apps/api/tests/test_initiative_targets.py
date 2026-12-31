@@ -28,7 +28,7 @@ class TargetModelTests(unittest.TestCase):
 
 class StateTests(unittest.TestCase):
     def test_state(self) -> None:
-        state = initiative_targets._state  # pyright: ignore[reportPrivateUsage]
+        state = initiative_targets._state
         self.assertEqual(state(True, True), 'open')
         self.assertEqual(state(False, True), 'done')
         self.assertEqual(state(False, False), 'closed')
@@ -37,9 +37,7 @@ class StateTests(unittest.TestCase):
 class PMCoverageTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_target(self) -> None:
         wake = {'id': uuid.uuid4(), 'target': None}
-        self.assertIsNone(
-            await pm_claims._coverage(mock.Mock(), 'org', wake)  # pyright: ignore[reportPrivateUsage]
-        )
+        self.assertIsNone(await pm_claims._coverage(mock.Mock(), 'org', wake))
 
     async def test_projects_with_no_ticket(self) -> None:
         found = {
@@ -62,7 +60,7 @@ class PMCoverageTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(
             initiative_targets, 'coverage', mock.AsyncMock(return_value=found)
         ):
-            result = await pm_claims._coverage(mock.Mock(), 'org', wake)  # pyright: ignore[reportPrivateUsage]
+            result = await pm_claims._coverage(mock.Mock(), 'org', wake)
         self.assertEqual(
             result,
             {

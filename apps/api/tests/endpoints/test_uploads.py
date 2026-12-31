@@ -274,7 +274,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
 
     def test_get_upload_s3_missing(self) -> None:
         """Test getting upload when S3 object is missing."""
-        from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+        from botocore import (
             exceptions as botocore_exceptions,
         )
 
@@ -360,7 +360,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
 
     def test_get_thumbnail_s3_missing(self) -> None:
         """Test getting thumbnail when S3 object is missing."""
-        from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+        from botocore import (
             exceptions as botocore_exceptions,
         )
 

@@ -111,7 +111,7 @@ docker run -p 8001:8001 -e IMBI_INTERNAL_API_URL=http://imbi-api:8000 imbi-mcp
 ```bash
 moon run root:setup                         # Install deps and pre-commit hooks
 moon run mcp:test                           # Run tests (90% coverage minimum)
-moon run mcp:lint mcp:typecheck mcp:format  # Run ruff + basedpyright + format check
+moon run mcp:lint mcp:typecheck mcp:format  # Run ruff + ty + format check
 uv run pre-commit run --all-files           # Auto-format code
 ```
 

@@ -208,7 +208,7 @@ def create_app() -> fastapi.FastAPI:
     # lookup or from inside a plugin handler at runtime) into 503 so
     # callers don't see opaque 500s when an integration isn't configured.
     @app.exception_handler(PluginCredentialsMissing)
-    async def _plugin_credentials_missing(  # pyright: ignore[reportUnusedFunction]
+    async def _plugin_credentials_missing(
         _request: fastapi.Request,
         exc: PluginCredentialsMissing,
     ) -> responses.JSONResponse:
@@ -228,7 +228,7 @@ def create_app() -> fastapi.FastAPI:
     # what an autonomous caller branches on so it can log the cause
     # instead of spinning.
     @app.exception_handler(PluginInstallationMissing)
-    async def _plugin_installation_missing(  # pyright: ignore[reportUnusedFunction]
+    async def _plugin_installation_missing(
         _request: fastapi.Request,
         exc: PluginInstallationMissing,
     ) -> responses.JSONResponse:
@@ -251,7 +251,7 @@ def create_app() -> fastapi.FastAPI:
     # credential has no access (403), the host rate limits us (503 with
     # Retry-After), or the host failed (502).
     @app.exception_handler(httpx.HTTPStatusError)
-    async def _upstream_status_error(  # pyright: ignore[reportUnusedFunction]
+    async def _upstream_status_error(
         _request: fastapi.Request,
         exc: httpx.HTTPStatusError,
     ) -> responses.JSONResponse:
@@ -281,7 +281,7 @@ def create_app() -> fastapi.FastAPI:
         )
 
     @app.exception_handler(exceptions.RequestValidationError)
-    async def _request_validation_error(  # pyright: ignore[reportUnusedFunction]
+    async def _request_validation_error(
         _request: fastapi.Request,
         exc: exceptions.RequestValidationError,
     ) -> responses.JSONResponse:
@@ -297,7 +297,7 @@ def create_app() -> fastapi.FastAPI:
     # The endpoint found the organization, but a delete committed before
     # the store write took its lock (relational.lock_organization_shared).
     @app.exception_handler(relational.OrganizationDeleted)
-    async def _organization_deleted(  # pyright: ignore[reportUnusedFunction]
+    async def _organization_deleted(
         _request: fastapi.Request,
         exc: relational.OrganizationDeleted,
     ) -> responses.JSONResponse:
@@ -306,7 +306,7 @@ def create_app() -> fastapi.FastAPI:
         )
 
     @app.exception_handler(PluginUnavailableError)
-    async def _plugin_unavailable(  # pyright: ignore[reportUnusedFunction]
+    async def _plugin_unavailable(
         _request: fastapi.Request,
         exc: PluginUnavailableError,
     ) -> responses.JSONResponse:
@@ -320,7 +320,7 @@ def create_app() -> fastapi.FastAPI:
     # The plugin does not accept the query (for example a bad native
     # query or a missing ad-hoc option). A retry gives the same result.
     @app.exception_handler(PluginQueryInvalid)
-    async def _plugin_query_invalid(  # pyright: ignore[reportUnusedFunction]
+    async def _plugin_query_invalid(
         _request: fastapi.Request,
         exc: PluginQueryInvalid,
     ) -> responses.JSONResponse:
@@ -329,7 +329,7 @@ def create_app() -> fastapi.FastAPI:
         )
 
     @app.exception_handler(PluginRateLimited)
-    async def _plugin_rate_limited(  # pyright: ignore[reportUnusedFunction]
+    async def _plugin_rate_limited(
         _request: fastapi.Request,
         exc: PluginRateLimited,
     ) -> responses.JSONResponse:

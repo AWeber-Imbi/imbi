@@ -1450,7 +1450,7 @@ async def execute_opslog_released_backfill(
     """
     from imbi.api.clickhouse_orgs import CHUNK
     from imbi.api.endpoints.project_deployments import (
-        _project_delivery,  # pyright: ignore[reportPrivateUsage]
+        _project_delivery,
     )
 
     rows = await clickhouse.query(_RELEASE_ACTION_COUNTS)

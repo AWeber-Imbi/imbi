@@ -305,7 +305,9 @@ class DeploymentStatusPolicy(_PolicyBase):
         mapped, letting the engine treat it like any other absent value.
         """
         key = 'missing' if status is None else str(status)
-        mapped = self.status_score_map.get(key)
+        mapped = self.status_score_map.get(
+            typing.cast('AnalysisResultStatusLiteral', key)
+        )
         if mapped is None and key != 'missing':
             mapped = self.status_score_map.get('missing')
         return float(mapped) if mapped is not None else None

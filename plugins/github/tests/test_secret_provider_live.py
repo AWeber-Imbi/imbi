@@ -117,7 +117,7 @@ class GitHubAppLiveTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_checkout_write_and_revoke(self) -> None:
         read = await self._token('workspace_checkout')
         async with httpx.AsyncClient(
-            base_url=github_app._api_base(self.config['host']),  # pyright: ignore[reportPrivateUsage]
+            base_url=github_app._api_base(self.config['host']),
             headers={'Authorization': f'Bearer {read}'},
         ) as client:
             response = await client.get('/installation/repositories')
@@ -153,7 +153,7 @@ class GitHubAppLiveTestCase(unittest.IsolatedAsyncioTestCase):
 
         await self.app.revoke(self.config, self.leases[write])
         async with httpx.AsyncClient(
-            base_url=github_app._api_base(self.config['host']),  # pyright: ignore[reportPrivateUsage]
+            base_url=github_app._api_base(self.config['host']),
             headers={'Authorization': f'Bearer {write}'},
         ) as client:
             response = await client.get('/installation/repositories')

@@ -179,8 +179,7 @@ def _has_none(value: typing.Any) -> bool:
     if isinstance(value, dict):
         value = list(typing.cast(dict[str, typing.Any], value).values())
     if isinstance(value, list):
-        values = typing.cast('list[typing.Any]', value)  # type: ignore[redundant-cast]
-        return any(_has_none(v) for v in values)
+        return any(_has_none(v) for v in value)
     return False
 
 

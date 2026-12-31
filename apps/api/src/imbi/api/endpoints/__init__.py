@@ -3,7 +3,7 @@ import fastapi
 from imbi.api.identity.endpoints import me_identities_router
 
 from . import (
-    user_activity,  # pyright: ignore[reportUnusedImport]  # noqa: F401
+    user_activity,  # noqa: F401
 )
 from .admin import admin_router
 from .admin_plugins import admin_plugins_router

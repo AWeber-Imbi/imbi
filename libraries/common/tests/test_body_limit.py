@@ -15,20 +15,20 @@ def _make_app() -> tuple[fastapi.FastAPI, list[str]]:
     app = fastapi.FastAPI()
 
     @app.post('/echo')
-    async def echo(  # pyright: ignore[reportUnusedFunction]
+    async def echo(
         request: fastapi.Request,
     ) -> dict[str, int]:
         reads.append('echo')
         return {'size': len(await request.body())}
 
     @app.post('/big/')
-    async def big(  # pyright: ignore[reportUnusedFunction]
+    async def big(
         request: fastapi.Request,
     ) -> dict[str, int]:
         return {'size': len(await request.body())}
 
     @app.post('/orgs/{slug}/big')
-    async def org_big(  # pyright: ignore[reportUnusedFunction]
+    async def org_big(
         request: fastapi.Request,
     ) -> dict[str, int]:
         return {'size': len(await request.body())}

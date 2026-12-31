@@ -139,7 +139,7 @@ def _schema_errors(
             continue
         schema = typing.cast(
             dict[str, typing.Any],
-            owners[name].json_schema.model_dump(  # pyright: ignore[reportUnknownMemberType]
+            owners[name].json_schema.model_dump(
                 mode='json', by_alias=True, exclude_none=True
             ),
         )
@@ -152,7 +152,7 @@ def _schema_errors(
         # linear-time engine uses (such as \p{L}).
         bad = typing.cast(
             jsonschema.exceptions.ValidationError | None,
-            jsonschema.exceptions.best_match(  # pyright: ignore[reportUnknownMemberType]
+            jsonschema.exceptions.best_match(
                 cls(cls.META_SCHEMA).iter_errors(schema)
             ),
         )
@@ -173,8 +173,8 @@ def _schema_errors(
             # descend() is public but not in the Validator protocol.
             best = typing.cast(
                 jsonschema.exceptions.ValidationError | None,
-                jsonschema.exceptions.best_match(  # pyright: ignore[reportUnknownMemberType]
-                    validator.descend(  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownArgumentType]
+                jsonschema.exceptions.best_match(
+                    validator.descend(  # type: ignore[attr-defined]
                         value, schema['properties'][name]
                     )
                 ),
@@ -337,6 +337,6 @@ def _linear(cls: typing.Any, pattern_properties: bool) -> typing.Any:
         'patternProperties': _pattern_properties,
         'unevaluatedProperties': _unevaluated_properties,
     }
-    return jsonschema.validators.extend(  # type: ignore[no-untyped-call]  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
+    return jsonschema.validators.extend(  # type: ignore[no-untyped-call]
         cls, keywords
     )

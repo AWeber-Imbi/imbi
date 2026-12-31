@@ -88,7 +88,7 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
             org_slug=self.p['org'],
             limit=50,
             cursor=None,
-            **kwargs,  # pyright: ignore[reportArgumentType]
+            **kwargs,
         )
         body = json.loads(bytes(response.body))
         return [d['id'] for d in body['data']]
@@ -124,10 +124,10 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
                 self.graph,
                 'MATCH (target:Agent {{id: {id}}})',
                 {'id': self.p['agent']},
-                agents._DELETE_AGENT_QUERY,  # pyright: ignore[reportPrivateUsage]
+                agents._DELETE_AGENT_QUERY,
                 ['deleted'],
                 'test-lock',
-                before=(agents._DELETE_VERSIONS_QUERY,),  # pyright: ignore[reportPrivateUsage]
+                before=(agents._DELETE_VERSIONS_QUERY,),
             )
         self.assertTrue(records)
         remaining = await self.graph.execute(
@@ -175,7 +175,7 @@ class AgentDocumentsTestCase(unittest.IsolatedAsyncioTestCase):
                 self.p['org'],
                 f'{self.p["agent"]}-renamed',
                 documents.DocumentCreate(title='t', content='c'),
-                self.graph,  # pyright: ignore[reportArgumentType]
+                self.graph,
                 mock.Mock(principal_name=self.p['user']),
                 fastapi.BackgroundTasks(),
             )

@@ -18,9 +18,7 @@ from imbi.common.plugins.base import PluginContext, ServiceWriteback
 from imbi.plugins.github import secret_provider
 
 #: The provider, with the graph of imbi-api (``lifespans._graph``).
-APP = secret_provider.GitHubApp(
-    providers._Host()  # pyright: ignore[reportPrivateUsage]
-)
+APP = secret_provider.GitHubApp(providers._Host())
 
 VERIFIED = 101
 OTHER = 202

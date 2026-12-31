@@ -284,7 +284,7 @@ class ScheduleTestCase(ReconcilerTestCase):
             row = dict(zip(names, await cur.fetchone() or (), strict=True))
         await self.definitions.pause(self.org, self.slug)
         async with self.pool.connection() as conn:
-            await self.reconciler._record(conn, row, 'task', None)  # pyright: ignore[reportPrivateUsage]
+            await self.reconciler._record(conn, row, 'task', None)
         self.assertEqual((await self._bindings())[0]['sync_state'], 'pending')
 
     async def test_stale_pass_does_not_make_a_removed_task(self) -> None:
@@ -303,7 +303,7 @@ class ScheduleTestCase(ReconcilerTestCase):
             self.org,
         )
         entered, go = asyncio.Event(), asyncio.Event()
-        real = first._schedule  # pyright: ignore[reportPrivateUsage]
+        real = first._schedule
 
         async def held(row: store.Row) -> str | None:
             entered.set()
@@ -485,7 +485,7 @@ class WebhookTestCase(ReconcilerTestCase):
         spy = mock.patch.object(
             self.graph,
             '_execute_on',
-            wraps=self.graph._execute_on,  # pyright: ignore[reportPrivateUsage]
+            wraps=self.graph._execute_on,
         ).start()
         self.addCleanup(mock.patch.stopall)
         return spy
@@ -601,7 +601,7 @@ class RetryTestCase(ReconcilerTestCase):
         self.reconciler.retry_delays = (5.0, 15.0, 30.0, 60.0)
         self.reconciler.config.reconcile_interval = 45.0
         waits = [
-            self.reconciler._next_wait(failed)  # pyright: ignore[reportPrivateUsage]
+            self.reconciler._next_wait(failed)
             for failed in (True, True, True, True, True, False, True)
         ]
         self.assertEqual(waits, [5.0, 15.0, 30.0, 45.0, 45.0, 45.0, 5.0])
@@ -610,10 +610,7 @@ class RetryTestCase(ReconcilerTestCase):
         """A binding that never syncs does not keep the passes early."""
         self.reconciler.retry_delays = (5.0, 15.0)
         self.reconciler.config.reconcile_interval = 300.0
-        waits = [
-            self.reconciler._next_wait(True)  # pyright: ignore[reportPrivateUsage]
-            for _ in range(5)
-        ]
+        waits = [self.reconciler._next_wait(True) for _ in range(5)]
         self.assertEqual(waits, [5.0, 15.0, 300.0, 300.0, 300.0])
 
     async def test_failed_binding_is_retried_before_the_interval(
@@ -650,7 +647,7 @@ class RetryTestCase(ReconcilerTestCase):
             with self.assertRaises(TimeoutError):
                 await asyncio.wait_for(passes.get(), 0.3)
             self.assertEqual(
-                self.reconciler._failed_passes,  # pyright: ignore[reportPrivateUsage]
+                self.reconciler._failed_passes,
                 0,
             )
         finally:

@@ -19,6 +19,7 @@ from collections import abc
 import httpcore
 import httpx
 import pydantic
+from httpcore._backends.anyio import AnyIOBackend
 
 from imbi.common import addresses
 
@@ -249,7 +250,7 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
     def __init__(
         self, private: abc.Callable[[], bool] = allow_private
     ) -> None:
-        self._backend = httpcore.AnyIOBackend()
+        self._backend: httpcore.AsyncNetworkBackend = AnyIOBackend()
         self._private = private
 
     async def connect_tcp(

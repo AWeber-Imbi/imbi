@@ -194,7 +194,7 @@ async def setup_mfa(
     )
 
     # Generate provisioning URI for authenticator apps
-    provisioning_uri = totp.provisioning_uri(  # pyright: ignore[reportUnknownMemberType]
+    provisioning_uri = totp.provisioning_uri(
         name=email,
         issuer_name=auth_settings.mfa_issuer_name,
     )
@@ -206,7 +206,7 @@ async def setup_mfa(
 
     img = qr.make_image(fill_color='black', back_color='white')
     buffer = io.BytesIO()
-    img.save(buffer, format='PNG')  # pyright: ignore[reportCallIssue]
+    img.save(buffer, format='PNG')
     qr_code_base64 = base64.b64encode(buffer.getvalue()).decode('ascii')
 
     # Generate 10 backup codes (8-character hex strings)

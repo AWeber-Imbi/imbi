@@ -136,7 +136,7 @@ class _Usage:
             value = json.loads(raw)
         except ValueError:
             return {}
-        return value if isinstance(value, dict) else {}  # pyright: ignore[reportUnknownVariableType]
+        return value if isinstance(value, dict) else {}
 
     def _event(self, raw: bytes) -> None:
         event = self._json(raw)
@@ -396,7 +396,7 @@ def _pin(connection: http.client.HTTPConnection, host: str) -> None:
         raise error or OSError(f'No address for {host}')
 
     # The connection opens its socket with this function (http.client).
-    connection._create_connection = create_connection  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+    vars(connection)['_create_connection'] = create_connection
 
 
 def start(  # noqa: PLR0913 - keyword-only inputs

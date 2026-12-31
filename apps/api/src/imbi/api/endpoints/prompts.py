@@ -2375,7 +2375,7 @@ async def delete_prompt(
         'slug': prompt.slug,
     }
     try:
-        await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
+        await db._execute_batch(
             [
                 graph_cypher.Statement(_DELETE_VERSIONS_QUERY, params),
                 graph_cypher.Statement(

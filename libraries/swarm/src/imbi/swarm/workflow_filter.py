@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportAssignmentType=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: C901, PLR0911, PLR0912, TRY300
 """Project filtering and targeting logic for workflow execution.
 
@@ -160,7 +158,10 @@ class Filter(mixins.WorkflowLoggerMixin):
         workflow_slug: str
         if isinstance(workflow_filter.exclude_open_workflow_prs, str):
             workflow_slug = workflow_filter.exclude_open_workflow_prs
-        elif workflow_filter.exclude_open_workflow_prs is True:
+        elif (
+            workflow_filter.exclude_open_workflow_prs is True
+            and self.workflow.slug is not None
+        ):
             workflow_slug = self.workflow.slug
         else:
             return False

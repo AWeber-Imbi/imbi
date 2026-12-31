@@ -213,10 +213,10 @@ class VendorHostTestCase(unittest.TestCase):
 
     def pinned(self, url: str | None) -> bool:
         client = drivers.http_client(url=url)
-        transport = client._transport  # pyright: ignore[reportPrivateUsage]
+        transport = client._transport
         return isinstance(
             transport,
-            drivers._PinnedTransport,  # pyright: ignore[reportPrivateUsage]
+            drivers._PinnedTransport,
         )
 
     def test_vendor_hosts_are_not_pinned(self) -> None:
@@ -253,14 +253,14 @@ class VendorHostTestCase(unittest.TestCase):
             },
         ):
             client = drivers.http_client(url='https://api.anthropic.com')
-        self.assertTrue(client._mounts)  # pyright: ignore[reportPrivateUsage]
+        self.assertTrue(client._mounts)
 
     def test_the_pinned_transport_holds_the_pinned_backend(self) -> None:
         """An httpx upgrade that drops the pool override must fail here,
         not silently stop the pinning."""
-        transport = drivers._PinnedTransport()  # pyright: ignore[reportPrivateUsage]
-        pool = transport._pool  # pyright: ignore[reportPrivateUsage]
+        transport = drivers._PinnedTransport()
+        pool = transport._pool
         self.assertIsInstance(
-            pool._network_backend,  # pyright: ignore[reportPrivateUsage]
-            drivers._PinnedBackend,  # pyright: ignore[reportPrivateUsage]
+            pool._network_backend,
+            drivers._PinnedBackend,
         )

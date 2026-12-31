@@ -1244,7 +1244,7 @@ class HandOffMessageTests(HandOffTestCase):
         them."""
         client: typing.Any = self.valkey
         taken: list[bytes] = await client.eval(
-            handoffs._TAKE,  # pyright: ignore[reportPrivateUsage]
+            handoffs._TAKE,
             2,
             self.due_key,
             self.entries_key,
@@ -1280,9 +1280,7 @@ class HandOffMessageTests(HandOffTestCase):
             tickets.HandOff('person', other),
             tickets.Actor('human', self.email, 'web'),
         )
-        await handoffs._done(  # pyright: ignore[reportPrivateUsage]
-            self.valkey, orjson.loads(raw), raw
-        )
+        await handoffs._done(self.valkey, orjson.loads(raw), raw)
         waiting = await self.waiting()
         assert waiting is not None
         self.assertEqual(waiting['recipient'], other)

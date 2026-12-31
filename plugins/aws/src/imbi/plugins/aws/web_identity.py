@@ -16,7 +16,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 
 import httpx
-from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+from botocore import (
     exceptions as botocore_exceptions,
 )
 

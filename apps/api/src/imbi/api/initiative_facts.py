@@ -272,7 +272,7 @@ async def _read(
             row['link'],
             PullRequest(
                 set(),
-                ticket_steps._state(row),  # pyright: ignore[reportPrivateUsage]
+                ticket_steps._state(row),
                 merged_at,
                 merged_at,
                 str(row['sha'] or '').lower(),

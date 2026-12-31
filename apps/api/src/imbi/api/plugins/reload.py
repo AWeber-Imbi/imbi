@@ -84,13 +84,13 @@ async def _subscribe_reload(
     stop: asyncio.Event,
 ) -> None:
     pubsub = client.pubsub()
-    await pubsub.subscribe(_CHANNEL)  # pyright: ignore[reportUnknownMemberType]
+    await pubsub.subscribe(_CHANNEL)
     LOGGER.info('Plugin reload subscriber started on channel %r', _CHANNEL)
     try:
         while not stop.is_set():
             try:
-                msg = await asyncio.wait_for(  # pyright: ignore[reportUnknownVariableType,reportUnknownArgumentType]
-                    pubsub.get_message(ignore_subscribe_messages=True),  # pyright: ignore[reportUnknownArgumentType,reportUnknownMemberType]
+                msg = await asyncio.wait_for(
+                    pubsub.get_message(ignore_subscribe_messages=True),
                     timeout=1.0,
                 )
             except TimeoutError:
@@ -99,7 +99,7 @@ async def _subscribe_reload(
                 continue
             raw_data = typing.cast(
                 'object',
-                msg.get('data'),  # pyright: ignore[reportUnknownMemberType]
+                msg.get('data'),
             )
             if isinstance(raw_data, (bytes, bytearray)):
                 data = bytes(raw_data).decode('utf-8', errors='replace')
@@ -128,7 +128,7 @@ async def _subscribe_reload(
     except asyncio.CancelledError:
         pass
     finally:
-        await pubsub.unsubscribe(_CHANNEL)  # pyright: ignore[reportUnknownMemberType]
+        await pubsub.unsubscribe(_CHANNEL)
 
 
 @contextlib.asynccontextmanager
@@ -175,6 +175,4 @@ async def publish_reload(
     ts = int(time.time())
     nonce = secrets.token_urlsafe(16)
     payload = f'{ts}:{nonce}:{_sign(ts, nonce, key)}'
-    await client.publish(  # pyright: ignore[reportUnknownMemberType]
-        _CHANNEL, payload
-    )
+    await client.publish(_CHANNEL, payload)

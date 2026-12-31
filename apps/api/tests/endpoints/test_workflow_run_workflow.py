@@ -182,7 +182,7 @@ class EngineRunWorkflowTestCase(WorkflowRunTestCase):
 
     async def _sql(self, query: str, *params: typing.Any) -> None:
         async with self.pool.connection() as conn:
-            await conn.execute(query, params)  # pyright: ignore[reportArgumentType]
+            await conn.execute(query, params)
 
     async def _user(
         self,

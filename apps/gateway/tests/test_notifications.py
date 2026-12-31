@@ -19,7 +19,7 @@ from apps.gateway.tests import helpers
 from imbi.common import graph, iggy, models
 from imbi.common.auth.encryption import TokenEncryption
 from imbi.common.graph import (
-    _inject_graph,  # pyright: ignore[reportPrivateUsage]
+    _inject_graph,
     cypher,
 )
 from imbi.common.plugins import base as plugin_base
@@ -317,7 +317,7 @@ class StubIdentityOnlyPlugin(plugin_base.Plugin):
 def _install_stub_plugins() -> None:
     """Pre-populate the registry with stub plugins used across tests."""
     _registry: dict[str, plugin_registry.RegistryEntry] = (
-        plugin_registry._registry  # pyright: ignore[reportPrivateUsage]
+        plugin_registry._registry
     )
     for cls in (
         StubNoCredsPlugin,
@@ -336,7 +336,7 @@ def _install_stub_plugins() -> None:
 
 def _uninstall_stub_plugins() -> None:
     _registry: dict[str, plugin_registry.RegistryEntry] = (
-        plugin_registry._registry  # pyright: ignore[reportPrivateUsage]
+        plugin_registry._registry
     )
     for slug in (
         'stub-nocreds',
@@ -2675,9 +2675,7 @@ class WebhookRuleUnitTests(helpers.TestCase):
             self.assertIsNone(rule.evaluate_condition({}))
 
 
-_set_access_log_context = (
-    notifications._set_access_log_context  # pyright: ignore[reportPrivateUsage]
-)
+_set_access_log_context = notifications._set_access_log_context
 
 
 class SetAccessLogContextUnitTests(helpers.TestCase):
@@ -2727,9 +2725,7 @@ class SetAccessLogContextUnitTests(helpers.TestCase):
         self.assertFalse(hasattr(request.state, 'imbi_common_access_log'))
 
 
-_resolve_event_type = (
-    notifications._resolve_event_type  # pyright: ignore[reportPrivateUsage]
-)
+_resolve_event_type = notifications._resolve_event_type
 
 
 class ResolveEventTypeUnitTests(helpers.TestCase):
@@ -2783,9 +2779,7 @@ class ResolveEventTypeUnitTests(helpers.TestCase):
         )
 
 
-_safe_headers = (
-    notifications._safe_headers  # pyright: ignore[reportPrivateUsage]
-)
+_safe_headers = notifications._safe_headers
 
 
 class SafeHeadersUnitTests(helpers.TestCase):
@@ -2846,7 +2840,7 @@ class SafeHeadersUnitTests(helpers.TestCase):
         )
 
 
-_json_dict = notifications._json_dict  # pyright: ignore[reportPrivateUsage]
+_json_dict = notifications._json_dict
 
 
 class JsonDictUnitTests(helpers.TestCase):
@@ -2871,12 +2865,8 @@ class JsonDictUnitTests(helpers.TestCase):
         self.assertEqual({}, _json_dict(''))
 
 
-_sanitize_utf8 = (
-    notifications._sanitize_utf8  # pyright: ignore[reportPrivateUsage]
-)
-_extract_json_body = (
-    notifications._extract_json_body  # pyright: ignore[reportPrivateUsage]
-)
+_sanitize_utf8 = notifications._sanitize_utf8
+_extract_json_body = notifications._extract_json_body
 
 
 class _FakeBodyRequest:
@@ -2936,9 +2926,7 @@ class Utf8SanitizationTests(helpers.TestCase):
         self.assertEqual(422, ctx.exception.status_code)
 
 
-_make_user_resolver = (
-    notifications._make_user_resolver  # pyright: ignore[reportPrivateUsage]
-)
+_make_user_resolver = notifications._make_user_resolver
 
 
 class MakeUserResolverUnitTests(helpers.TestCase):

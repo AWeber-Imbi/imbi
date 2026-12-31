@@ -3055,7 +3055,7 @@ async def _deployment_fields(
         status=node.status,
         fields=_with_defaults(matches, node.fields),
         schemas=[
-            bp.json_schema.model_dump(  # pyright: ignore[reportUnknownMemberType]
+            bp.json_schema.model_dump(
                 mode='json', by_alias=True, exclude_none=True
             )
             for bp in matches

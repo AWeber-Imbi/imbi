@@ -424,10 +424,8 @@ async def _persist_report(
     ]
     # imbi-common exposes ``_execute_batch`` as the host-side
     # transactional primitive (used internally by ``Graph.create`` /
-    # ``Graph.merge``). It's single-underscore by convention, not
-    # truly private — basedpyright's ``reportPrivateUsage`` rule is
-    # noise here.
-    await db._execute_batch(statements)  # pyright: ignore[reportPrivateUsage]
+    # ``Graph.merge``).
+    await db._execute_batch(statements)
     return AnalysisReport(
         id=report_id,
         project_id=project_id,
@@ -464,20 +462,13 @@ async def _fetch_report(
     report_parsed = graph.parse_agtype(rows[0]['r'])
     if not isinstance(report_parsed, dict):
         return None
-    # ``parse_agtype`` returns ``Any``; pin to a typed dict so the
-    # rest of this function reads cleanly under basedpyright strict.
+    # ``parse_agtype`` returns ``Any``; pin to a typed dict.
     report_raw: dict[str, typing.Any] = typing.cast(
         'dict[str, typing.Any]', report_parsed
     )
     results_parsed = graph.parse_agtype(rows[0]['results'])
-    # mypy sees ``parse_agtype`` as ``Any`` (so ``list`` narrowing is
-    # already ``list[Any]``); basedpyright sees ``list[Unknown]`` and
-    # demands the explicit ``list[Any]`` cast. The cast keeps strict
-    # checks clean; the ``# type: ignore`` keeps mypy quiet.
     raw_results: list[typing.Any] = (
-        typing.cast('list[typing.Any]', results_parsed)  # type: ignore[redundant-cast]
-        if isinstance(results_parsed, list)
-        else []
+        results_parsed if isinstance(results_parsed, list) else []
     )
     results: list[AnalysisResult] = []
     for entry in raw_results:

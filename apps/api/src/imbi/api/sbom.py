@@ -1,18 +1,3 @@
-# pyright: reportUnknownMemberType=false
-# pyright: reportUnknownVariableType=false
-# pyright: reportUnknownArgumentType=false
-# pyright: reportAttributeAccessIssue=false
-# pyright: reportOptionalMemberAccess=false
-#
-# The cyclonedx-python-lib uses py_serializable's
-# ``@serializable.serializable_class`` decorator, which causes
-# basedpyright to see its model classes as ``_JsonSerializable |
-# _XmlSerializable`` rather than their declared interfaces. Field
-# accessors (``Component.purl``, ``Component.cpe`` etc.) and the
-# dynamic ``from_json`` classmethod are typed at runtime but
-# invisible to the static checker. The suppressions above are
-# scoped to this module so the rest of the codebase keeps strict
-# checking.
 """CycloneDX 1.7 SBoM ingestion.
 
 This module owns the full SBoM ingestion pipeline:
@@ -198,7 +183,7 @@ def parse(payload: object) -> list[NormalizedComponent]:
 
     try:
         # ``from_json`` is dynamically injected by py_serializable and
-        # is therefore invisible to mypy / basedpyright.
+        # is therefore invisible to the type checkers.
         bom = cdx_bom.Bom.from_json(  # type: ignore[attr-defined]
             typing.cast(typing.Any, payload)
         )
@@ -658,7 +643,7 @@ async def publish_batch(
         await iggy.publish(
             'release_components',
             'sbom',
-            typing.cast('list[pydantic.BaseModel]', list(records)),
+            list(records),
         )
     await iggy.publish(
         'release_component_batches',

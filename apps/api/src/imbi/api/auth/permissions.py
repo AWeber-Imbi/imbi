@@ -83,7 +83,7 @@ def require_any_permission(
             detail=f'Permission denied: one of {", ".join(names)} required',
         )
 
-    check_permission.imbi_permission = names[0]  # type: ignore[attr-defined]
+    vars(check_permission)['imbi_permission'] = names[0]
     return check_permission
 
 
@@ -108,7 +108,7 @@ async def require_platform_operator(
 
 # ``openapi.py`` stamps this as ``x-imbi-permission``; ``admin`` marks
 # a route that only an admin can call.
-require_platform_operator.imbi_permission = 'admin'  # type: ignore[attr-defined]
+vars(require_platform_operator)['imbi_permission'] = 'admin'
 
 
 # Explicit map from a permission ``resource_type`` (the snake-case

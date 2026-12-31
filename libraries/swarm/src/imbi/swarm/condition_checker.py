@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportInvalidTypeForm=false, reportUnknownParameterType=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: TRY300
 """Workflow condition evaluation for local and remote repository checks.
 

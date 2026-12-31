@@ -53,7 +53,7 @@ class LimitTests(unittest.TestCase):
             'cadence_room': 1,
             'cadence_next': _at('2026-12-26T00:00:00-05:00'),
         }
-        take = pm_proposals._take_room  # pyright: ignore[reportPrivateUsage]
+        take = pm_proposals._take_room
         new = pm_proposals.NewTicket(
             action='create_ticket', title='a', description='b', reason='c'
         )

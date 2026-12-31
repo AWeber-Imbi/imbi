@@ -732,9 +732,11 @@ async def patch_comment(
         current, operations, _COMMENT_READONLY_PATHS
     )
     try:
-        update = CommentBodyCreate(
-            body=patched.get('body'),  # type: ignore[arg-type]
-            mentions=patched.get('mentions'),  # type: ignore[arg-type]
+        update = CommentBodyCreate.model_validate(
+            {
+                'body': patched.get('body'),
+                'mentions': patched.get('mentions'),
+            }
         )
     except pydantic.ValidationError as e:
         raise fastapi.HTTPException(

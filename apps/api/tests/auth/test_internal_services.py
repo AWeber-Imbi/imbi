@@ -141,7 +141,7 @@ class InternalServiceSeedTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([result.service.slug for result in results], slugs)
         self.assertTrue(all(result.account_created for result in results))
         self.assertEqual(
-            [node.slug for node in db.created],  # pyright: ignore[reportAttributeAccessIssue]
+            [node.slug for node in db.created],
             slugs,
         )
         self.assertEqual(

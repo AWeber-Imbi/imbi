@@ -63,7 +63,7 @@ class ServeLoggingTests(helpers.TestCase):
         return mock_create.return_value.run
 
     def test_installs_the_imbi_access_log(self) -> None:
-        run = self._serve([])  # pyright: ignore[reportCallIssue]
+        run = self._serve([])
         kwargs = run.call_args.kwargs
         self.assertEqual(
             [access_log.AccessLogMiddleware],
@@ -75,13 +75,13 @@ class ServeLoggingTests(helpers.TestCase):
 
     def test_disables_the_uvicorn_access_log(self) -> None:
         """Both logs at once would double every line."""
-        run = self._serve([])  # pyright: ignore[reportCallIssue]
+        run = self._serve([])
         self.assertIs(
             False, run.call_args.kwargs['uvicorn_config']['access_log']
         )
 
     def test_uses_the_shared_log_config(self) -> None:
-        run = self._serve([])  # pyright: ignore[reportCallIssue]
+        run = self._serve([])
         self.assertEqual(
             imbi_logging.get_log_config(),
             run.call_args.kwargs['uvicorn_config']['log_config'],
@@ -89,7 +89,5 @@ class ServeLoggingTests(helpers.TestCase):
 
     def test_stdio_takes_no_http_arguments(self) -> None:
         """stdio has no uvicorn, and passing HTTP kwargs would raise."""
-        run = self._serve(  # pyright: ignore[reportCallIssue]
-            ['--transport', 'stdio']
-        )
+        run = self._serve(['--transport', 'stdio'])
         self.assertEqual({'transport': 'stdio'}, run.call_args.kwargs)

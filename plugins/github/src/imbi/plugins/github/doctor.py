@@ -40,7 +40,7 @@ from imbi.plugins.github._hosts import (
 )
 from imbi.plugins.github._repos import derive_owner_repo_from_links
 from imbi.plugins.github.commits import (
-    _resolve_bearer,  # pyright: ignore[reportPrivateUsage]
+    _resolve_bearer,
 )
 from imbi.plugins.github.lifecycle import sets_homepage
 

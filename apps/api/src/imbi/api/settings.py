@@ -575,7 +575,7 @@ def oauth_callback_url(provider_slug: str, base_url: str | None = None) -> str:
     return f'{base.rstrip("/")}/auth/oauth/{provider_slug}/callback'
 
 
-class APIConfiguration(settings.Configuration):  # type: ignore[misc]
+class APIConfiguration(settings.BaseConfiguration):
     """Extended configuration for the API service.
 
     Adds ServerConfig, Email, and Storage settings to the shared
@@ -583,7 +583,7 @@ class APIConfiguration(settings.Configuration):  # type: ignore[misc]
     """
 
     server: ServerConfig = pydantic.Field(default_factory=ServerConfig)
-    auth: Auth = pydantic.Field(default_factory=Auth)  # pyright: ignore[reportIncompatibleVariableOverride]
+    auth: Auth = pydantic.Field(default_factory=Auth)
     email: Email = pydantic.Field(default_factory=Email)
     storage: Storage = pydantic.Field(default_factory=Storage)
 

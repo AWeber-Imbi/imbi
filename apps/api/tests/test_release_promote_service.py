@@ -559,7 +559,7 @@ class RolloutCloseOutTests(unittest.IsolatedAsyncioTestCase):
             state = await service.run_watch(db, _job(), sleep=harness.sleep)
         self.assertEqual('success', state)
         self.assertEqual(
-            service._STATUS_WRITE_RETRIES,  # pyright: ignore[reportPrivateUsage]
+            service._STATUS_WRITE_RETRIES,
             harness.append.await_count,
         )
 

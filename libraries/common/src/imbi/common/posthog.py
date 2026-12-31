@@ -148,19 +148,18 @@ def init() -> bool:
         import posthog
     except ImportError:  # pragma: no cover
         return False
-    posthog.api_key = os.environ['POSTHOG_API_KEY'].strip()
-    posthog.host = os.environ.get('POSTHOG_HOST') or DEFAULT_HOST
-    posthog.enable_exception_autocapture = error_tracking()
-    # Frame locals can hold secret handles (ADR 0022); never send them.
-    posthog.capture_exception_code_variables = False
-    posthog.privacy_mode = _flag(
-        os.environ.get('POSTHOG_AI_PRIVACY_MODE'), True
+    # The module declares these as None or False, so set them by name.
+    vars(posthog).update(
+        api_key=os.environ['POSTHOG_API_KEY'].strip(),
+        host=os.environ.get('POSTHOG_HOST') or DEFAULT_HOST,
+        enable_exception_autocapture=error_tracking(),
+        # Frame locals can hold secret handles (ADR 0022); never send them.
+        capture_exception_code_variables=False,
+        privacy_mode=_flag(os.environ.get('POSTHOG_AI_PRIVACY_MODE'), True),
+        super_properties={'service': os.environ.get('SERVICE', 'unknown')},
+        before_send=_scrub,
+        default_client=None,  # replace any client made before now
     )
-    posthog.super_properties = {
-        'service': os.environ.get('SERVICE', 'unknown')
-    }
-    posthog.before_send = _scrub
-    posthog.default_client = None  # replace any client made before now
     posthog.setup()
     _started = True
     LOGGER.info('PostHog initialized')

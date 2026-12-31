@@ -29,6 +29,7 @@ import typing
 
 import pydantic_core
 import pydantic_monty
+from fastmcp import dependencies as fastmcp_dependencies
 from fastmcp import exceptions
 from fastmcp import tools as fastmcp_tools
 from fastmcp.experimental.transforms import code_mode as fastmcp_code_mode
@@ -43,6 +44,8 @@ from imbi.mcp import search as tool_search
 from mcp import types as mcp_types
 
 LOGGER = logging.getLogger(__name__)
+
+_CURRENT_CONTEXT = fastmcp_dependencies.CurrentContext()
 
 if typing.TYPE_CHECKING:
     from collections import abc
@@ -318,7 +321,7 @@ def _search(
         limit: typing.Annotated[
             int | None, 'Maximum number of results to return'
         ] = SEARCH_LIMIT,
-        ctx: fastmcp_context.Context = None,  # type: ignore[assignment]
+        ctx: fastmcp_context.Context = _CURRENT_CONTEXT,
     ) -> str:
         """Search for available tools by query.
 
@@ -365,7 +368,7 @@ def _get_schema(
             'parameters with their descriptions as markdown, '
             "'full' for complete JSON schemas",
         ] = 'detailed',
-        ctx: fastmcp_context.Context = None,  # type: ignore[assignment]
+        ctx: fastmcp_context.Context = _CURRENT_CONTEXT,
     ) -> str:
         """Get parameter schemas for specific tools.
 

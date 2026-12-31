@@ -22,7 +22,7 @@ import uuid
 from collections import abc
 
 import fastapi
-from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+from botocore import (
     exceptions as botocore_exceptions,
 )
 
@@ -89,10 +89,10 @@ def _object_errors(name: str) -> abc.Generator[None]:
     """Map a missing S3 object to a 404 that names it."""
     try:
         yield
-    except botocore_exceptions.ClientError as err:  # pyright: ignore[reportMissingTypeStubs]
+    except botocore_exceptions.ClientError as err:
         resp = typing.cast(
             dict[str, typing.Any],
-            err.response,  # pyright: ignore[reportUnknownMemberType]
+            err.response,
         )
         if resp.get('Error', {}).get('Code') == 'NoSuchKey':
             raise fastapi.HTTPException(

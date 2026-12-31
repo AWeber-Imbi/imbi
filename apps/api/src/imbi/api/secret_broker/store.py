@@ -83,13 +83,13 @@ class SecretStore:
         self._pool = pool
 
     async def _all(
-        self, query: sql.Composed | str, params: typing.Any
+        self, query: sql.Composed | typing.LiteralString, params: typing.Any
     ) -> list[Row]:
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cur,
         ):
-            await cur.execute(query, params)  # pyright: ignore[reportArgumentType]
+            await cur.execute(query, params)
             return await cur.fetchall()
 
     async def list_all(self, table: Table, organization_id: str) -> list[Row]:
@@ -143,14 +143,17 @@ class SecretStore:
         return bool(await self._all(_GRANTED, (binding_id,)))
 
     async def _write_one(
-        self, query: str, params: typing.Any, event: AuditEvent | None
+        self,
+        query: typing.LiteralString,
+        params: typing.Any,
+        event: AuditEvent | None,
     ) -> Row | None:
         async with (
             self._pool.connection() as conn,
             conn.transaction(),
             conn.cursor(row_factory=rows.dict_row) as cur,
         ):
-            await cur.execute(query, params)  # pyright: ignore[reportArgumentType]
+            await cur.execute(query, params)
             row = await cur.fetchone()
             await _audit(conn, event, row)
             return row

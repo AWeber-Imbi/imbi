@@ -84,7 +84,7 @@ cli.command('serve')(server.bind_entrypoint('imbi.gateway.app:create_app'))
 
 
 @cli.callback()
-def _callback() -> None:  # pyright: ignore[reportUnusedFunction]
+def _callback() -> None:
     """Imbi Gateway CLI"""
     # Providing an empty callback forces typer to require a command
     # name - https://typer.tiangolo.com/tutorial/commands/one-or-multiple/

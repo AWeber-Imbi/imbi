@@ -8,6 +8,7 @@ login and identity flows share one state-token format.
 import logging
 import secrets
 import time
+import typing
 
 import jwt
 from valkey import asyncio as valkey
@@ -31,7 +32,7 @@ def encode_identity_state(
     integration_id: str,
     plugin_slug: str,
     redirect_uri: str,
-    intent: str = 'identity',
+    intent: typing.Literal['login', 'identity'] = 'identity',
     return_to: str | None = None,
     code_verifier: str | None = None,
     actor_user_id: str | None = None,
@@ -45,7 +46,7 @@ def encode_identity_state(
         nonce=secrets.token_urlsafe(32),
         redirect_uri=redirect_uri,
         timestamp=int(time.time()),
-        intent=intent,  # type: ignore[arg-type]
+        intent=intent,
         integration_id=integration_id,
         code_verifier=code_verifier,
         return_to=return_to,

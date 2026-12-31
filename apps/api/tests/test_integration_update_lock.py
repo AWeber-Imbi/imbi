@@ -106,7 +106,7 @@ class IntegrationUpdateLockTestCase(unittest.IsolatedAsyncioTestCase):
                             )
                         }
                     ),
-                    self.graph,  # pyright: ignore[reportArgumentType]
+                    self.graph,
                     mock.Mock(),
                 )
             )

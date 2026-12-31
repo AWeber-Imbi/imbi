@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportAssignmentType=false, reportInvalidTypeForm=false, reportMissingTypeArgument=false, reportOperatorIssue=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: PLC0415, PLR2004
 """Workflow definition models with comprehensive action and condition support.
 
@@ -10,13 +8,13 @@ remote file checks), filters (project targeting), and workflow context
 for execution state management.
 """
 
+import datetime
 import enum
 import pathlib
 import re
 import typing
 
 import pydantic
-from pydantic import AnyUrl
 
 from . import claude as claude_models
 from . import github, imbi, validators
@@ -60,7 +58,7 @@ def _check_explicit_scheme(v: typing.Any) -> typing.Any:
     return v
 
 
-ResourceUrl: type[AnyUrl] = typing.Annotated[
+ResourceUrl = typing.Annotated[
     pydantic.AnyUrl,
     pydantic.BeforeValidator(_ensure_file_scheme),
     pydantic.AfterValidator(_check_resource_scheme),
@@ -272,6 +270,8 @@ class WorkflowAction(pydantic.BaseModel):
                     f'Use Go time.Duration format '
                     f'(e.g., "5m", "1h", "1h30m", "90s")'
                 )
+            if isinstance(seconds, datetime.timedelta):
+                seconds = seconds.total_seconds()
             if seconds <= 0:
                 raise ValueError(
                     f'Invalid timeout value: {v}. '
@@ -709,7 +709,7 @@ class WorkflowShellAction(WorkflowAction):
     type: typing.Literal['shell'] = 'shell'
     command: str
     ignore_errors: bool = False
-    working_directory: ResourceUrl = ResourceUrl('repository:///')
+    working_directory: ResourceUrl = pydantic.AnyUrl('repository:///')
 
 
 class WorkflowTemplateAction(WorkflowAction):

@@ -146,7 +146,7 @@ class InFlightDeploymentTests(unittest.IsolatedAsyncioTestCase):
 
     async def _fill(self) -> object:
         await self.graph.execute(
-            service._FILL_PERFORMED_BY_QUERY,  # pyright: ignore[reportPrivateUsage]
+            service._FILL_PERFORMED_BY_QUERY,
             {
                 'project_id': PROJECT_ID,
                 'run_id': 'run-1',

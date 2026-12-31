@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportCallIssue=false, reportInvalidTypeForm=false, reportUnknownLambdaType=false, reportUnknownParameterType=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: LOG015, PLR0911, PLR2004, RET505, RET506
 """Jinja2 template rendering for prompts and dynamic content generation.
 
@@ -68,36 +66,33 @@ def render(
     )
     env.filters.update(filters or {})
     if context:
-        env.globals.update(
-            {
-                'compare_semver': compare_semver,
-                'extract_image_from_dockerfile': (
-                    lambda dockerfile: utils.extract_image_from_dockerfile(
-                        context, dockerfile
-                    )
-                ),
-                'extract_package_name_from_pyproject': (
-                    lambda path=None: (
-                        utils.extract_package_name_from_pyproject(
-                            context, path
-                        )
-                    )
-                ),
-                'get_component_version': (
-                    lambda path, component: get_component_version(
-                        context, path, component
-                    )
-                ),
-                'python_init_file_path': (
-                    lambda: utils.python_init_file_path(context)
-                ),
-                'read_file': (
-                    lambda path: utils.resolve_path(context, path).read_text(
-                        encoding='utf-8'
-                    )
-                ),
-            }
-        )
+        helpers: dict[str, typing.Any] = {
+            'compare_semver': compare_semver,
+            'extract_image_from_dockerfile': (
+                lambda dockerfile: utils.extract_image_from_dockerfile(
+                    context, dockerfile
+                )
+            ),
+            'extract_package_name_from_pyproject': (
+                lambda path=None: (
+                    utils.extract_package_name_from_pyproject(context, path)
+                )
+            ),
+            'get_component_version': (
+                lambda path, component: get_component_version(
+                    context, path, component
+                )
+            ),
+            'python_init_file_path': (
+                lambda: utils.python_init_file_path(context)
+            ),
+            'read_file': (
+                lambda path: utils.resolve_path(context, path).read_text(
+                    encoding='utf-8'
+                )
+            ),
+        }
+        env.globals.update(helpers)
         kwargs.update(context.model_dump())
         # Flatten context.variables to top-level for template access
         kwargs.update(context.variables)
@@ -131,7 +126,7 @@ def render_path(
         value = render(context, template=path_str)
         LOGGER.debug('Rendered path: %s', value)
         if isinstance(path, pydantic.AnyUrl):
-            return models.ResourceUrl(f'{path.scheme}://{value}')
+            return pydantic.AnyUrl(f'{path.scheme}://{value}')
         else:
             return value
     return path
@@ -171,15 +166,14 @@ def render_template_string(template_string: str, **kwargs: typing.Any) -> str:
             working_directory=kwargs.get('working_directory'),
             starting_commit=kwargs.get('starting_commit'),
         )
-        env.globals.update(
-            {
-                'read_file': (
-                    lambda path: utils.resolve_path(context, path).read_text(
-                        encoding='utf-8'
-                    )
+        helpers: dict[str, typing.Any] = {
+            'read_file': (
+                lambda path: utils.resolve_path(context, path).read_text(
+                    encoding='utf-8'
                 )
-            }
-        )
+            )
+        }
+        env.globals.update(helpers)
 
     return env.from_string(template_string).render(**kwargs)
 
@@ -455,7 +449,7 @@ def get_component_version(
     Raises:
         ValueError: If file type is unsupported or component not found.
     """
-    resolved_path = utils.resolve_path(context, models.ResourceUrl(path))
+    resolved_path = utils.resolve_path(context, pydantic.AnyUrl(path))
 
     if resolved_path.name == 'package.json':
         return _extract_from_package_json(resolved_path, component)

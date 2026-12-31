@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportOptionalMemberAccess=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: ASYNC109, PLR0913, PLR2004, TRY004
 """Claude Code sessions and Anthropic API queries of the engine.
 
@@ -179,7 +177,7 @@ class Claude(mixins.WorkflowLoggerMixin):
         except pydantic.ValidationError as err:
             return _tool_error(f'Error: invalid response - {err}')
         field = _REQUIRED_RESPONSE_FIELD.get(self._agent_type)
-        if field and getattr(response, field) is None:
+        if self._agent_type and field and getattr(response, field) is None:
             return _tool_error(
                 f'Error: the {self._agent_type.value} agent must set "{field}"'
             )
@@ -285,5 +283,5 @@ class Claude(mixins.WorkflowLoggerMixin):
                 self.context, template=prompt, **self.prompt_kwargs
             ),
             tools=tools,
-            model=frontmatter.get('model', 'inherit'),  # type: ignore
+            model=frontmatter.get('model', 'inherit'),
         )

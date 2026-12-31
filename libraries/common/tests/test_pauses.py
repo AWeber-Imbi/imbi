@@ -63,7 +63,7 @@ class PausesTestCase(unittest.IsolatedAsyncioTestCase):
         await listener.execute(f'LISTEN {channel}')
         await pauses.pause(self.conn, self.service, 'ops', None)
         with mock.patch.dict(
-            pauses._WAKE_CHANNELS,  # pyright: ignore[reportPrivateUsage]
+            pauses._WAKE_CHANNELS,
             {self.service: channel},
         ):
             self.assertTrue(await pauses.resume(self.conn, self.service))

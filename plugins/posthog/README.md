@@ -77,7 +77,7 @@ The header name and prefix are the `SIGNATURE_HEADER` and
 ```bash
 moon run root:setup     # uv sync + pre-commit hooks
 moon run posthog:test   # coverage (fails under 85%)
-moon run posthog:lint posthog:typecheck posthog:format   # ruff + basedpyright + format check
+moon run posthog:lint posthog:typecheck posthog:format   # ruff + ty + format check
 ```
 
 Webhooks need no credentials. The `errors` capability needs a personal

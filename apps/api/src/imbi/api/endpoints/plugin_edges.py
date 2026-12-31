@@ -91,18 +91,16 @@ def _coerce_property(
         return value
     if expected == 'list[str]':
         if not isinstance(value, list) or not all(
-            isinstance(v, str)
-            for v in value  # pyright: ignore[reportUnknownVariableType]
+            isinstance(v, str) for v in value
         ):
             raise ValueError(f'Edge property {name!r} must be list[str]')
-        return value  # pyright: ignore[reportUnknownVariableType]
+        return value
     if expected == 'dict[str, str]':
         if not isinstance(value, dict) or not all(
-            isinstance(k, str) and isinstance(v, str)
-            for k, v in value.items()  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType]
+            isinstance(k, str) and isinstance(v, str) for k, v in value.items()
         ):
             raise ValueError(f'Edge property {name!r} must be dict[str, str]')
-        return value  # pyright: ignore[reportUnknownVariableType]
+        return value
     LOGGER.warning(
         'Unknown edge-property type %r for %r — accepting as-is',
         expected,
@@ -167,7 +165,7 @@ def _parse_edge_props(raw: typing.Any) -> dict[str, typing.Any]:
     # Edges come back either as the full edge envelope (with a
     # ``properties`` sub-dict) or as a bare property dict — accept both.
     if isinstance(parsed, dict) and 'properties' in parsed:
-        parsed = parsed['properties']  # pyright: ignore[reportUnknownVariableType]
+        parsed = parsed['properties']
     if isinstance(parsed, str):
         try:
             parsed = json.loads(parsed)
@@ -196,7 +194,7 @@ def _row_to_edge(
     target: typing.Any = graph.parse_agtype(row['t'])
     labels_raw: typing.Any = graph.parse_agtype(row['target_labels'])
     labels: list[str] = (
-        [str(lbl) for lbl in labels_raw]  # pyright: ignore[reportUnknownVariableType,reportUnknownArgumentType]
+        [str(lbl) for lbl in labels_raw]
         if isinstance(labels_raw, list)
         else []
     )
@@ -205,7 +203,7 @@ def _row_to_edge(
         edge.to_labels[0],
     )
     target_dict: dict[str, typing.Any] = (
-        {str(k): v for k, v in target.items()}  # pyright: ignore[reportUnknownVariableType,reportUnknownArgumentType,reportUnknownMemberType]
+        {str(k): v for k, v in target.items()}
         if isinstance(target, dict)
         else {}
     )

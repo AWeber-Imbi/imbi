@@ -100,6 +100,7 @@ def init(service_name: str | None = None) -> None:
     """
     try:
         import sentry_sdk
+        import sentry_sdk.integrations
     except ImportError:  # pragma: no cover
         return
 

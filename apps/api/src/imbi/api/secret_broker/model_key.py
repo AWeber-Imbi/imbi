@@ -88,7 +88,7 @@ class ModelKeyProvider(secrets.SecretProvider):
     def __init__(
         self, pool: psycopg_pool.AsyncConnectionPool[typing.Any]
     ) -> None:
-        super().__init__(providers._Host())  # pyright: ignore[reportPrivateUsage]
+        super().__init__(providers._Host())
         #: Gives the identity source of a workload identity.
         self.pool = pool
 

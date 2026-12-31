@@ -33,7 +33,7 @@ def _entry(slug: str, *classes: type) -> mock.Mock:
 
 class RegistryTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        for target in (providers.PROVIDERS, providers._LOADED):  # pyright: ignore[reportPrivateUsage]
+        for target in (providers.PROVIDERS, providers._LOADED):
             patcher = mock.patch.dict(target)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -125,7 +125,7 @@ class RegistryTestCase(unittest.TestCase):
             mock.patch.object(lifespans, '_graph', None),
             self.assertRaises(providers.BrokerError) as ctx,
         ):
-            providers._Host().graph()  # pyright: ignore[reportPrivateUsage]
+            providers._Host().graph()
         self.assertEqual(ctx.exception.reason, 'graph_unavailable')
 
     def test_error_codes(self) -> None:

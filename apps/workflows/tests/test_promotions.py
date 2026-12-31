@@ -213,7 +213,7 @@ class ReleaseOnlyTestCase(unittest.IsolatedAsyncioTestCase):
             organization_id='org',
             workflow_slug=promotions.SLUG,
             run_id=uuid.uuid4(),
-            node=promotions._NODES['promote'],  # pyright: ignore[reportPrivateUsage]
+            node=promotions._NODES['promote'],
             params={
                 'project_id': 'lib',
                 'from_environment': '',
@@ -343,7 +343,7 @@ class EarlierReleaseTestCase(unittest.IsolatedAsyncioTestCase):
             mock.Mock(), db, settings.Workflows(), mock.Mock()
         )
         self.assertEqual(
-            await steps._earlier_release(  # pyright: ignore[reportPrivateUsage]
+            await steps._earlier_release(
                 'org', 'web', 'production', 'last_healthy', 'c' * 40
             ),
             '1.0.0',

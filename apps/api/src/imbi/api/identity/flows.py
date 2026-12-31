@@ -97,7 +97,7 @@ async def start_flow(
     actor_user_id: str | None,
     return_to: str | None = None,
     scopes: list[str] | None = None,
-    intent: str = 'identity',
+    intent: typing.Literal['login', 'identity'] = 'identity',
 ) -> tuple[str, str, typing.Any]:
     """Build the authorization URL + signed state token for a flow.
 

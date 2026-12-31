@@ -243,6 +243,12 @@ def _epoch_ms(value: datetime.datetime) -> int:
 _EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 
 
+def _next_batch(
+    batches: abc.Iterator[tuple[list[CveRecord], int]],
+) -> tuple[list[CveRecord], int] | None:
+    return next(batches, None)
+
+
 def changed_batches(
     path: pathlib.Path,
     existing: abc.Mapping[str, int],
@@ -365,7 +371,7 @@ async def import_latest() -> ImportResult:
             await asyncio.to_thread(_extract_inner, outer, inner)
             outer.unlink()
             batches = changed_batches(inner, existing)
-            while item := await asyncio.to_thread(next, batches, None):
+            while item := await asyncio.to_thread(_next_batch, batches):
                 batch, read = item
                 if batch:
                     await iggy.publish(

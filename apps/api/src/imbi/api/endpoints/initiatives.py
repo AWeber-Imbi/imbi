@@ -899,9 +899,7 @@ async def _values(
     values = data.model_dump()
     environments = _environments(values) - _environments(current or {})
     if environments:
-        await projects._validate_env_slugs(  # pyright: ignore[reportPrivateUsage]
-            db, org_slug, sorted(environments)
-        )
+        await projects._validate_env_slugs(db, org_slug, sorted(environments))
     wanted = _refs(values)
     new = _new_refs(values, current) if current else wanted
     team_ids, agent_ids, _ = await asyncio.gather(

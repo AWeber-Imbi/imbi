@@ -185,7 +185,7 @@ moon run root:setup             # uv sync + pre-commit hooks
 moon run root:coverage          # full suite (single session, aggregate coverage)
 moon run api:test               # one member's suite in isolation
 uv run --env-file .env.test pytest apps/api/tests/endpoints/test_projects.py  # a single suite or file
-moon run :lint :typecheck :format   # ruff + basedpyright across every project
+moon run :lint :typecheck :format   # ruff + ty across every project
 uv run pre-commit run --all-files   # reformat (ruff + tombi, write mode)
 ```
 

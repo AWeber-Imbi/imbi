@@ -148,9 +148,7 @@ def create_app() -> fastapi.FastAPI:
     )
 
     @app.get('/status', operation_id='getStatus')
-    def status(  # pyright: ignore[reportUnusedFunction]
-        request: fastapi.Request, response: fastapi.Response
-    ) -> Status:
+    def status(request: fastapi.Request, response: fastapi.Response) -> Status:
         """Report that this process is up. It checks no dependency, only
         that the lifespan did not exit while the process kept serving."""
         ok = not lifespan.failed(request)
@@ -173,5 +171,5 @@ cli.command('serve')(
 
 
 @cli.callback()
-def _callback() -> None:  # pyright: ignore[reportUnusedFunction]
+def _callback() -> None:
     """Imbi Workflows CLI"""

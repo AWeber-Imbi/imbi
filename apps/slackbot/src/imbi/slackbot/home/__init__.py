@@ -46,10 +46,8 @@ _VERBS = {
 def register(app: AsyncApp) -> None:
     """Register the Home tab handlers on the slack-bolt app."""
 
-    @app.event('app_home_opened')  # pyright: ignore[reportUnknownMemberType]
-    async def _opened(  # pyright: ignore[reportUnusedFunction]
-        event: Body, body: Body, client: SlackClient
-    ) -> None:
+    @app.event('app_home_opened')
+    async def _opened(event: Body, body: Body, client: SlackClient) -> None:
         if event.get('tab') != 'home':
             return
         await refresh(
@@ -59,15 +57,15 @@ def register(app: AsyncApp) -> None:
             ask_url=_ask_url(body.get('team_id'), body.get('api_app_id')),
         )
 
-    @app.action(ACTION)  # pyright: ignore[reportUnknownMemberType]
-    async def _action(  # pyright: ignore[reportUnusedFunction]
+    @app.action(ACTION)
+    async def _action(
         ack: typing.Any, body: Body, client: SlackClient
     ) -> None:
         await ack()
         await handle_action(client, body)
 
-    @app.view(render.CUSTOMIZE)  # pyright: ignore[reportUnknownMemberType]
-    async def _submit(  # pyright: ignore[reportUnusedFunction]
+    @app.view(render.CUSTOMIZE)
+    async def _submit(
         ack: typing.Any, body: Body, client: SlackClient
     ) -> None:
         await ack()

@@ -186,11 +186,11 @@ class PullRequestResyncClickhouseTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn('9009', await self._rows())
 
-        await pull_requests._prune_stale_prs(  # pyright: ignore[reportPrivateUsage]
+        await pull_requests._prune_stale_prs(
             self.project_id,
             'github.com',
             second
-            + pull_requests._PRUNE_MARGIN  # pyright: ignore[reportPrivateUsage]
+            + pull_requests._PRUNE_MARGIN
             + datetime.timedelta(milliseconds=500),
             [],
         )

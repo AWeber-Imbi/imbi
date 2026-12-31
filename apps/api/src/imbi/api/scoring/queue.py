@@ -142,7 +142,7 @@ async def enqueue_recompute_bulk(
     try:
         async with client.pipeline(transaction=False) as pipe:
             for pid in ids:
-                pipe.set(  # pyright: ignore[reportUnknownMemberType]
+                pipe.set(
                     f'{DEBOUNCE_PREFIX}:{pid}',
                     b'1',
                     ex=DEBOUNCE_SECONDS,
@@ -161,7 +161,7 @@ async def enqueue_recompute_bulk(
             return 0
         async with client.pipeline(transaction=False) as pipe:
             for pid in accepted:
-                pipe.xadd(  # pyright: ignore[reportUnknownMemberType]
+                pipe.xadd(
                     STREAM,
                     {
                         'project_id': pid,

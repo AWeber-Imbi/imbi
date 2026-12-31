@@ -114,7 +114,7 @@ The server starts on `http://localhost:8000` by default (configurable via `IMBI_
 moon run api:test                                      # The API member's suite
 uv run --env-file .env.test pytest apps/api/tests/auth/test_permissions.py               # Single module
 uv run --env-file .env.test pytest apps/api/tests/auth/test_permissions.py::ResourceLevelPermissionTestCase::test_check_resource_permission_user_access
-moon run api:lint api:typecheck api:format             # ruff + basedpyright + format check
+moon run api:lint api:typecheck api:format             # ruff + ty + format check
 ```
 
 Run `moon run root:coverage` for the full suite with aggregate coverage. It

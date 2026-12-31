@@ -345,7 +345,7 @@ def _hit_limits(request: fastapi.Request, value: str, scope: str) -> None:
         return
     key = [rate_limit.get_rate_limit_key(request), scope]
     # slowapi has no public accessor for the key prefix.
-    prefix = limiter._key_prefix  # pyright: ignore[reportPrivateUsage]
+    prefix = limiter._key_prefix
     if prefix:
         key.insert(0, prefix)
     for item in limits.parse_many(value):
@@ -787,7 +787,7 @@ async def _user_orgs(db: graph.Graph, email: str) -> dict[str, str]:
         str(m['organization_slug']): str(
             m['organization_name'] or m['organization_slug']
         )
-        for m in await users._load_user_memberships(db, email)  # pyright: ignore[reportPrivateUsage]
+        for m in await users._load_user_memberships(db, email)
     }
     return dict(sorted(names.items(), key=lambda item: item[1].lower()))
 

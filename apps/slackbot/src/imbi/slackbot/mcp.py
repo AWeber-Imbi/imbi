@@ -105,7 +105,7 @@ class MCPManager:
     async def aclose(self) -> None:
         """Close the MCP client and HTTP client."""
         if self._client is not None:
-            await self._client.__aexit__(None, None, None)  # type: ignore[no-untyped-call]  # pyright: ignore[reportUnknownMemberType]
+            await self._client.__aexit__(None, None, None)  # type: ignore[no-untyped-call]
             self._client = None
         if self._http_client is not None:
             await self._http_client.aclose()

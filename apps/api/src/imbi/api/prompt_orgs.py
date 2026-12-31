@@ -84,7 +84,7 @@ async def _create_copy(
         [],
     )
     for row in await execute(
-        prompts._VERSIONS_QUERY,  # pyright: ignore[reportPrivateUsage]
+        prompts._VERSIONS_QUERY,
         {'prompt_id': prompt_id},
         ['v'],
     ):
@@ -119,7 +119,7 @@ async def _copy_to_org(
             return 0
         new_slug = f'{_value(rows[0], "slug")}.{slug}'
         exists = await execute(
-            prompts._PROMPT_QUERY,  # pyright: ignore[reportPrivateUsage]
+            prompts._PROMPT_QUERY,
             {'namespace': namespace, 'slug': new_slug},
             ['p', 'latest'],
         )
@@ -143,7 +143,7 @@ async def backfill(db: graph.Graph) -> int:
     count of prompts linked plus the count of copies made."""
     candidates = await db.execute(
         _CANDIDATES,
-        {'namespaces': list(prompts._ORG_NAMESPACES)},  # pyright: ignore[reportPrivateUsage]
+        {'namespaces': list(prompts._ORG_NAMESPACES)},
         ['id', 'namespace', 'slug'],
     )
     if not candidates:
@@ -161,7 +161,7 @@ async def backfill(db: graph.Graph) -> int:
     for record in candidates:
         namespace = _value(record, 'namespace')
         slug = _value(record, 'slug')
-        prefix = prompts._prompt_org(namespace, slug)  # pyright: ignore[reportPrivateUsage]
+        prefix = prompts._prompt_org(namespace, slug)
         if prefix is not None:
             org_id = org_ids.get(prefix)
         else:

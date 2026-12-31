@@ -1282,7 +1282,7 @@ class StoreTestCase(EngineTestCase):
         workflow_id = await self._workflow([_node('start', 'manual')], [])
         run_id = await self._start(workflow_id)
         gate = int.from_bytes(uuid.uuid4().bytes[:4]) >> 1
-        gated = store._CLAIM.replace(  # pyright: ignore[reportPrivateUsage]
+        gated = store._CLAIM.replace(
             '   AND r.due_at <= NOW()',
             f'   AND r.due_at <= NOW()'
             f' AND pg_advisory_xact_lock({gate}) IS NOT NULL',
@@ -1388,7 +1388,7 @@ class StoreTestCase(EngineTestCase):
                 ' WHERE id = %s',
                 (reopened,),
             )
-        await self.engine._start(  # pyright: ignore[reportPrivateUsage]
+        await self.engine._start(
             run, engine.wf.Graph.model_validate({'nodes': nodes})
         )
         state = await self._run(queued)

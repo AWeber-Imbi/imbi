@@ -1078,7 +1078,7 @@ class ContextHydrationTestCase(unittest.TestCase):
                     'org-1',
                     'updated',
                     _make_auth(),
-                    **kwargs,  # pyright: ignore[reportArgumentType]
+                    **kwargs,
                 )
             )
         self.assertEqual(len(_CapturingLifecycle.seen), 1)

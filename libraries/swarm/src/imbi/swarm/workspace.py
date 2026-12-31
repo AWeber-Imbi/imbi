@@ -26,6 +26,9 @@ import typing
 #: another format.
 FORMAT = 2
 #: The largest archive (compressed). imbi-api has the same limit.
+if typing.TYPE_CHECKING:
+    import collections.abc
+
 MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
 #: The largest total size of the files in an archive.
 MAX_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
@@ -51,8 +54,8 @@ class _Capped(io.FileIO):
 
     size = 0
 
-    def write(self, data: bytes) -> int:  # type: ignore[override]
-        self.size += len(data)
+    def write(self, data: collections.abc.Buffer) -> int:
+        self.size += memoryview(data).nbytes
         if self.size > MAX_ARCHIVE_BYTES:
             raise UnsafeArchiveError(
                 f'The archive is more than {MAX_ARCHIVE_BYTES} bytes'

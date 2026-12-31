@@ -96,7 +96,11 @@ def parse_filters(raw: list[str]) -> list[LogFilter]:
                     f' allowed: {sorted(_VALID_FILTER_OPS)}'
                 ),
             )
-        filters.append(LogFilter(field=field, op=op, value=value))  # type: ignore[arg-type]
+        filters.append(
+            LogFilter.model_validate(
+                {'field': field, 'op': op, 'value': value}
+            )
+        )
     return filters
 
 

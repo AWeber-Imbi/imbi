@@ -198,10 +198,8 @@ class LocalAuthConfig(models.GraphModel):
     enabled: bool = True
     # Keep ``| None`` to stay invariant-compatible with
     # ``GraphModel.updated_at`` — pydantic mutable fields can't be
-    # narrowed past the parent (basedpyright strict flags it as
-    # ``reportIncompatibleVariableOverride``). The default_factory
-    # always produces a datetime so callers still see a non-None
-    # value in practice.
+    # narrowed past the parent. The default_factory always produces a
+    # datetime so callers still see a non-None value in practice.
     updated_at: datetime.datetime | None = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC)
     )
@@ -475,8 +473,8 @@ class UserCreate(pydantic.BaseModel):
         return None if value is None else validate_password_policy(value)
 
 
-class UserResponse(pydantic.BaseModel):
-    """Response model for users (excludes password_hash)."""
+class _UserProfile(pydantic.BaseModel):
+    """The user fields, without ``organizations``."""
 
     model_config = pydantic.ConfigDict(extra='ignore')
 
@@ -490,10 +488,14 @@ class UserResponse(pydantic.BaseModel):
     avatar_url: pydantic.HttpUrl | None = None
     email_notifications: bool = True
 
+
+class UserResponse(_UserProfile):
+    """Response model for users (excludes password_hash)."""
+
     organizations: list[OrgMembership] = []
 
 
-class CurrentUserResponse(UserResponse):
+class CurrentUserResponse(_UserProfile):
     """Response model for the authenticated user's own profile.
 
     Extends ``UserResponse`` with the caller's effective permission set
@@ -503,7 +505,7 @@ class CurrentUserResponse(UserResponse):
     permissions to avoid disclosing one user's grants to another.
     """
 
-    organizations: list[CurrentUserOrgMembership] = []  # type: ignore[assignment]
+    organizations: list[CurrentUserOrgMembership] = []
     permissions: list[str] = []
     teams: list[TeamMembership] = []
 

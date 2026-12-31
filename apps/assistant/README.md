@@ -84,7 +84,7 @@ moon run root:setup      # Sync dependencies and install pre-commit hooks
 moon run root:services   # Boot backing services (writes .env.test)
 uv run --env-file .env.test imbi-assistant serve   # Run the service in the foreground
 moon run assistant:test  # Run the test suite
-moon run assistant:lint assistant:typecheck assistant:format   # ruff + basedpyright + format check
+moon run assistant:lint assistant:typecheck assistant:format   # ruff + ty + format check
 ```
 
 Run `moon query tasks` for all available commands.

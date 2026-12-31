@@ -29,13 +29,15 @@ import pydantic_settings
 
 from imbi.common import settings as common_settings
 
-try:
-    from imbi.common.llm import observability
-except ImportError:  # The ``llm`` extra (the anthropic SDK) is not installed.
-    observability = None  # type: ignore[assignment]
-
 if typing.TYPE_CHECKING:
     import anthropic
+
+    from imbi.common.llm import observability
+else:
+    try:
+        from imbi.common.llm import observability
+    except ImportError:  # The ``llm`` extra (anthropic) is not installed.
+        observability = None
 
 LOGGER = logging.getLogger(__name__)
 

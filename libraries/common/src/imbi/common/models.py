@@ -659,14 +659,19 @@ class TargetFactors(pydantic.BaseModel):
     high: TargetFactor = 0.5
 
 
-class StageTargets(pydantic.BaseModel):
-    """The hours that a ticket can wait on a person for each To do action
-    before it is late."""
+class ActionTargets(pydantic.BaseModel):
+    """The hours for each To do action."""
 
     answer: int = pydantic.Field(default=4, ge=1)
     review: int = pydantic.Field(default=24, ge=1)
     ship: int = pydantic.Field(default=24, ge=1)
     go_no_go: int = pydantic.Field(default=168, ge=1)
+
+
+class StageTargets(ActionTargets):
+    """The hours that a ticket can wait on a person for each To do action
+    before it is late."""
+
     by_level: TargetFactors = pydantic.Field(default_factory=TargetFactors)
 
     @pydantic.model_validator(mode='before')

@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportOptionalMemberAccess=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: RET505
 """Git commit handling with AI-powered and manual commit support.
 
