@@ -280,6 +280,21 @@ class BuildApiMessageTestCase(unittest.TestCase):
             endpoints._prune_tool_search(messages, [{'name': 'kept'}]),
         )
 
+    def test_prune_unanswered_server_tool_use(self) -> None:
+        use = {'type': 'server_tool_use', 'id': 's1', 'name': 'x'}
+        paused: list[dict[str, typing.Any]] = [
+            {'role': 'user', 'content': 'Hi'},
+            {'role': 'assistant', 'content': [use]},
+        ]
+        tools = [mcp.TOOL_SEARCH]
+        # The turn still runs: the call stays, to resume it.
+        self.assertEqual(paused, endpoints._prune_tool_search(paused, tools))
+        later = {'role': 'user', 'content': 'continue'}
+        self.assertEqual(
+            [paused[0], later],
+            endpoints._prune_tool_search([*paused, later], tools),
+        )
+
     def test_user_with_tool_results(self) -> None:
         now = datetime.datetime.now(datetime.UTC)
         tool_results = [
@@ -1799,6 +1814,51 @@ class StreamResponseTestCase(
         self.assertEqual(
             ['searching', 'done'],
             [c.kwargs['content'] for c in add.call_args_list],
+        )
+
+    async def test_final_reply_stores_server_blocks(self) -> None:
+        """The last reply keeps the blocks of its tool search."""
+        start = mock.MagicMock()
+        start.type = 'content_block_start'
+        start.content_block = anthropic.types.ServerToolUseBlock(
+            type='server_tool_use',
+            id='srv1',
+            name='tool_search_tool_bm25',
+            input={},
+        )
+        mock_api_client = mock.MagicMock()
+        mock_api_client.messages.stream.return_value = self._make_stream_ctx(
+            [start]
+        )
+        msg = models.Message(
+            id='msg-resp',
+            conversation_id='conv-123',
+            role='assistant',
+            content='',
+            created_at=datetime.datetime.now(datetime.UTC),
+            sequence=1,
+        )
+        with mock.patch(
+            'imbi.assistant.age_ops.add_message', return_value=msg
+        ) as add:
+            async for _ in endpoints._stream_response(
+                org_id='org-1',
+                api_client=mock_api_client,
+                trace_id='turn',
+                db=mock.AsyncMock(),
+                conversation_id='conv-123',
+                auth_ctx=_make_auth_context(),
+                api_messages=[{'role': 'user', 'content': 'Hi'}],
+                system='System prompt',
+                model='claude-sonnet-4-5',
+                max_tokens=4096,
+                is_first_exchange=False,
+                user_message_content='Hi',
+            ):
+                pass
+        self.assertEqual(
+            ['srv1'],
+            [b['id'] for b in add.call_args.kwargs['server_tool_blocks']],
         )
 
     async def test_stream_with_first_exchange_title(

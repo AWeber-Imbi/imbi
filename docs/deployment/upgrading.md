@@ -88,6 +88,10 @@ These releases need only the new image: 2.92.0, 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 3. Behavior change: a check with the verdict `pending` holds the promotions
    of its ticket, and Imbi fails it when it gets no result in time. This also
    applies to the `pending` checks that an agent harness already reports.
+4. Behavior change: the assistant loads the imbi-api tools with Claude's
+   tool search tool. An assistant model must be Claude 4.5 or later. Before
+   you deploy, change each assistant prompt, default model, or catalog
+   model that is older.
 
 ## 2.93.0
 

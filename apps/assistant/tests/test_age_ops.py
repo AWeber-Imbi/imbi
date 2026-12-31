@@ -275,7 +275,9 @@ class GetMessagesTestCase(
             self.assertEqual(len(msgs), 1)
             msg = msgs[0]
             self.assertIsInstance(msg.tool_use, list)
-            self.assertIsInstance(msg.server_tool_blocks, list)
+            self.assertEqual(
+                [{'type': 'server_tool_use'}], msg.server_tool_blocks
+            )
             self.assertIsInstance(msg.token_usage, dict)
 
 

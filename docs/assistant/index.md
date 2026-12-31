@@ -50,6 +50,9 @@ message does not send every tool definition to the model. Each model call
 also caches the request so far, so the next tool round reads it from the
 cache.
 
+The model of a conversation must be Claude 4.5 or later, because older
+models do not have the tool search tool.
+
 The system prompt tells the model the name and the permissions of the
 person, the names of the tools, and the URL patterns of the UI. The
 assistant reads the URL patterns from `llms.txt` of the UI at startup.

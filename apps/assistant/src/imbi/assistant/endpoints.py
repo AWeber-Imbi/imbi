@@ -366,10 +366,26 @@ def _prune_tool_search(
     The API rejects a reference to a tool that is not in ``tools``, so
     one renamed or removed operation would break a conversation for
     good. Without the search tool, its blocks are removed too.
+
+    A server tool call with no result stays only while its turn runs,
+    so that a paused turn can resume. After the next user message, the
+    API rejects it.
     """
     names = {tool['name'] for tool in tools or []}
+    answered: set[str] = set()
+    turn_start = 0
+    for index, message in enumerate(messages):
+        if isinstance(message['content'], str):
+            if message['role'] == 'user':
+                turn_start = index
+            continue
+        answered.update(
+            block['tool_use_id']
+            for block in message['content']
+            if block['type'] == 'tool_search_tool_result'
+        )
     pruned: list[dict[str, typing.Any]] = []
-    for message in messages:
+    for index, message in enumerate(messages):
         if isinstance(message['content'], str):
             pruned.append(message)
             continue
@@ -377,6 +393,12 @@ def _prune_tool_search(
         for block in message['content']:
             if block['type'] in _SERVER_TOOL_BLOCKS:
                 if mcp.TOOL_SEARCH_NAME not in names:
+                    continue
+                if (
+                    block['type'] == 'server_tool_use'
+                    and index < turn_start
+                    and block['id'] not in answered
+                ):
                     continue
                 result: typing.Any = block.get('content')
                 if 'tool_references' in (result or {}):
@@ -983,7 +1005,8 @@ async def _stream_response(
             f'\n\n[Stopped after {max_rounds} tool rounds. The work is '
             'not complete. Send "continue" to resume.]'
         )
-        state['text'] = notice
+        # The last round stored its blocks: do not store them again.
+        state.update(text=notice, server_blocks=[])
         accumulated_text += notice
         yield _sse_event('text', {'text': notice})
 
@@ -997,6 +1020,7 @@ async def _stream_response(
         conversation_id=conversation_id,
         role='assistant',
         content=state['text'],
+        server_tool_blocks=state['server_blocks'] or None,
         token_usage=(state['usage'] or None),
     )
 
