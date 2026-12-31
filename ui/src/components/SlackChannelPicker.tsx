@@ -74,7 +74,10 @@ export function SlackChannelsPicker({
     <ChipsPicker
       creatable
       id={id}
-      onChange={(next) => onChange(next.map(bare))}
+      // "ops" and "#ops" are one channel, so drop the second after cleanup.
+      onChange={(next) =>
+        onChange([...new Set(next.map((v) => idOf(bare(v))))])
+      }
       options={options}
       placeholder="Choose or type a channel…"
       value={value.map(idOf)}
