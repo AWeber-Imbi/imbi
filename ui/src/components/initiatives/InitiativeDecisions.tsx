@@ -7,6 +7,7 @@ import {
   useInfiniteQuery,
   useQuery,
 } from '@tanstack/react-query'
+import { flushSync } from 'react-dom'
 
 import {
   countInitiativeProposals,
@@ -73,7 +74,6 @@ export function InitiativeDecisions({
   const filterKey = JSON.stringify(filters)
   // The page of the table starts again when the filters change.
   const [paged, setPaged] = useState({ filterKey, page: 0 })
-  const page = paged.filterKey === filterKey ? paged.page : 0
   const list = useInfiniteQuery({
     getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor,
     initialPageParam: undefined as string | undefined,
@@ -94,6 +94,12 @@ export function InitiativeDecisions({
     queryKey: key('counts', filterKey),
   })
   const loaded = list.data?.pages.flatMap((p) => p.proposals) ?? []
+  // A refetch after a decision can remove the last page.
+  const filled = list.data?.pages.filter((p) => p.proposals.length).length ?? 0
+  const page =
+    paged.filterKey === filterKey
+      ? Math.max(0, Math.min(paged.page, filled - 1))
+      : 0
   const rows = list.data?.pages[page]?.proposals ?? []
   const inList = loaded.find((p) => p.id === open)
   // A deep link, or a decision that left the filter.
@@ -122,7 +128,7 @@ export function InitiativeDecisions({
     setPaged({ filterKey, page: page + 1 })
   }
 
-  const move = (e: KeyboardEvent) => {
+  const move = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     // A field or a menu keeps its arrows.
     if ((e.target as HTMLElement).closest('input, textarea, [role=menu]'))
@@ -131,8 +137,14 @@ export function InitiativeDecisions({
     const at = loaded.findIndex((p) => p.id === open)
     const to = at + (e.key === 'ArrowDown' ? 1 : -1)
     const next = loaded[at < 0 ? page * PAGE : to]
-    if (!next) return
-    setPaged({ filterKey, page: Math.floor(loaded.indexOf(next) / PAGE) })
+    // The rows of the old filter must not set the page of the new one.
+    if (!next || list.isPlaceholderData) return
+    const table = e.currentTarget
+    flushSync(() =>
+      setPaged({ filterKey, page: Math.floor(loaded.indexOf(next) / PAGE) }),
+    )
+    // Enter must open the selected proposal, also after a change of page.
+    table.querySelector<HTMLElement>(`[data-id="${next.id}"] a`)?.focus()
     select(next.id)
   }
 
@@ -299,6 +311,7 @@ function Row({
     <TableRow
       aria-selected={selected}
       className="cursor-pointer"
+      data-id={p.id}
       data-state={selected ? 'selected' : undefined}
       onClick={onSelect}
     >

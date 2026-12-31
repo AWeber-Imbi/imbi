@@ -175,6 +175,33 @@ describe('InitiativeDecisions', () => {
     expect(screen.getByRole('table')).toHaveTextContent('First +2 more')
   })
 
+  it('moves the focus with the arrows and survives a lost page', async () => {
+    const second = { ...proposal, id: 'p2', summary: 'Two' }
+    // A full first page, with p1 as its last row.
+    const first = Array.from({ length: 50 }, (_, i) =>
+      i < 49 ? { ...proposal, id: `q${i}` } : proposal,
+    )
+    vi.mocked(listInitiativeProposals)
+      .mockResolvedValueOnce({ nextCursor: 'c2', proposals: first })
+      .mockResolvedValueOnce({ proposals: [second] })
+      .mockResolvedValue({ proposals: first })
+    vi.mocked(rejectInitiativeProposal).mockResolvedValue(second)
+    vi.mocked(getInitiativeProposal).mockResolvedValue(second)
+    render(<InitiativeDecisions initiative={leads} open="p1" orgSlug="acme" />)
+    const older = await screen.findByRole('button', { name: 'Older' })
+    await waitFor(() => expect(older).toBeEnabled())
+    fireEvent.click(older)
+    expect(await screen.findByText('51 to 51 of 2')).toBeInTheDocument()
+    // `open` stays p1 here, so ArrowDown goes to p2 on the second page.
+    fireEvent.click(screen.getByRole('button', { name: 'Newer' }))
+    fireEvent.keyDown(screen.getByRole('table'), { key: 'ArrowDown' })
+    const row = screen.getByRole('table').querySelector('[data-id="p2"] a')
+    expect(row).toHaveFocus()
+    // The refetch after a decision returns one page only.
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject' }))
+    expect(await screen.findByText('1 to 50 of 2')).toBeInTheDocument()
+  })
+
   it('titles a proposal from its first action', () => {
     expect(proposalTitle(proposal)).toBe('First +2 more')
     expect(proposalTitle({ ...proposal, actions: [] })).toBe(
