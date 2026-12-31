@@ -28,6 +28,7 @@ export interface JsonSchema {
   'x-imbi-manual-trigger'?: string
   'x-imbi-plugin'?: string
   'x-imbi-shown-when'?: Record<string, string>
+  'x-imbi-slack-channel'?: boolean
   'x-imbi-source'?: string
 }
 export type OrgRun = Schemas['OrgRun']

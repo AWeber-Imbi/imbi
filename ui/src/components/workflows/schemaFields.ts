@@ -33,6 +33,7 @@ export type ParamField =
       step: string
     })
   | (FieldBase & { kind: 'multiline'; mono: boolean })
+  | (FieldBase & { kind: 'slackChannel'; multiple: boolean })
   | (FieldBase & {
       kind: 'source' | 'sourceList'
       plugin?: string
@@ -142,6 +143,10 @@ export function paramFields(
       required: required.has(name),
     }
     if (shownWhen) base.shownWhen = shownWhen
+    if (prop['x-imbi-slack-channel']) {
+      const multiple = prop.type === 'array'
+      return { ...base, kind: 'slackChannel', multiple }
+    }
     const source = prop['x-imbi-source']
     if (isFieldSource(source)) {
       const kind = prop.type === 'array' ? 'sourceList' : 'source'

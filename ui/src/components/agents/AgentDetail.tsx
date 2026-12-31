@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Bot } from 'lucide-react'
 
 import { listAgentMarketplaces } from '@/api/endpoints'
+import { SlackChannelName } from '@/components/SlackChannelPicker'
 import { TagChips } from '@/components/tags/TagChip'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -148,7 +149,17 @@ export function AgentDetail({
       ),
     },
     { mono: true, name: 'Model', value: model },
-    { name: 'Slack channel', value: agent.slack_channel || '—' },
+    {
+      name: 'Slack channel',
+      value: agent.slack_channel ? (
+        <SlackChannelName
+          orgSlug={agent.organization.slug}
+          value={agent.slack_channel}
+        />
+      ) : (
+        '—'
+      ),
+    },
     {
       mono: true,
       name: 'Monthly cost cap',

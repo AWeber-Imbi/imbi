@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Plus, Trash2, X } from 'lucide-react'
 
 import { getAgentPlatformConfig } from '@/api/endpoints'
+import { SlackChannelPicker } from '@/components/SlackChannelPicker'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { FormField } from '@/components/ui/form-field'
@@ -298,6 +299,7 @@ export function SettingsSection({
   isNew,
   locked,
   onChange,
+  orgSlug,
   teams,
 }: {
   agents: Agent[]
@@ -305,6 +307,7 @@ export function SettingsSection({
   isNew: boolean
   locked: boolean
   onChange: (patch: Partial<Draft>) => void
+  orgSlug: string
   teams: Team[]
 }) {
   return (
@@ -408,11 +411,11 @@ export function SettingsSection({
         htmlFor="swarm-slack-channel"
         label="Slack channel"
       >
-        <Input
+        <SlackChannelPicker
           disabled={!draft.slack_notify}
           id="swarm-slack-channel"
-          onChange={(e) => onChange({ slack_channel: e.target.value })}
-          placeholder="#channel"
+          onChange={(slack_channel) => onChange({ slack_channel })}
+          orgSlug={orgSlug}
           value={draft.slack_channel}
         />
       </FormField>

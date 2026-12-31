@@ -4,7 +4,12 @@ import { useQuery } from '@tanstack/react-query'
 import { Plus, X } from 'lucide-react'
 
 import { listOrganizationMembers, listTeams } from '@/api/endpoints'
+import {
+  SlackChannelPicker,
+  SlackChannelsPicker,
+} from '@/components/SlackChannelPicker'
 import { Checkbox } from '@/components/ui/checkbox'
+import { ChipsPicker } from '@/components/ui/chips-picker'
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -240,39 +245,15 @@ function ChoicesField({
       </>
     )
   }
-  const selected = Array.isArray(value) ? value.map(String) : []
-  const label = (v: string) => options.find((o) => o.value === v)?.label ?? v
   return (
     <div className="flex flex-col gap-1.5">
-      {selected.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {selected.map((v) => (
-            <span
-              className="bg-secondary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs"
-              key={v}
-            >
-              {label(v)}
-              <button
-                aria-label={`Remove ${label(v)}`}
-                className="text-secondary hover:text-primary"
-                onClick={() => onChange(selected.filter((s) => s !== v))}
-                type="button"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-      <Combobox
+      <ChipsPicker
         creatable
         id={id}
-        onChange={(v) => {
-          if (v && !selected.includes(v)) onChange([...selected, v])
-        }}
-        options={options.filter((o) => !selected.includes(o.value))}
+        onChange={onChange}
+        options={options}
         placeholder={placeholder}
-        value=""
+        value={Array.isArray(value) ? value.map(String) : []}
       />
       {error}
     </div>
@@ -515,6 +496,28 @@ function FieldControl({
           onChange={(v) => onChange(v || undefined)}
           optional={!field.required && field.default === undefined}
           options={field.options}
+          value={typeof value === 'string' ? value : ''}
+        />
+      )
+    case 'slackChannel':
+      return field.multiple ? (
+        <SlackChannelsPicker
+          id={id}
+          onChange={onChange}
+          orgSlug={orgSlug}
+          value={Array.isArray(value) ? value.map(String) : []}
+        />
+      ) : (
+        <SlackChannelPicker
+          extraOptions={references.flatMap((group) =>
+            group.references.map((r) => ({
+              label: `{{ ${r.path} }}`,
+              value: `{{ ${r.path} }}`,
+            })),
+          )}
+          id={id}
+          onChange={(v) => onChange(v || undefined)}
+          orgSlug={orgSlug}
           value={typeof value === 'string' ? value : ''}
         />
       )

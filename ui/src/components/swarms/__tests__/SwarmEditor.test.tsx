@@ -20,6 +20,7 @@ vi.mock('@/api/endpoints', () => ({
   getSwarmSchema: vi.fn(),
   getSwarmVersion: vi.fn(),
   listAgents: vi.fn(),
+  listSlackChannels: vi.fn().mockResolvedValue({ channels: [] }),
   listTeams: vi.fn(),
   renderSwarmToml: vi.fn(),
   saveSwarm: vi.fn(),
@@ -139,6 +140,14 @@ function renderAt(path: string) {
   )
 }
 
+async function typeChannel(trigger: HTMLElement, value: string) {
+  fireEvent.click(trigger)
+  fireEvent.change(screen.getByPlaceholderText('Search...'), {
+    target: { value },
+  })
+  fireEvent.click(await screen.findByText(`Use “${value}”`))
+}
+
 describe('SwarmEditor', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -200,9 +209,10 @@ describe('SwarmEditor', () => {
   it('saves the Slack notice settings', async () => {
     vi.mocked(endpoints.saveSwarm).mockResolvedValue(SWARM)
     renderAt('/agents/swarms/bump/edit')
-    fireEvent.change(await screen.findByLabelText('Slack channel'), {
-      target: { value: '#bump-runs' },
-    })
+    await typeChannel(
+      await screen.findByLabelText('Slack channel'),
+      '#bump-runs',
+    )
     fireEvent.click(screen.getByRole('switch'))
     expect(screen.getByLabelText('Slack channel')).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
@@ -211,7 +221,7 @@ describe('SwarmEditor', () => {
         'acme',
         'bump',
         expect.objectContaining({
-          slack_channel: '#bump-runs',
+          slack_channel: 'bump-runs',
           slack_notify: false,
         }),
       ),
@@ -335,11 +345,11 @@ describe('SwarmEditor', () => {
     const channel = await screen.findByLabelText('Slack channel')
     expect(channel).toBeEnabled()
     expect(screen.getByLabelText(/Name/)).toBeDisabled()
-    fireEvent.change(channel, { target: { value: '#runs' } })
+    await typeChannel(channel, '#runs')
     fireEvent.click(screen.getByRole('button', { name: 'Save Slack settings' }))
     await waitFor(() =>
       expect(endpoints.setSwarmSlack).toHaveBeenCalledWith('acme', 'bump', {
-        slack_channel: '#runs',
+        slack_channel: 'runs',
         slack_notify: true,
       }),
     )

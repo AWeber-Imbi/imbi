@@ -271,6 +271,7 @@ import type {
   WebhookCreate,
   WorkNext,
 } from '@/types'
+import type { components } from '@/types/api-generated'
 import type {
   AddReplyBody,
   Comment,
@@ -5769,6 +5770,13 @@ export const activateSwarm = (
     updated_at: updatedAt,
     version,
   })
+
+export const listSlackChannels = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<components['schemas']['Channels']>(
+    `/organizations/${encodeURIComponent(orgSlug)}/slack/channels`,
+    undefined,
+    signal,
+  )
 
 /** The JSON Schema of a definition (the engine models), for the editor. */
 export const getSwarmSchema = (orgSlug: string, signal?: AbortSignal) =>

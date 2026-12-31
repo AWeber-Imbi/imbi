@@ -22,6 +22,7 @@ EditorAuth = typing.Annotated[
             'team:update',
             'agent:create',
             'agent:write',
+            'initiative:process',
             'initiative:write',
             'swarm:write',
             'workflow:create',

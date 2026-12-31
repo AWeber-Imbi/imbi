@@ -459,6 +459,7 @@ function EditorForm({
             isNew={!swarm}
             locked={sourced}
             onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+            orgSlug={orgSlug}
             teams={teams}
           />
         )

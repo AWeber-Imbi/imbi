@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Bot } from 'lucide-react'
 
 import { listTeams } from '@/api/endpoints'
+import { SlackChannelPicker } from '@/components/SlackChannelPicker'
 import { TagPicker } from '@/components/tags/TagPicker'
 import { Combobox } from '@/components/ui/combobox'
 import { IconPicker } from '@/components/ui/icon-picker'
@@ -92,10 +93,10 @@ export function OverviewTab({
         htmlFor="agent-slack"
         label="Slack channel"
       >
-        <Input
+        <SlackChannelPicker
           id="agent-slack"
-          onChange={(e) => onChange({ slackChannel: e.target.value })}
-          placeholder="#cs-escalations"
+          onChange={(slackChannel) => onChange({ slackChannel })}
+          orgSlug={orgSlug}
           value={draft.slackChannel}
         />
       </Field>
