@@ -1,76 +1,59 @@
-import { useState } from 'react'
+import { type KeyboardEvent, useState } from 'react'
 
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import {
+  keepPreviousData,
   useInfiniteQuery,
-  useMutation,
-  useQueryClient,
+  useQuery,
 } from '@tanstack/react-query'
-import { toast } from 'sonner'
 
 import {
-  acceptInitiativeProposal,
+  countInitiativeProposals,
   listInitiativeProposals,
-  rejectInitiativeProposal,
 } from '@/api/endpoints'
-import { formatMoney } from '@/components/agents/agentDraft'
 import { ticketsPath } from '@/components/agents/agentsNav'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
-import { StatusBadge, type StatusKind } from '@/components/ui/status-badge'
+import { StatusBadge } from '@/components/ui/status-badge'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { useUrlPatch } from '@/hooks/useUrlPatch'
-import { extractApiErrorDetail } from '@/lib/apiError'
-import { plural } from '@/lib/plural'
 import { queryKeys } from '@/lib/queryKeys'
-import type { Initiative, InitiativeProposal, ProposalAction } from '@/types'
+import type { Initiative, InitiativeProposal, ProposalFilters } from '@/types'
 
-import { initiativePath, labelOf } from './initiativeData'
+import { DecisionFilters } from './DecisionFilters'
+import { DecisionPanel } from './DecisionPanel'
+import { initiativePath } from './initiativeData'
+import {
+  kindLabel,
+  type Outcome,
+  OUTCOME,
+  outcomeLabel,
+  proposalTitle,
+  ticketOf,
+  useProposal,
+} from './proposalParts'
 
-type Status = InitiativeProposal['status']
+const PAGE = 50
 
-const STATUSES: readonly Status[] = ['pending', 'applied', 'rejected']
-
-const PROPOSAL_KIND: Record<Status, StatusKind> = {
-  applied: 'success',
-  pending: 'pending',
-  rejected: 'neutral',
-}
-
-const ACTION_KIND: Record<ProposalAction['state'], StatusKind> = {
-  applied: 'success',
-  cleared: 'neutral',
-  failed: 'danger',
-  pending: 'pending',
-  recommended: 'info',
-  refused: 'danger',
-  rejected: 'neutral',
-}
-
-/** The fields of an action that a person reads before a decision (F5). */
-const FIELDS = [
-  ['title', 'Title'],
-  ['assignee', 'Assignee'],
-  ['projects', 'Projects'],
-  ['prerequisites', 'Prerequisites'],
-  ['after', 'After'],
-  ['level', 'Level'],
-  ['other', 'Other initiative'],
-  ['first', 'Goes first'],
-  ['need', 'Needed'],
-  ['effect', 'Effect on target dates'],
-  ['reason', 'Reason'],
-] as const
+/** The tabs that always show; the others only when they count one. */
+const MAIN: readonly Outcome[] = ['pending', 'applied', 'refused', 'rejected']
 
 /** The decision log of the PM agent, and the approval of each pending
- * proposal (ADR 0040). The filter is `?status=`; `open` is in the path. */
+ * proposal (ADR 0040). The filters are in the query of the URL; the open
+ * proposal is in the path. */
 export function InitiativeDecisions({
   initiative,
   open,
@@ -82,332 +65,270 @@ export function InitiativeDecisions({
   orgSlug: string
 }) {
   const [params, patch] = useUrlPatch()
-  const status = STATUSES.find((s) => s === params.get('status'))
-  const {
-    data,
-    error,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isFetchNextPageError,
-  } = useInfiniteQuery({
+  const navigate = useNavigate()
+  const search = params.toString() ? `?${params}` : ''
+  const filters = filtersOf(params)
+  const key = (...rest: string[]) =>
+    queryKeys.initiatives(orgSlug, initiative.key, 'proposals', ...rest)
+  const filterKey = JSON.stringify(filters)
+  // The page of the table starts again when the filters change.
+  const [paged, setPaged] = useState({ filterKey, page: 0 })
+  const page = paged.filterKey === filterKey ? paged.page : 0
+  const list = useInfiniteQuery({
     getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor,
     initialPageParam: undefined as string | undefined,
+    placeholderData: keepPreviousData,
     queryFn: ({ pageParam, signal }) =>
       listInitiativeProposals(
         orgSlug,
         initiative.key,
-        { cursor: pageParam, status },
+        { ...filters, cursor: pageParam, limit: PAGE },
         signal,
       ),
-    queryKey: queryKeys.initiatives(
-      orgSlug,
-      initiative.key,
-      'proposals',
-      status ?? 'all',
-    ),
+    queryKey: key('list', filterKey),
   })
-  // A failed next page keeps the loaded proposals.
-  if (error && !data)
-    return <ErrorBanner error={error} title="Failed to load the proposals" />
-  const proposals = data?.pages.flatMap((p) => p.proposals) ?? []
-  const search = params.toString() ? `?${params}` : ''
+  const counts = useQuery({
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) =>
+      countInitiativeProposals(orgSlug, initiative.key, filters, signal),
+    queryKey: key('counts', filterKey),
+  })
+  const loaded = list.data?.pages.flatMap((p) => p.proposals) ?? []
+  const rows = list.data?.pages[page]?.proposals ?? []
+  const inList = loaded.find((p) => p.id === open)
+  // A deep link, or a decision that left the filter.
+  const one = useProposal(
+    orgSlug,
+    initiative.key,
+    open ?? '',
+    !!open && !!list.data && !inList,
+  )
+  const shown = inList ?? (open ? one.data : undefined)
+  const pathOf = (id?: string) =>
+    initiativePath(initiative.key, 'decisions', ...(id ? [id] : [])) + search
+  const select = (id?: string) => navigate(pathOf(id), { replace: true })
+
+  const outcomes = counts.data?.outcomes ?? {}
+  const total = Object.values(outcomes).reduce((a, b) => a + b, 0)
+  const active = filters.outcome?.[0]
+  const hits = active ? (outcomes[active] ?? 0) : total
+  const last = page * PAGE + rows.length
+
+  const older = async () => {
+    if (!list.data?.pages[page + 1]) {
+      const next = await list.fetchNextPage()
+      if (!next.data?.pages[page + 1]) return
+    }
+    setPaged({ filterKey, page: page + 1 })
+  }
+
+  const move = (e: KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    // A field or a menu keeps its arrows.
+    if ((e.target as HTMLElement).closest('input, textarea, [role=menu]'))
+      return
+    e.preventDefault()
+    const at = loaded.findIndex((p) => p.id === open)
+    const to = at + (e.key === 'ArrowDown' ? 1 : -1)
+    const next = loaded[at < 0 ? page * PAGE : to]
+    if (!next) return
+    setPaged({ filterKey, page: Math.floor(loaded.indexOf(next) / PAGE) })
+    select(next.id)
+  }
+
+  if (list.error && !list.data)
+    return (
+      <ErrorBanner error={list.error} title="Failed to load the proposals" />
+    )
+  const filtered = [...params.keys()].length > 0
   return (
-    <div className="flex max-w-4xl flex-col gap-3">
-      <SegmentedControl
-        ariaLabel="Status"
-        className="self-start"
-        onValueChange={(v) => patch({ status: v === 'all' ? null : v })}
-        value={status ?? 'all'}
-      >
-        {['all', ...STATUSES].map((f) => (
-          <SegmentedControlItem key={f} value={f}>
-            {labelOf(f)}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
-      {data && !proposals.length && (
-        <p className="text-tertiary text-sm">No proposals.</p>
+    <div className="flex flex-col gap-4">
+      <DecisionFilters counts={counts.data} onPatch={patch} params={params} />
+      {(list.error || counts.error || one.error) && (
+        <ErrorBanner
+          error={list.error ?? counts.error ?? one.error}
+          title="Failed to load the proposals"
+        />
       )}
-      {/* ponytail: an open proposal shows only when it is on a loaded page;
-          a GET of one proposal is the upgrade. */}
-      {proposals.map((p) => {
-        const isOpen = p.id === open
-        const to = initiativePath(
-          initiative.key,
-          'decisions',
-          ...(isOpen ? [] : [p.id]),
-        )
-        return (
-          <Card className="flex flex-col gap-3 p-4" key={p.id}>
-            <Link
-              aria-expanded={isOpen}
-              className="flex items-start justify-between gap-3"
-              to={to + search}
-            >
-              <span className="text-primary text-sm font-medium">
-                {p.summary}
-              </span>
-              <StatusBadge status={PROPOSAL_KIND[p.status]}>
-                {labelOf(p.status)}
-              </StatusBadge>
-            </Link>
-            <ProposalBody
-              initiative={initiative}
-              open={isOpen}
-              orgSlug={orgSlug}
-              proposal={p}
-            />
-          </Card>
-        )
-      })}
-      {hasNextPage && (
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <SegmentedControl
+          ariaLabel="Outcome"
+          onValueChange={(v) =>
+            patch({ outcome: v === 'all' ? null : v, status: null })
+          }
+          value={active ?? 'all'}
+        >
+          <SegmentedControlItem value="all">All {total}</SegmentedControlItem>
+          {(Object.keys(OUTCOME) as Outcome[])
+            .filter((o) => MAIN.includes(o) || outcomes[o] || o === active)
+            .map((o) => (
+              <SegmentedControlItem key={o} value={o}>
+                {outcomeLabel(o, counts.data?.may_decide ?? false)}{' '}
+                {outcomes[o] ?? 0}
+              </SegmentedControlItem>
+            ))}
+        </SegmentedControl>
+        {filtered && (
           <Button
-            disabled={isFetchingNextPage}
-            onClick={() => void fetchNextPage()}
+            onClick={() =>
+              patch(
+                Object.fromEntries([...params.keys()].map((k) => [k, null])),
+              )
+            }
+            size="sm"
+            variant="ghost"
+          >
+            Clear filters
+          </Button>
+        )}
+        <div className="text-secondary ml-auto flex items-center gap-2 text-sm tabular-nums">
+          <span aria-live="polite">
+            {rows.length
+              ? `${page * PAGE + 1} to ${last} of ${hits}`
+              : '0 decisions'}
+          </span>
+          <Button
+            disabled={!page}
+            onClick={() => setPaged({ filterKey, page: page - 1 })}
             size="sm"
             variant="outline"
           >
-            {isFetchingNextPage ? 'Loading…' : 'Load more'}
+            Newer
           </Button>
-          {isFetchNextPageError && (
-            <span className="text-danger text-xs" role="alert">
-              {extractApiErrorDetail(error)}
-            </span>
+          <Button
+            disabled={
+              list.isFetchingNextPage ||
+              (!list.data?.pages[page + 1] && !list.hasNextPage)
+            }
+            onClick={() => void older()}
+            size="sm"
+            variant="outline"
+          >
+            Older
+          </Button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-stretch gap-4" onKeyDown={move}>
+        <div className="border-tertiary h-[35rem] min-w-0 flex-[999_1_35rem] overflow-auto rounded-lg border">
+          <Table className="min-w-[48rem] table-fixed">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[13%]">Outcome</TableHead>
+                <TableHead className="w-[37%]">Decision</TableHead>
+                <TableHead className="w-[17%]">Action</TableHead>
+                <TableHead className="w-[12%]">Ticket</TableHead>
+                <TableHead className="w-[11%]">By</TableHead>
+                <TableHead className="w-[10%]">Proposed</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((p) => (
+                <Row
+                  key={p.id}
+                  onSelect={() => select(p.id)}
+                  orgSlug={orgSlug}
+                  proposal={p}
+                  selected={p.id === open}
+                  to={pathOf(p.id)}
+                />
+              ))}
+            </TableBody>
+          </Table>
+          {list.data && !rows.length && (
+            <p className="text-tertiary p-8 text-center text-sm">
+              {filtered ? 'No decisions match these filters.' : 'No proposals.'}
+            </p>
           )}
         </div>
-      )}
+        {shown && (
+          <DecisionPanel
+            initiative={initiative}
+            onClose={() => select()}
+            orgSlug={orgSlug}
+            proposal={shown}
+          />
+        )}
+      </div>
     </div>
   )
 }
 
-/** The decision of a proposal and, when `open`, its actions. */
-export function ProposalBody({
-  initiative,
-  open,
-  orgSlug,
-  proposal: p,
-}: {
-  initiative: Initiative
-  open: boolean
-  orgSlug: string
-  proposal: InitiativeProposal
-}) {
-  return (
-    <>
-      <Decision proposal={p} />
-      {open &&
-        (p.may_decide ? (
-          <Approval initiative={initiative} orgSlug={orgSlug} proposal={p} />
-        ) : (
-          <Actions orgSlug={orgSlug} proposal={p} />
-        ))}
-    </>
-  )
+/** The filters of the URL, as the API takes them. */
+function filtersOf(params: URLSearchParams): ProposalFilters {
+  // `?status=` is the filter of an old link.
+  const status = params.get('status')
+  const outcome =
+    params.get('outcome') ??
+    (status === 'pending' || status === 'rejected' ? status : null)
+  const actions = params.getAll('action')
+  return {
+    action: actions.length ? (actions as ProposalFilters['action']) : undefined,
+    decided_by: params.get('by') ?? undefined,
+    outcome: outcome && outcome in OUTCOME ? [outcome as Outcome] : undefined,
+    q: params.get('q') ?? undefined,
+    since: params.get('from') ?? undefined,
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    until: params.get('to') ?? undefined,
+  }
 }
 
-function ActionBody({
-  action: { action: sent, changes, reason, state, ticket: made },
+function Row({
+  onSelect,
   orgSlug,
+  proposal: p,
+  selected,
+  to,
 }: {
-  action: ProposalAction
+  onSelect: () => void
   orgSlug: string
+  proposal: InitiativeProposal
+  selected: boolean
+  to: string
 }) {
-  // A pending change names its ticket only in what the PM agent sent.
-  const ticket = made || text(sent.ticket)
-  const kind = text(sent.action)
-  const spec = [
-    text(sent.document),
-    sent.version ? `v${text(sent.version)}` : '',
-    text(sent.part),
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const action = p.actions[0]
+  const ticket = ticketOf(action)
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-primary font-medium">
-          {/* A malformed action is refused, and can have no kind. */}
-          {kind ? labelOf(kind) : 'Unknown action'}
-        </span>
-        <StatusBadge status={ACTION_KIND[state]}>
-          {state === 'recommended' ? 'Recommendation' : labelOf(state)}
+    <TableRow
+      aria-selected={selected}
+      className="cursor-pointer"
+      data-state={selected ? 'selected' : undefined}
+      onClick={onSelect}
+    >
+      <TableCell className="px-3 py-2">
+        <StatusBadge status={OUTCOME[p.outcome].kind}>
+          {outcomeLabel(p.outcome, p.may_decide)}
         </StatusBadge>
+      </TableCell>
+      <TableCell className="truncate px-3 py-2 font-medium">
+        <Link
+          onClick={(e) => e.stopPropagation()}
+          replace
+          title={proposalTitle(p)}
+          to={to}
+        >
+          {proposalTitle(p)}
+        </Link>
+      </TableCell>
+      <TableCell className="text-secondary truncate px-3 py-2">
+        {kindLabel(action)}
+      </TableCell>
+      <TableCell className="truncate px-3 py-2">
         {ticket && (
           <Link
             className="text-action font-mono text-xs hover:underline"
+            onClick={(e) => e.stopPropagation()}
             to={ticketsPath(orgSlug, ticket)}
           >
             {ticket}
           </Link>
         )}
-      </div>
-      <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[13px]">
-        {FIELDS.filter(([f]) => text(sent[f])).map(([f, label]) => (
-          <Field key={f} label={label} value={text(sent[f])} />
-        ))}
-        {spec && <Field label="Basis" value={spec} />}
-        {Object.entries(changes ?? {}).map(([f, c]) => {
-          const { from, to } = (c ?? {}) as { from?: unknown; to?: unknown }
-          return (
-            <Field
-              key={f}
-              label={labelOf(f)}
-              value={`${text(from) || '—'} → ${text(to) || '—'}`}
-            />
-          )
-        })}
-      </dl>
-      {text(sent.description) && (
-        <p className="text-secondary text-[13px] whitespace-pre-wrap">
-          {text(sent.description)}
-        </p>
-      )}
-      {reason && <p className="text-danger text-[13px]">{reason}</p>}
-    </div>
+      </TableCell>
+      <TableCell className="text-secondary truncate px-3 py-2">
+        {p.decided_by ?? (p.automatic ? 'Auto' : '')}
+      </TableCell>
+      <TableCell className="text-secondary px-3 py-2">
+        <RelativeTime value={p.created_at} />
+      </TableCell>
+    </TableRow>
   )
-}
-
-function Actions({
-  cleared,
-  onClear,
-  orgSlug,
-  proposal,
-}: {
-  cleared?: number[]
-  onClear?: (at: number, on: boolean) => void
-  orgSlug: string
-  proposal: InitiativeProposal
-}) {
-  return (
-    <ol className="divide-tertiary border-tertiary flex flex-col divide-y border-t">
-      {proposal.actions.map((a, at) => (
-        <li className="flex gap-3 py-3" key={at}>
-          {onClear && a.state === 'pending' && (
-            <Checkbox
-              aria-label={`Clear action ${at + 1}`}
-              checked={cleared?.includes(at)}
-              className="mt-0.5"
-              onCheckedChange={(v) => onClear(at, v === true)}
-            />
-          )}
-          <ActionBody action={a} orgSlug={orgSlug} />
-        </li>
-      ))}
-    </ol>
-  )
-}
-
-/** Each pending action with a box to clear it, and Accept and Reject. */
-function Approval({
-  initiative,
-  orgSlug,
-  proposal,
-}: {
-  initiative: Initiative
-  orgSlug: string
-  proposal: InitiativeProposal
-}) {
-  const [cleared, setCleared] = useState<number[]>([])
-  const queryClient = useQueryClient()
-  const decide = useMutation({
-    mutationFn: (accept: boolean) =>
-      accept
-        ? acceptInitiativeProposal(
-            orgSlug,
-            initiative.key,
-            proposal.id,
-            cleared,
-          )
-        : rejectInitiativeProposal(orgSlug, initiative.key, proposal.id),
-    onError: (error) => toast.error(extractApiErrorDetail(error)),
-    // A reject changes only the log; an accept also makes tickets.
-    onSettled: (_, __, accept) =>
-      Promise.all(
-        [
-          queryKeys.initiatives(orgSlug, initiative.key, 'proposals'),
-          // The PM tab has its own list of the proposals.
-          queryKeys.initiatives(orgSlug, initiative.key, 'pm-proposals'),
-          ...(accept
-            ? [
-                queryKeys.initiatives(orgSlug, initiative.key),
-                queryKeys.tickets(orgSlug),
-                // A change or a close of a ticket.
-                queryKeys.ticket(orgSlug),
-              ]
-            : []),
-        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      ),
-  })
-  return (
-    <>
-      <Actions
-        cleared={cleared}
-        onClear={(at, on) =>
-          setCleared(on ? [...cleared, at] : cleared.filter((i) => i !== at))
-        }
-        orgSlug={orgSlug}
-        proposal={proposal}
-      />
-      <div className="flex justify-end gap-2">
-        <Button
-          disabled={decide.isPending}
-          onClick={() => decide.mutate(false)}
-          size="sm"
-          variant="outline"
-        >
-          Reject
-        </Button>
-        <Button
-          disabled={decide.isPending}
-          onClick={() => decide.mutate(true)}
-          size="sm"
-        >
-          {cleared.length ? 'Accept the others' : 'Accept'}
-        </Button>
-      </div>
-    </>
-  )
-}
-
-/** Who decided the proposal, and when. */
-function Decision({ proposal: p }: { proposal: InitiativeProposal }) {
-  return (
-    <div className="text-tertiary flex flex-wrap gap-x-3 text-xs">
-      <span>
-        Proposed <RelativeTime value={p.created_at} />
-      </span>
-      <span>
-        {plural(p.actions.length, { one: '# action', other: '# actions' })}
-      </span>
-      {p.cost_usd != null && <span>{formatMoney(p.cost_usd)}</span>}
-      {p.status === 'pending' ? (
-        <span>Waits for a decision</span>
-      ) : p.decided_by ? (
-        <span>
-          {labelOf(p.status)} by {p.decided_by}{' '}
-          {p.decided_at && <RelativeTime value={p.decided_at} />}
-        </span>
-      ) : (
-        <span>Applied at once</span>
-      )}
-    </div>
-  )
-}
-
-function Field({ label, value }: { label: string; value: string }) {
-  return (
-    <>
-      <dt className="text-tertiary">{label}</dt>
-      <dd className="text-primary min-w-0 wrap-break-word">{value}</dd>
-    </>
-  )
-}
-
-function text(v: unknown): string {
-  if (v == null || v === '') return ''
-  if (typeof v === 'string') return v
-  if (Array.isArray(v)) return v.map(text).join(', ')
-  return JSON.stringify(v)
 }

@@ -11,6 +11,7 @@ Every route needs the caller to be a member of the organization
 """
 
 import asyncio
+import contextlib
 import datetime
 import decimal
 import typing
@@ -44,6 +45,7 @@ from imbi.api.endpoints._helpers import (
 )
 from imbi.api.endpoints._pagination import (
     build_link_header,
+    decode_cursor,
     decode_uuid_cursor,
     encode_cursor,
 )
@@ -1990,6 +1992,18 @@ class ProposalAction(pydantic.BaseModel):
     )
 
 
+ProposalOutcome = typing.Literal[
+    'pending',
+    'applying',
+    'applied',
+    'partly_applied',
+    'refused',
+    'failed',
+    'rejected',
+    'recommended',
+]
+
+
 class InitiativeProposal(pydantic.BaseModel):
     """A proposal of the PM agent, and its decision (ADR 0040)."""
 
@@ -1998,6 +2012,10 @@ class InitiativeProposal(pydantic.BaseModel):
     actions: list[ProposalAction]
     cost_usd: decimal.Decimal | None
     status: typing.Literal['pending', 'applied', 'rejected']
+    outcome: ProposalOutcome = pydantic.Field(
+        description='What came of it, from the states of its actions. '
+        '``applying``: an action still waits to apply.'
+    )
     proposed_by: str = pydantic.Field(
         description='The service account of imbi-pm.'
     )
@@ -2006,11 +2024,39 @@ class InitiativeProposal(pydantic.BaseModel):
         'Imbi applied it at once, because the initiative has auto-approve '
         'on or no approver.'
     )
+    automatic: bool = pydantic.Field(
+        description='Imbi applied it with nobody deciding.'
+    )
     created_at: datetime.datetime
     decided_at: datetime.datetime | None
     may_decide: bool = pydantic.Field(
         default=False,
         description='Whether the caller can accept or reject it now.',
+    )
+
+
+class ProposalDayCount(pydantic.BaseModel):
+    day: datetime.date
+    outcome: ProposalOutcome
+    count: int
+
+
+class ProposalCounts(pydantic.BaseModel):
+    outcomes: dict[ProposalOutcome, int] = pydantic.Field(
+        description='The counts for all the filters but ``outcome``.'
+    )
+    days: list[ProposalDayCount] = pydantic.Field(
+        description='The counts per day for all the filters but ``since`` '
+        'and ``until``.'
+    )
+    pending: int = pydantic.Field(
+        description='All the pending proposals, with no filter.'
+    )
+    deciders: list[str] = pydantic.Field(
+        description='The people who decided a proposal, with no filter.'
+    )
+    may_decide: bool = pydantic.Field(
+        description='Whether the caller can decide a pending proposal.'
     )
 
 
@@ -2108,6 +2154,75 @@ async def run_pm_agent(
     return PMMessage.model_validate(run)
 
 
+def _proposal_filters(
+    status: typing.Literal['pending', 'applied', 'rejected'] | None = None,
+    outcome: typing.Annotated[
+        list[ProposalOutcome] | None, fastapi.Query()
+    ] = None,
+    action: typing.Annotated[
+        list[pm_proposals.Kind] | None, fastapi.Query()
+    ] = None,
+    decided_by: typing.Annotated[
+        str | None,
+        fastapi.Query(
+            max_length=320,
+            description='An email, or ``auto`` for the proposals that '
+            'Imbi applied with nobody deciding.',
+        ),
+    ] = None,
+    since: datetime.date | None = None,
+    until: datetime.date | None = None,
+    tz: typing.Annotated[
+        str, fastapi.Query(description='The time zone of the days.')
+    ] = 'UTC',
+    q: typing.Annotated[str, fastapi.Query(max_length=200)] = '',
+) -> pm_proposals.Filters:
+    try:
+        zoneinfo.ZoneInfo(tz)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError) as e:
+        raise fastapi.HTTPException(
+            status_code=400, detail='Unknown time zone'
+        ) from e
+    return pm_proposals.Filters(
+        status=status,
+        outcomes=tuple(outcome or ()),
+        actions=tuple(action or ()),
+        decided_by=decided_by,
+        since=since,
+        until=until,
+        tz=tz,
+        q=q.replace('\0', '').strip(),
+    )
+
+
+ProposalFilters = typing.Annotated[
+    pm_proposals.Filters, fastapi.Depends(_proposal_filters)
+]
+
+
+def _proposal(
+    auth: permissions.AuthContext, initiative: Row, found: Row
+) -> InitiativeProposal:
+    may = found['status'] == 'pending' and not _refused_decider(
+        auth, initiative
+    )
+    return InitiativeProposal.model_validate(found | {'may_decide': may})
+
+
+def _proposal_cursor(
+    cursor: str | None,
+) -> tuple[bool, datetime.datetime, uuid.UUID] | None:
+    """The place of the last proposal of a page: whether it was
+    pending, when it was made, and its id."""
+    if cursor is None:
+        return None
+    if decoded := decode_cursor(cursor):
+        pending, _, value = decoded[1].partition(':')
+        with contextlib.suppress(ValueError):
+            return pending == '1', decoded[0], uuid.UUID(value)
+    raise fastapi.HTTPException(status_code=400, detail='Invalid cursor')
+
+
 @initiatives_router.get('/{key}/proposals')
 async def list_initiative_proposals(
     org_id: OrgId,
@@ -2116,38 +2231,93 @@ async def list_initiative_proposals(
     response: fastapi.Response,
     db: graph.Pool,
     auth: ReadAuth,
+    filters: ProposalFilters,
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
-    status: typing.Literal['pending', 'applied', 'rejected'] | None = None,
 ) -> list[InitiativeProposal]:
-    """Return the proposals of the PM agent for the initiative, newest
-    first: its decision log. ``status`` keeps the proposals with that
-    status. ``may_decide`` says whether the caller can decide a pending
+    """Return the proposals of the PM agent for the initiative: its
+    decision log, the pending ones first and then newest first.
+    ``outcome`` and ``action`` can repeat. ``q`` searches the summary,
+    and the title, projects, ticket, reason and refusal of each action.
+    ``may_decide`` says whether the caller can decide a pending
     proposal. The ``Link`` header has the next page.
 
     Raises:
-        400: The cursor is not valid.
+        400: The cursor or the time zone is not valid.
         404: No such initiative.
 
     """
     row = await _initiative(db, org_id, key)
     found = await pm_proposals.list_for(
-        db, org_id, row['id'], limit + 1, decode_uuid_cursor(cursor), status
+        db, org_id, row['id'], limit + 1, _proposal_cursor(cursor), filters
     )
     page = found[:limit]
-    following = (
-        encode_cursor(page[-1]['created_at'], str(page[-1]['id']))
-        if len(found) > limit
-        else None
-    )
-    response.headers['Link'] = build_link_header(request, following)
-    may = _refused_decider(auth, row) is None
-    return [
-        InitiativeProposal.model_validate(
-            p | {'may_decide': may and p['status'] == 'pending'}
+    following = None
+    if len(found) > limit:
+        last = page[-1]
+        following = encode_cursor(
+            last['created_at'],
+            f'{int(last["status"] == "pending")}:{last["id"]}',
         )
-        for p in page
-    ]
+    response.headers['Link'] = build_link_header(request, following)
+    return [_proposal(auth, row, p) for p in page]
+
+
+# Before the route of one proposal, which would take ``counts`` as an id.
+@initiatives_router.get('/{key}/proposals/counts')
+async def count_initiative_proposals(
+    org_id: OrgId,
+    key: str,
+    db: graph.Pool,
+    auth: ReadAuth,
+    filters: ProposalFilters,
+) -> ProposalCounts:
+    """Count the proposals of the initiative by outcome and by day,
+    for the filters of the list. A day starts at midnight in ``tz``.
+
+    Raises:
+        400: The time zone is not valid.
+        404: No such initiative.
+
+    """
+    row = await _initiative(db, org_id, key)
+    found = await pm_proposals.counts(db, org_id, row['id'], filters)
+    return ProposalCounts.model_validate(
+        found | {'may_decide': not _refused_decider(auth, row)}
+    )
+
+
+async def _read_proposal(
+    db: graph.Graph,
+    org_id: str,
+    auth: permissions.AuthContext,
+    initiative: Row,
+    proposal_id: uuid.UUID,
+) -> InitiativeProposal:
+    found = await pm_proposals.get(db, org_id, initiative['id'], proposal_id)
+    if found is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail='Proposal not found'
+        )
+    return _proposal(auth, initiative, found)
+
+
+@initiatives_router.get('/{key}/proposals/{proposal_id}')
+async def get_initiative_proposal(
+    org_id: OrgId,
+    key: str,
+    proposal_id: uuid.UUID,
+    db: graph.Pool,
+    auth: ReadAuth,
+) -> InitiativeProposal:
+    """Return one proposal of the PM agent.
+
+    Raises:
+        404: No such initiative or proposal.
+
+    """
+    row = await _initiative(db, org_id, key)
+    return await _read_proposal(db, org_id, auth, row, proposal_id)
 
 
 def _refused_decider(auth: permissions.AuthContext, row: Row) -> str | None:
@@ -2188,7 +2358,8 @@ async def _decide(
     *,
     accept: bool,
     cleared: frozenset[int] = frozenset(),
-) -> Row:
+) -> tuple[Row, Row]:
+    """Return the initiative and the decided proposal."""
     row = await _initiative(db, org_id, key)
     by = _may_decide(auth, row)
     try:
@@ -2209,7 +2380,7 @@ async def _decide(
         raise fastapi.HTTPException(
             status_code=404, detail='Proposal not found'
         )
-    return found
+    return row, found
 
 
 @initiatives_router.post('/{key}/proposals/{proposal_id}/accept')
@@ -2234,7 +2405,7 @@ async def accept_initiative_proposal(
         409: The proposal was decided already.
 
     """
-    found = await _decide(
+    row, found = await _decide(
         org_id,
         key,
         proposal_id,
@@ -2243,9 +2414,8 @@ async def accept_initiative_proposal(
         accept=True,
         cleared=frozenset(data.cleared),
     )
-    return InitiativeProposal.model_validate(
-        await pm_proposals.apply(db, store, org_slug, org_id, found)
-    )
+    await pm_proposals.apply(db, store, org_slug, org_id, found)
+    return await _read_proposal(db, org_id, auth, row, proposal_id)
 
 
 @initiatives_router.post('/{key}/proposals/{proposal_id}/reject')
@@ -2265,6 +2435,5 @@ async def reject_initiative_proposal(
         409: The proposal was decided already.
 
     """
-    return InitiativeProposal.model_validate(
-        await _decide(org_id, key, proposal_id, db, auth, accept=False)
-    )
+    row, _ = await _decide(org_id, key, proposal_id, db, auth, accept=False)
+    return await _read_proposal(db, org_id, auth, row, proposal_id)

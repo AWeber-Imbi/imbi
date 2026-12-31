@@ -215,6 +215,8 @@ import type {
   PromptRunResponse,
   PromptVersion,
   PromptVersionCreate,
+  ProposalCounts,
+  ProposalFilters,
   PullRequestListResponse,
   RecentCommit,
   Release,
@@ -4786,7 +4788,7 @@ export const getInitiativeNumbers = (
 export const listInitiativeProposals = async (
   orgSlug: string,
   key: string,
-  params: { cursor?: string; status?: InitiativeProposal['status'] },
+  params: ProposalFilters & { cursor?: string; limit?: number },
   signal?: AbortSignal,
 ): Promise<{ nextCursor?: string; proposals: InitiativeProposal[] }> => {
   const { data, headers } = await apiClient.getWithHeaders<
@@ -4794,6 +4796,30 @@ export const listInitiativeProposals = async (
   >(`${initiativePath(orgSlug, key)}/proposals`, { ...params }, signal)
   return { nextCursor: parseNextCursor(headers), proposals: data }
 }
+
+export const countInitiativeProposals = (
+  orgSlug: string,
+  key: string,
+  params: ProposalFilters,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<ProposalCounts>(
+    `${initiativePath(orgSlug, key)}/proposals/counts`,
+    { ...params },
+    signal,
+  )
+
+export const getInitiativeProposal = (
+  orgSlug: string,
+  key: string,
+  id: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<InitiativeProposal>(
+    `${initiativePath(orgSlug, key)}/proposals/${encodeURIComponent(id)}`,
+    undefined,
+    signal,
+  )
 
 /** Accept a proposal; Imbi applies each action not in `cleared`. */
 export const acceptInitiativeProposal = (

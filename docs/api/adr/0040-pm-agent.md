@@ -43,6 +43,13 @@ The PM agent has no tools that write. It returns a **proposal**: a list of
 actions, each with a reason. Imbi checks each action against the limits,
 then applies it or refuses it, and records the result.
 
+The record has a `status` (`pending`, `applied`, or `rejected`), which says
+if a decision is still needed. `applied` does not say that something
+changed. So Imbi also derives an **outcome** from the states of the actions:
+`pending`, `applying`, `applied`, `partly_applied`, `refused`, `failed`,
+`rejected`, or `recommended`. The Decisions tab shows and filters by the
+outcome. Imbi does not store it.
+
 Who approves a proposal is a setting of the initiative, with the same
 values as a stage in ADR 0039: nobody, an agent, a role, or an agent that
 can pass the decision to a role. With nobody, a stage has no gate, and Imbi

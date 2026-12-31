@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
+import { X } from 'lucide-react'
 
 import { listInitiativeProposals, runPMAgent } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
@@ -9,12 +10,13 @@ import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Textarea } from '@/components/ui/textarea'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useUrlPatch } from '@/hooks/useUrlPatch'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Initiative, InitiativeProposal, PMMessage } from '@/types'
 
 import { useInitiativeMutation } from './initiativeData'
-import { ProposalBody } from './InitiativeDecisions'
 import { isWaiting, pollInterval, usePMRuns } from './pmRuns'
+import { ProposalBody, proposalTitle, useProposal } from './proposalParts'
 
 type Item =
   | { at: string; message: PMMessage }
@@ -68,7 +70,6 @@ export function InitiativePM({
               </span>
               <ProposalBody
                 initiative={initiative}
-                open
                 orgSlug={orgSlug}
                 proposal={item.proposal}
               />
@@ -96,7 +97,22 @@ function Composer({
   const canRun = useHasPermission('initiative:write', orgSlug)
   const canDirect = useHasPermission('initiative:process', orgSlug)
   const [draft, setDraft] = useState('')
-  const message = draft.trim()
+  // The decision that "Discuss with PM" attached to the draft.
+  const [params, patch] = useUrlPatch()
+  const about = params.get('about')
+  const attached = useProposal(
+    orgSlug,
+    initiative.key,
+    about ?? '',
+    !!about && canDirect,
+  ).data
+  // shortcut: the decision is text in the message; send its id when a run
+  // takes one (the shared conversation).
+  const typed = draft.trim()
+  const prefix = attached
+    ? `About the decision "${proposalTitle(attached).slice(0, 200)}" (${attached.id}):\n`
+    : ''
+  const message = typed ? prefix + typed : ''
   const run = useInitiativeMutation(orgSlug, () =>
     runPMAgent(orgSlug, initiative.key, message),
   )
@@ -108,15 +124,29 @@ function Composer({
         e.preventDefault()
         // Keep the text that the person typed while the request ran.
         run.mutate(undefined, {
-          onSuccess: () =>
-            setDraft((now) => (now.trim() === message ? '' : now)),
+          onSuccess: () => {
+            setDraft((now) => (now.trim() === typed ? '' : now))
+            if (typed) patch({ about: null })
+          },
         })
       }}
     >
+      {attached && (
+        <div className="border-tertiary text-secondary flex items-center gap-2 self-start rounded-md border px-2 py-1 text-xs">
+          <span>About: {proposalTitle(attached)}</span>
+          <button
+            aria-label="Remove the decision"
+            onClick={() => patch({ about: null })}
+            type="button"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
       {canDirect && (
         <Textarea
           aria-label="Message to the PM agent"
-          maxLength={4000}
+          maxLength={4000 - prefix.length}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Direction for this run (optional)"
           value={draft}

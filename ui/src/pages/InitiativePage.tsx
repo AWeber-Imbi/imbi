@@ -1,5 +1,8 @@
 import { Navigate, useParams } from 'react-router-dom'
 
+import { useQuery } from '@tanstack/react-query'
+
+import { countInitiativeProposals } from '@/api/endpoints'
 import { TicketBoard } from '@/components/agents/TicketBoard'
 import {
   initiativePath,
@@ -20,6 +23,7 @@ import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { PageTabs, ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { queryKeys } from '@/lib/queryKeys'
 
 const TABS = [
   ['overview', 'Overview'],
@@ -54,6 +58,19 @@ export function InitiativePage() {
     key,
     tab === 'pm' && 30_000,
   )
+  // The count of the pending decisions on their tab.
+  const pending = useQuery({
+    enabled: !!orgSlug && !!key,
+    queryFn: ({ signal }) =>
+      countInitiativeProposals(orgSlug, key.toUpperCase(), {}, signal),
+    queryKey: queryKeys.initiatives(
+      orgSlug,
+      key.toUpperCase(),
+      'proposals',
+      'pending',
+    ),
+    refetchInterval: 60_000,
+  }).data?.pending
   if (!TABS.some(([id]) => id === tab))
     return <Navigate replace to={initiativePath(key)} />
   // A failed refresh keeps the page, with the edits in its form.
@@ -88,7 +105,9 @@ export function InitiativePage() {
               label:
                 id === 'tickets'
                   ? `${label} ${initiative.open_tickets}`
-                  : label,
+                  : id === 'decisions' && pending
+                    ? `${label} ${pending}`
+                    : label,
               path: initiativePath(
                 initiative.key,
                 ...(id === 'overview' ? [] : [id]),
