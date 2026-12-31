@@ -2758,6 +2758,7 @@ async def create_harness_child_task(
         new_task.type,
         new_task.priority,
         new_task.labels,
+        custom_fields.initiative_key(parent),
         parent['custom_fields'] or {},
     )
     new_task = dataclasses.replace(
@@ -2767,6 +2768,7 @@ async def create_harness_child_task(
             new_task.type,
             new_task.priority,
             new_task.labels,
+            custom_fields.initiative_key(parent),
             {**inherited, **data.custom_fields},
         ),
     )

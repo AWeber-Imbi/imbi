@@ -43,6 +43,7 @@ const VALID_TYPES = new Set([
 /** The filter fields and their names in the preview. */
 const FILTER_KEYS: Record<(typeof BLUEPRINT_FILTER_KEYS)[number], string> = {
   environment: 'environments',
+  initiative: 'initiatives',
   label: 'labels',
   priority: 'priorities',
   project_type: 'project types',

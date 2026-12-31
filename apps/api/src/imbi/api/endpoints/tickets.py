@@ -2510,10 +2510,11 @@ async def make_task(
         tickets.ParentNotFound: ``parent`` is not in the org.
 
     """
-    process = tickets.follows_process(
-        origin.kind, origin.record
-    ) and await store.has_process(
+    initiative, has_process = await store.initiative_for_new(
         org_id, initiative=data.initiative, parent=parent
+    )
+    process = has_process and tickets.follows_process(
+        origin.kind, origin.record
     )
     projects, _, team, values = await asyncio.gather(
         project_slugs(db, org_slug, data.project_ids),
@@ -2524,6 +2525,7 @@ async def make_task(
             data.type,
             data.priority,
             data.labels,
+            initiative,
             data.custom_fields,
             process=process,
         ),
@@ -3114,10 +3116,14 @@ async def get_ticket_schema(
     type: TicketType = 'task',
     priority: Priority = 'normal',
     label: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    initiative: typing.Annotated[
+        InitiativeKey | None,
+        fastapi.Query(description='The key of the initiative.'),
+    ] = None,
 ) -> dict[str, typing.Any]:
     """Return the custom fields of a ticket with this type, priority,
-    and labels: one section for each ``Ticket`` blueprint that matches,
-    by blueprint priority. A later blueprint overrides an earlier one
+    labels, and initiative: one section for each ``Ticket`` blueprint that
+    matches, by blueprint priority. A later blueprint overrides an earlier one
     for the same field. ``filterable`` has the custom fields of every
     ``Ticket`` blueprint that the ticket list can filter on.
 
@@ -3128,7 +3134,7 @@ async def get_ticket_schema(
     """
     matches, filterable = await asyncio.gather(
         custom_fields.matched(
-            db, type, priority, normalize_labels(label or [])
+            db, type, priority, normalize_labels(label or []), initiative
         ),
         custom_fields.filterable(db),
     )
@@ -3556,6 +3562,8 @@ async def retry_agent_task(
             task['type'],
             task['priority'],
             task['labels'] or [],
+            # The retry has no initiative.
+            None,
             task['custom_fields'] or {},
         ),
     )
@@ -4191,6 +4199,7 @@ async def update_ticket(
             changes.get('type', task['type']),
             task['priority'],
             changes.get('labels', task['labels']),
+            custom_fields.initiative_key(task),
         )
         changes['custom_fields'] = custom_fields.validate(
             matches,

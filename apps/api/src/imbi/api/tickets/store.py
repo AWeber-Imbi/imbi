@@ -6148,20 +6148,21 @@ class TicketStore:
         # Every change of the hand-off writes an event.
         return write.task, bool(write.events)
 
-    async def has_process(
+    async def initiative_for_new(
         self,
         organization_id: str,
         *,
         initiative: str | None,
         parent: str | None,
-    ) -> bool:
-        """Whether a new ticket with this initiative, or under this
-        parent, gets an initiative that has a process."""
+    ) -> tuple[str | None, bool]:
+        """Return the key of the initiative that a new ticket with this
+        initiative, or under this parent, gets, and whether it has a
+        process."""
         if initiative is None and parent is None:
-            return False
+            return None, False
         async with self._pool.connection() as conn:
             cursor = await conn.execute(
-                'SELECT' + _IN_FORCE + ' FROM tickets.initiatives'  # noqa: S608
+                'SELECT key,' + _IN_FORCE + ' FROM tickets.initiatives'  # noqa: S608
                 ' WHERE organization_id = %(org)s AND CASE'
                 ' WHEN %(parent)s::text IS NULL THEN key = %(key)s'
                 ' ELSE id = (SELECT initiative_id FROM tickets.tickets'
@@ -6174,7 +6175,7 @@ class TicketStore:
                 },
             )
             row = await cursor.fetchone()
-        return bool(row and row[0])
+        return (row[0], bool(row[1])) if row else (None, False)
 
     @_retry_deadlock
     async def move_stage(

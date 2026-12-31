@@ -124,6 +124,9 @@ export function BlueprintForm({
     new Set(),
   )
   const [labels, setLabels] = useState<string[]>([])
+  const [selectedInitiatives, setSelectedInitiatives] = useState<Set<string>>(
+    new Set(),
+  )
 
   // Schema editor state
   const [editorMode, setEditorMode] = useState<SchemaEditorMode>('visual')
@@ -170,6 +173,7 @@ export function BlueprintForm({
         }
         setSelectedTicketTypes(new Set(f.ticket_type ?? []))
         setSelectedPriorities(new Set(f.priority ?? []))
+        setSelectedInitiatives(new Set(f.initiative ?? []))
         setLabels(f.label ?? [])
       }
 
@@ -436,6 +440,7 @@ export function BlueprintForm({
       const ticket = kind === 'node' && type === 'Ticket'
       const f: BlueprintFilter = {
         environment: ticket ? [] : Array.from(selectedEnvironments),
+        initiative: ticket ? Array.from(selectedInitiatives) : [],
         label: ticket ? labels : [],
         priority: ticket ? Array.from(selectedPriorities) : [],
         project_type: ticket ? [] : Array.from(selectedProjectTypes),
@@ -875,12 +880,14 @@ export function BlueprintForm({
         ptIsError={ptIsError}
         ptLoading={ptLoading}
         selectedEnvironments={selectedEnvironments}
+        selectedInitiatives={selectedInitiatives}
         selectedPriorities={selectedPriorities}
         selectedProjectTypes={selectedProjectTypes}
         selectedTicketTypes={selectedTicketTypes}
         setFilterEnabled={setFilterEnabled}
         setLabels={setLabels}
         setSelectedEnvironments={setSelectedEnvironments}
+        setSelectedInitiatives={setSelectedInitiatives}
         setSelectedPriorities={setSelectedPriorities}
         setSelectedProjectTypes={setSelectedProjectTypes}
         setSelectedTicketTypes={setSelectedTicketTypes}

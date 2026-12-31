@@ -174,6 +174,7 @@ class BlueprintFilterValidatorTestCase(unittest.TestCase):
             ('Ticket', {'project_type': ['apis']}),
             ('Ticket', {'environment': ['production']}),
             ('Project', {'label': ['api']}),
+            ('Project', {'initiative': ['SDLC']}),
             ('Project', {'ticket_type': ['bug']}),
             ('Team', {'priority': ['high']}),
         ):

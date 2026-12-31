@@ -266,7 +266,12 @@ export function NewTaskDialog({
   const roleMap = rolesOf(roles)
   const { data: teams = [] } = useTeams(orgSlug, { enabled: isOpen })
   const { data: initiatives = [] } = useInitiatives(orgSlug, isOpen)
-  const schemaParams = { label: labels, priority, type }
+  const schemaParams = {
+    initiative: initiative || undefined,
+    label: labels,
+    priority,
+    type,
+  }
   const schema = useQuery({
     enabled: isOpen && !!orgSlug,
     placeholderData: keepPreviousData,

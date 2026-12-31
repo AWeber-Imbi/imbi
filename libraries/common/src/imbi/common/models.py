@@ -168,6 +168,13 @@ class Node(GraphModel):
     icon: pydantic.HttpUrl | str | None = None
 
 
+def _initiative_keys(value: list[str]) -> list[str]:
+    """Return the keys as an initiative has them: uppercase, each
+    once."""
+    keys = (key.strip().upper() for key in value)
+    return list(dict.fromkeys(key for key in keys if key))
+
+
 class BlueprintFilter(pydantic.BaseModel):
     """Filter criteria for blueprint applicability.
 
@@ -189,10 +196,14 @@ class BlueprintFilter(pydantic.BaseModel):
     label: typing.Annotated[
         list[str], pydantic.AfterValidator(labels.normalize_labels)
     ] = []
+    #: The keys of initiatives. Matches the tickets in one of them.
+    initiative: typing.Annotated[
+        list[str], pydantic.AfterValidator(_initiative_keys)
+    ] = []
 
 
 #: The filter fields of each kind of blueprint.
-_TICKET_FILTERS = ('ticket_type', 'priority', 'label')
+_TICKET_FILTERS = ('ticket_type', 'priority', 'label', 'initiative')
 _OTHER_FILTERS = ('project_type', 'environment')
 
 
