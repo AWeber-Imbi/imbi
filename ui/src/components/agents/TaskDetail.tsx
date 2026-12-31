@@ -702,6 +702,7 @@ function OverviewTab({
             </Button>
           </>
         }
+        clip
         title="Description"
       >
         {editing ? (
@@ -748,6 +749,7 @@ function OverviewTab({
               {new Date(report.at).toLocaleString()}
             </time>
           }
+          clip
           title="Agent report"
         >
           <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
@@ -1363,6 +1365,7 @@ function TicketMarkdownCard({
         editable &&
         !editing && <EditButton label={`Edit ${label}`} onClick={setEditing} />
       }
+      clip
       title={label}
     >
       {editing ? (

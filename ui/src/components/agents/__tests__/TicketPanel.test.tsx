@@ -28,6 +28,18 @@ describe('TicketPanel', () => {
     expect(screen.getByRole('button', { name: 'Edit' })).toBeVisible()
   })
 
+  it('clips its content only when asked, so that menus can overflow', () => {
+    const { rerender } = render(<TicketPanel title="Labels">body</TicketPanel>)
+    const card = screen.getByText('body').closest('.rounded-lg')
+    expect(card).not.toHaveClass('overflow-hidden')
+    rerender(
+      <TicketPanel clip title="Labels">
+        body
+      </TicketPanel>,
+    )
+    expect(card).toHaveClass('overflow-hidden')
+  })
+
   it('does not collapse on an action click', () => {
     render(
       <TicketPanel actions={<button>Edit</button>} title="Description">
