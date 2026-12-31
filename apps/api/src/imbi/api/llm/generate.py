@@ -24,10 +24,10 @@ import http
 import typing
 
 import httpx
-from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+from botocore import (
     auth as aws_auth,
 )
-from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+from botocore import (
     awsrequest,
     exceptions,
     session,

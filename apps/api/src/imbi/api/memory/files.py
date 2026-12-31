@@ -189,9 +189,9 @@ def _pairs(value: typing.Any) -> typing.Any:
     have the same text. The JSON keeps ``"key": value``, which the
     credential scan finds."""
     if isinstance(value, dict):
-        return [{str(k): _pairs(v)} for k, v in value.items()]  # pyright: ignore[reportUnknownVariableType,reportUnknownArgumentType]
+        return [{str(k): _pairs(v)} for k, v in value.items()]
     if isinstance(value, list):
-        return [_pairs(v) for v in value]  # pyright: ignore[reportUnknownVariableType]
+        return [_pairs(v) for v in value]
     return value
 
 
@@ -226,7 +226,7 @@ def parse(content: str) -> tuple[str, Meta]:
         # A date that does not exist is a ValueError.
         raise Invalid(f'The frontmatter is not valid YAML: {err}') from err
     try:
-        if not isinstance(values, dict):  # pyright: ignore[reportUnnecessaryIsInstance]
+        if not isinstance(values, dict):
             raise Invalid('The frontmatter is not a YAML mapping')
         if owned := [key for key in _OWNED if key in values]:
             raise Invalid(f'Only Imbi can set {owned[0]}')
@@ -402,7 +402,7 @@ def export(content: str, trust: str, actor: str, at: datetime.datetime) -> str:
     """Return the content with the keys that Imbi owns."""
     lines = content.split('\n')
     end = lines.index('---', 1)
-    owned = yaml.safe_dump(  # pyright: ignore[reportUnknownMemberType]
+    owned = yaml.safe_dump(
         {
             'generated': {'by': actor, 'at': at.isoformat()},
             'x-imbi-trust': trust,

@@ -444,8 +444,8 @@ def _build_app(bot_token: str) -> AsyncApp:
         builtin_async_handlers.AsyncRateLimitErrorRetryHandler()
     )
 
-    @app.event('app_mention')  # pyright: ignore[reportUnknownMemberType]
-    async def _on_mention(  # pyright: ignore[reportUnusedFunction]
+    @app.event('app_mention')
+    async def _on_mention(
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
@@ -460,8 +460,8 @@ def _build_app(bot_token: str) -> AsyncApp:
             event, client, bot_user_id=_bot_user_id or '', bot_id=_bot_id
         )
 
-    @app.event('message')  # pyright: ignore[reportUnknownMemberType]
-    async def _on_message(  # pyright: ignore[reportUnusedFunction]
+    @app.event('message')
+    async def _on_message(
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
@@ -474,8 +474,8 @@ def _build_app(bot_token: str) -> AsyncApp:
             _answer(event, client),
         )
 
-    @app.event('reaction_added')  # pyright: ignore[reportUnknownMemberType]
-    async def _on_reaction(  # pyright: ignore[reportUnusedFunction]
+    @app.event('reaction_added')
+    async def _on_reaction(
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
@@ -514,8 +514,8 @@ def _build_app(bot_token: str) -> AsyncApp:
             event, client, bot_user_id=_bot_user_id or '', bot_id=_bot_id
         )
 
-    @app.event('agent_session_stopped')  # pyright: ignore[reportUnknownMemberType]
-    async def _on_stopped(  # pyright: ignore[reportUnusedFunction]
+    @app.event('agent_session_stopped')
+    async def _on_stopped(
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
@@ -548,10 +548,10 @@ async def initialize() -> None:
     _form_store = stores.ValkeyFormStore(valkey.get_client())
     _forms = forms.Runtime(_form_store, _on_submit)
     _forms.register(_app)
-    auth = await _app.client.auth_test()  # pyright: ignore[reportUnknownMemberType]
-    _bot_user_id = str(auth['user_id'])  # pyright: ignore[reportUnknownArgumentType]
-    _bot_id = str(auth.get('bot_id') or '')  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-    identity.set_team_id(auth.get('team_id') or None)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+    auth = await _app.client.auth_test()
+    _bot_user_id = str(auth['user_id'])
+    _bot_id = str(auth.get('bot_id') or '')
+    identity.set_team_id(auth.get('team_id') or None)
     LOGGER.info('Connected to Slack as bot user %s', _bot_user_id)
 
     _handler = AsyncSocketModeHandler(_app, slackbot_settings.slack_app_token)

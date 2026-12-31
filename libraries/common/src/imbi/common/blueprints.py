@@ -1,6 +1,7 @@
 import datetime
 import ipaddress
 import logging
+import operator
 import types
 import typing
 import uuid
@@ -37,7 +38,7 @@ def _coerce_enum_case(
 
 def _map_string_type(
     prop_schema: typing.Any,
-) -> tuple[type[typing.Any], list[str] | None]:
+) -> tuple[typing.Any, list[str] | None]:
     """Map JSON Schema string format to a Python type.
 
     Returns a tuple of ``(field_type, enum_values)`` where
@@ -66,9 +67,9 @@ def _map_string_type(
         and all(isinstance(v, str) for v in enum_values)
     ):
         # Create Literal type from enum values
-        literal_type: type[typing.Any] = typing.Literal[  # type: ignore[assignment]
-            tuple(enum_values)
-        ]
+        literal_type: typing.Any = operator.getitem(
+            typing.Literal, tuple(enum_values)
+        )
         return literal_type, list(enum_values)
 
     return str, None
@@ -229,12 +230,15 @@ def apply_blueprints[ModelType: pydantic.BaseModel](
                 # matched case-insensitively against the
                 # blueprint-defined enum values.
                 if enum_values is not None:
-                    field_type = typing.Annotated[
-                        field_type,
-                        pydantic.BeforeValidator(
-                            _coerce_enum_case(enum_values)
+                    field_type = operator.getitem(
+                        typing.Annotated,
+                        (
+                            field_type,
+                            pydantic.BeforeValidator(
+                                _coerce_enum_case(enum_values)
+                            ),
                         ),
-                    ]
+                    )
 
                 # Get metadata from schema
                 schema_default = getattr(prop_schema, 'default', None)

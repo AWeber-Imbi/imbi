@@ -105,7 +105,7 @@ async def _get(
     params: dict[str, str | list[str]] | None = None,
 ) -> httpx.Response:
     try:
-        response = await client._request(  # pyright: ignore[reportPrivateUsage]
+        response = await client._request(
             s,
             'GET',
             f'/organizations/{s.organization_path}{path}',
@@ -127,7 +127,7 @@ async def _get(
         raise PluginRateLimited(
             float(reset) if reset.isdigit() else time.time() + 60
         )
-    client._raise_for_error(response)  # pyright: ignore[reportPrivateUsage]
+    client._raise_for_error(response)
     return response
 
 
@@ -154,7 +154,7 @@ def _slug(ctx: PluginContext) -> str:
     # Sentry reads an id in ``project`` too, and -1 means all projects.
     slug = conn.identifier
     try:
-        client._q(slug)  # pyright: ignore[reportPrivateUsage]
+        client._q(slug)
         valid = not slug.removeprefix('-').isdigit()
     except client.SentryClientError:
         valid = False

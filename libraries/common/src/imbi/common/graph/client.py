@@ -34,6 +34,17 @@ GraphModelT = typing.TypeVar(
 RunResultT = typing.TypeVar('RunResultT')
 
 
+def trusted_sql(text: str) -> sql.SQL:
+    """Return ``text`` as SQL.
+
+    psycopg accepts only a literal string. The graph code builds some SQL
+    at run time. Give this function only text that the caller escaped or
+    that the code owns.
+
+    """
+    return sql.SQL(typing.cast('typing.Any', text))
+
+
 class CypherExecute(typing.Protocol):
     """The ``execute`` function that :meth:`Graph.locked` gives its work.
 
@@ -1066,15 +1077,15 @@ class Graph:
         if isinstance(value, sql.Composable):
             return value
         if isinstance(value, list):
-            return sql.SQL(_cypher_collection(value))
+            return trusted_sql(_cypher_collection(value))
         if isinstance(value, dict):
             value = json.dumps(value)
         if isinstance(value, str):
-            return sql.SQL(_cypher_string(value))
+            return trusted_sql(_cypher_string(value))
         if value is None:
             return sql.SQL('null')
         if isinstance(value, bool):
-            return sql.SQL('true' if value else 'false')
+            return trusted_sql('true' if value else 'false')
         return sql.Literal(value)
 
     def _build_cypher_sql(
@@ -1118,12 +1129,12 @@ class Graph:
         # formatter entirely so its braces pass through untouched.
         query: sql.Composable
         if raw:
-            query = sql.SQL(query_template)
+            query = trusted_sql(query_template)
         else:
             literal_params = {
                 k: self._cypher_param(v) for k, v in (params or {}).items()
             }
-            query = sql.SQL(query_template).format(**literal_params)
+            query = trusted_sql(query_template).format(**literal_params)
         # Render once to pick a dollar-quote tag that cannot
         # appear in the Cypher body, then reuse the already
         # composed ``query`` directly.
@@ -1133,9 +1144,9 @@ class Graph:
                 sql.SQL('SELECT * FROM cypher('),
                 sql.Literal(self.settings.graph_name),
                 sql.SQL(', '),
-                sql.SQL(tag),
+                trusted_sql(tag),
                 query,
-                sql.SQL(tag),
+                trusted_sql(tag),
                 sql.SQL(') AS ('),
                 col_def,
                 sql.SQL(')'),

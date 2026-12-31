@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportInvalidTypeForm=false, reportUnknownParameterType=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: TRY300
 """Workflow condition evaluation for local and remote repository checks.
 
@@ -138,7 +136,7 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
                 or condition.remote_file_doesnt_contain
             ):
                 client = await self._check_remote_client(condition)
-                file_path = (
+                file_path = str(
                     condition.remote_file
                     or condition.remote_file_exists
                     or condition.remote_file_not_exists
@@ -248,8 +246,9 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
             )
             return False
 
-        return self._match_string_or_regex(
-            condition.file_contains, file_content
+        pattern = condition.file_contains
+        return pattern is not None and self._match_string_or_regex(
+            pattern, file_content
         )
 
     def _check_file_doesnt_contain(
@@ -272,8 +271,9 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
             )
             return False
 
-        return not self._match_string_or_regex(
-            condition.file_doesnt_contain, file_content
+        pattern = condition.file_doesnt_contain
+        return pattern is not None and not self._match_string_or_regex(
+            pattern, file_content
         )
 
     def _check_when(
@@ -308,7 +308,7 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
 
     @staticmethod
     def _check_file_pattern_exists(
-        file_path: pathlib.Path, resource_url: models.ResourceUrl
+        file_path: pathlib.Path, resource_url: models.ResourceUrl | str
     ) -> bool:
         """Check if a file exists using an exact path or a glob pattern.
 

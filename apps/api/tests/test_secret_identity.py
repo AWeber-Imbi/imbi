@@ -81,7 +81,7 @@ class VendorTokenTestCase(secret_support.SecretCase):
         await self.store.put_identity_source(self.org, 'fake', {}, 'test')
         with (
             mock.patch.object(
-                identity.providers._Host,  # pyright: ignore[reportPrivateUsage]
+                identity.providers._Host,
                 'graph',
                 return_value=self.db,
             ),
@@ -89,7 +89,7 @@ class VendorTokenTestCase(secret_support.SecretCase):
                 'imbi.api.secret_broker.get_broker', return_value=self.broker
             ),
         ):
-            token = await identity.providers._Host().vendor_token(  # pyright: ignore[reportPrivateUsage]
+            token = await identity.providers._Host().vendor_token(
                 self.org, self.exchanger, self.target, agent_id=self.agent
             )
         self.assertTrue(token.token.startswith('fake-token-'))
@@ -167,7 +167,7 @@ def _entry(slug: str, *classes: type) -> mock.Mock:
 
 class RegistryTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        for target in (identity.SOURCES, identity._LOADED):  # pyright: ignore[reportPrivateUsage]
+        for target in (identity.SOURCES, identity._LOADED):
             patcher = mock.patch.dict(target)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -175,7 +175,7 @@ class RegistryTestCase(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _plugins(self, *entries: mock.Mock) -> mock._patch[mock.MagicMock]:  # pyright: ignore[reportPrivateUsage]
+    def _plugins(self, *entries: mock.Mock) -> mock._patch[mock.MagicMock]:
         return mock.patch.object(
             providers.plugin_registry, 'list_plugins', return_value=entries
         )
@@ -218,7 +218,7 @@ class _Exchanger(contract.TokenExchanger):
 
 class ExchangerRegistryTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        for target in (identity.EXCHANGERS, identity._LOADED_EXCHANGERS):  # pyright: ignore[reportPrivateUsage]
+        for target in (identity.EXCHANGERS, identity._LOADED_EXCHANGERS):
             patcher = mock.patch.dict(target)
             patcher.start()
             self.addCleanup(patcher.stop)

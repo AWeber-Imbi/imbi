@@ -10,7 +10,7 @@ from imbi.api.domain for a single import path:
 from imbi.api.domain import models as _domain
 from imbi.common import models as _common
 
-__all__ = [  # pyright: ignore[reportUnsupportedDunderAll]
+__all__ = [
     *_common.__all__,
     *_domain.__all__,
 ]

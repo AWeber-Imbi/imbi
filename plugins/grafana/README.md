@@ -88,7 +88,7 @@ The header name and prefix are the `SIGNATURE_HEADER` and
 ```bash
 moon run root:setup     # uv sync + pre-commit hooks
 moon run grafana:test   # coverage (fails under 85%)
-moon run grafana:lint grafana:typecheck grafana:format   # ruff + basedpyright + format check
+moon run grafana:lint grafana:typecheck grafana:format   # ruff + ty + format check
 ```
 
 Only the workflow steps and the live doctor checks call Grafana. They

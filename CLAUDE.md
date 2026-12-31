@@ -43,7 +43,7 @@ Docs are a root-project concern (`moon run root:docs-build`), not a separate
 moon project.
 
 All members share one `uv.lock`, one `.venv`, and the root tool config
-(ruff, basedpyright, mypy, coverage, pytest). Versions are lockstep:
+(ruff, ty, mypy, coverage, pytest). Versions are lockstep:
 every member and the meta-package carry the same version, bumped
 together in one commit and released with one `<version>` tag (no `v`
 prefix — v2.17.0 was a one-off exception).
@@ -124,8 +124,12 @@ uv run --env-file .env.test pytest apps/slackbot/tests/test_agent.py::TestAgent:
 ## Conventions
 
 - Line length 79, single quotes, Python 3.14+, strict typing
-  (basedpyright + mypy). Rule set is unioned in the root pyproject with
+  (ty + mypy). Rule set is unioned in the root pyproject with
   per-subtree ignores being burned down over time.
+- Do not add lint or type-check ignore directives (`# noqa`,
+  `# type: ignore`, `# ty: ignore`, `oxlint-disable`, `@ts-ignore`,
+  `@ts-expect-error`) or new per-file or per-rule ignores in tool config.
+  Fix the cause. If there is no fix, ask the user first.
 - Run `uv run pre-commit run --files <paths>` (ruff + tombi, write mode) on
   modified files before returning control, running tests, or committing.
   Never `--no-verify`.

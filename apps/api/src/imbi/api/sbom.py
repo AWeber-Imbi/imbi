@@ -1,18 +1,3 @@
-# pyright: reportUnknownMemberType=false
-# pyright: reportUnknownVariableType=false
-# pyright: reportUnknownArgumentType=false
-# pyright: reportAttributeAccessIssue=false
-# pyright: reportOptionalMemberAccess=false
-#
-# The cyclonedx-python-lib uses py_serializable's
-# ``@serializable.serializable_class`` decorator, which causes
-# basedpyright to see its model classes as ``_JsonSerializable |
-# _XmlSerializable`` rather than their declared interfaces. Field
-# accessors (``Component.purl``, ``Component.cpe`` etc.) and the
-# dynamic ``from_json`` classmethod are typed at runtime but
-# invisible to the static checker. The suppressions above are
-# scoped to this module so the rest of the codebase keeps strict
-# checking.
 """CycloneDX 1.7 SBoM ingestion.
 
 This module owns the full SBoM ingestion pipeline:
@@ -174,6 +159,12 @@ class NormalizedComponent(pydantic.BaseModel):
     groups: list[str] = pydantic.Field(default_factory=list)
 
 
+class _JsonBom(typing.Protocol):
+    """``from_json``, which py_serializable adds to ``Bom``."""
+
+    def from_json(self, data: dict[str, typing.Any]) -> cdx_bom.Bom: ...
+
+
 def parse(payload: object) -> list[NormalizedComponent]:
     """Validate and normalize a CycloneDX 1.7 payload.
 
@@ -197,10 +188,8 @@ def parse(payload: object) -> list[NormalizedComponent]:
         raise UnsupportedSpecVersionError(spec_version)
 
     try:
-        # ``from_json`` is dynamically injected by py_serializable and
-        # is therefore invisible to mypy / basedpyright.
-        bom = cdx_bom.Bom.from_json(  # type: ignore[attr-defined]
-            typing.cast(typing.Any, payload)
+        bom = typing.cast('_JsonBom', cdx_bom.Bom).from_json(
+            typing.cast('dict[str, typing.Any]', payload)
         )
     except (
         cyclonedx.exception.model.CycloneDxModelException,
@@ -658,7 +647,7 @@ async def publish_batch(
         await iggy.publish(
             'release_components',
             'sbom',
-            typing.cast('list[pydantic.BaseModel]', list(records)),
+            list(records),
         )
     await iggy.publish(
         'release_component_batches',

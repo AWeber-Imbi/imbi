@@ -528,7 +528,7 @@ def _count(row: dict[str, typing.Any], key: str) -> int:
     """Return a decoded aggregate column as an ``int``."""
     value = graph.parse_agtype(row.get(key))
     try:
-        return int(value)  # pyright: ignore[reportArgumentType]
+        return int(value)
     except (TypeError, ValueError):
         return 0
 

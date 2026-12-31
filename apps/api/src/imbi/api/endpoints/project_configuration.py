@@ -70,7 +70,7 @@ async def _invalidate_cache(
     try:
         client = valkey.get_client()
         pattern = f'imbi:plugin-cache:{integration_id}:{project_id}:*:list'
-        keys: list[bytes | str] = await client.keys(pattern)  # pyright: ignore[reportUnknownMemberType]
+        keys: list[bytes | str] = await client.keys(pattern)
         if keys:
             await client.delete(*keys)
     except Exception:  # noqa: BLE001

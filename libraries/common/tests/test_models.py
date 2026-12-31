@@ -2551,7 +2551,7 @@ class ComponentGovernanceFieldsTestCase(unittest.TestCase):
                 purl_name='pkg:npm/express',
                 name='express',
                 ecosystem='npm',
-                status='blocked',  # pyright: ignore[reportArgumentType]
+                status='blocked',
             )
 
     def test_advisory_requires_identity(self) -> None:
@@ -2562,12 +2562,12 @@ class ComponentGovernanceFieldsTestCase(unittest.TestCase):
         )
         self.assertIsNone(advisory.title)
         with self.assertRaises(pydantic.ValidationError):
-            models.Advisory(  # pyright: ignore[reportCallIssue]
+            models.Advisory(
                 url='https://example.com/CVE-2025-1234',
                 created_by='alice@example.com',
             )
         with self.assertRaises(pydantic.ValidationError):
-            models.Advisory(  # pyright: ignore[reportCallIssue]
+            models.Advisory(
                 cve_id='CVE-2025-1234',
                 created_by='alice@example.com',
             )

@@ -397,7 +397,7 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
                         ' AS (n agtype)'
                     ).format(
                         graph=sql.Literal(postgres.graph_name),
-                        query=sql.SQL(query),  # pyright: ignore[reportArgumentType]
+                        query=sql.SQL(query),
                     )
                 )
                 return [

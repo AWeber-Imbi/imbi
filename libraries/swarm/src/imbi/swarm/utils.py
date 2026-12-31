@@ -1,7 +1,5 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportInvalidTypeForm=false, reportMissingTypeArgument=false, reportUnknownParameterType=false
-# ruff: noqa: ERA001, PLC0415, PTH123, PTH201, RET505, RET506, TC002, TRY300
+# Moved from imbi-automations (ADR 0029).
+# ruff: noqa: ERA001, PLC0415, PTH123, PTH201, RET505, RET506, TRY300
 """Utility functions for configuration, directory, and URL management.
 
 Provides helper functions for loading TOML configuration files, creating
@@ -10,6 +8,7 @@ throughout the codebase.
 """
 
 import asyncio
+import datetime
 import json
 import logging
 import pathlib
@@ -21,7 +20,8 @@ import pydantic
 import pytimeparse2
 import yarl
 
-from imbi.swarm import models
+if typing.TYPE_CHECKING:
+    from imbi.swarm import models
 
 LOGGER = logging.getLogger(__name__)
 
@@ -259,7 +259,7 @@ def path_to_resource_url(
     try:
         relative_path = path.relative_to(context.working_directory)
     except ValueError:
-        return models.ResourceUrl(f'external://{path}')
+        return pydantic.AnyUrl(f'external://{path}')
     for resource_type in ['extracted', 'repository', 'workflow']:
         if relative_path.parts[:1] == (resource_type,):
             # Join remaining path parts (everything after the resource type)
@@ -268,8 +268,8 @@ def path_to_resource_url(
                 sub_path = pathlib.Path(*remaining_parts)
             else:
                 sub_path = pathlib.Path('.')
-            return models.ResourceUrl(f'{resource_type}:///{sub_path}')
-    return models.ResourceUrl(f'file:///{relative_path}')
+            return pydantic.AnyUrl(f'{resource_type}:///{sub_path}')
+    return pydantic.AnyUrl(f'file:///{relative_path}')
 
 
 def _find_init_py_from_context(
@@ -283,7 +283,7 @@ def _find_init_py_from_context(
         ]
         if inits:
             relative_path = pathlib.Path(inits[0]).relative_to(repo_path)
-            path = models.ResourceUrl(f'repository:///{relative_path}')
+            path = pydantic.AnyUrl(f'repository:///{relative_path}')
             LOGGER.debug('Found __init__.py file: %s', path)
             return path
     raise RuntimeError('Could not find __init__.py file in repository')
@@ -324,9 +324,7 @@ def python_init_file_path(
         packages = wheel_pyproject.get('packages', [])
         if packages:
             LOGGER.debug('Hatch package path: %s', packages[0])
-            return models.ResourceUrl(
-                f'repository:///{packages[0]}/__init__.py'
-            )
+            return pydantic.AnyUrl(f'repository:///{packages[0]}/__init__.py')
 
     # Poetry
     elif 'tool' in pyproject and 'poetry' in pyproject['tool']:
@@ -334,7 +332,7 @@ def python_init_file_path(
         if packages:
             pkg_path = packages[0].get('include', '')
             LOGGER.debug('Poetry package path: %s', pkg_path)
-            return models.ResourceUrl(f'repository:///{pkg_path}/__init__.py')
+            return pydantic.AnyUrl(f'repository:///{pkg_path}/__init__.py')
 
     # Setuptools
     elif 'tool' in pyproject and 'setuptools' in pyproject['tool']:
@@ -342,15 +340,15 @@ def python_init_file_path(
         if packages:
             pkg_path = packages[0].replace('.', '/')
             LOGGER.debug('Setuptools package path: %s', pkg_path)
-            return models.ResourceUrl(f'repository:///{pkg_path}/__init__.py')
+            return pydantic.AnyUrl(f'repository:///{pkg_path}/__init__.py')
 
     # Fallback: heuristics
     return _find_init_py_from_context(context)
 
 
 def resolve_path(
-    context: models.WorkflowContext,
-    path: models.ResourceUrl | None,
+    context: models.WorkflowContext | None,
+    path: models.ResourceUrl | pathlib.Path | str | None,
     default_scheme: str = 'file',
 ) -> pathlib.Path:
     """Resolve a path relative to the workflow context working directory."""
@@ -377,18 +375,15 @@ def resolve_path(
     if not uri.scheme and default_scheme:
         uri = yarl.URL(f'{default_scheme}://{path_component}')
 
+    if uri.scheme == 'external':  # External to working directory
+        return pathlib.Path('/' + path_component)
+    if context is None:
+        raise ValueError(f'context is required for a {uri.scheme} path')
+
     match uri.scheme:
-        case 'external':  # External to working directory
-            return pathlib.Path('/' + path_component)
-        case 'extracted':
+        case 'extracted' | 'repository' | 'workflow':
             return context.working_directory / str(uri.scheme) / path_component
-        case 'file':
-            return context.working_directory / path_component
-        case 'repository':
-            return context.working_directory / str(uri.scheme) / path_component
-        case 'workflow':
-            return context.working_directory / str(uri.scheme) / path_component
-        case '':
+        case 'file' | '':
             return context.working_directory / path_component
         case _:
             raise RuntimeError(f'Invalid path scheme: {uri.scheme}')
@@ -495,7 +490,7 @@ async def run_command(
         if stdout_str:
             LOGGER.debug('STDOUT: %s', stdout_str)
 
-        return process.returncode, stdout_str, stderr_str
+        return process.returncode or 0, stdout_str, stderr_str
 
 
 def parse_timeout(value: str) -> float:
@@ -508,4 +503,6 @@ def parse_timeout(value: str) -> float:
     seconds = pytimeparse2.parse(value)
     if seconds is None:
         raise ValueError(f'Invalid timeout format: {value}')
+    if isinstance(seconds, datetime.timedelta):
+        return seconds.total_seconds()
     return float(seconds)

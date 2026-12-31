@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportMissingTypeArgument=false, reportUnknownParameterType=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: PLC0415, PLR0911, PLR0913, RET505, RET506, TRY300
 """GitHub API client for repository operations and integrations.
 
@@ -399,7 +397,7 @@ class GitHub(http.BaseURLHTTPClient):
         return pr
 
     async def _get_most_recent_workflow_run_id(
-        self, org: str, repo_name: str, branch: str = 'main'
+        self, org: str, repo_name: str, branch: str | None = 'main'
     ) -> int | None:
         """Get the most recent workflow run ID for a repository.
 

@@ -41,7 +41,7 @@ def _strings(value: typing.Any) -> abc.Iterator[str]:
         for item in typing.cast('dict[str, typing.Any]', value).values():
             yield from _strings(item)
     elif isinstance(value, list):
-        for item in value:  # pyright: ignore[reportUnknownVariableType]
+        for item in value:
             yield from _strings(item)
 
 

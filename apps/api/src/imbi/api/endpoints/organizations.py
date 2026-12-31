@@ -1529,13 +1529,14 @@ async def _count_org_rows(
     """Count the rows of the organization. A table that is not there
     (imbi-scheduler did not make its table) has no rows."""
     schema, name = table
-    if callable(schema):
+    if not isinstance(schema, str):
         schema = schema()
     try:
         async with conn.transaction():
             cursor = await conn.execute(
                 sql.SQL('SELECT count(*) FROM {} WHERE {}').format(
-                    sql.Identifier(schema, name), sql.SQL(condition)
+                    sql.Identifier(schema, name),
+                    sql.SQL(condition),
                 ),
                 {'org_id': org_id, 'slug': slug},
             )

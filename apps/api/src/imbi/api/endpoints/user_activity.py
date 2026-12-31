@@ -190,7 +190,7 @@ async def _resolve_user_subjects(db: graph.Graph, email: str) -> list[str]:
     for column in ('conn_subjects', 'oauth_subjects'):
         parsed = graph.parse_agtype(rows[0].get(column))
         if isinstance(parsed, list):
-            items: list[typing.Any] = parsed  # pyright: ignore[reportUnknownVariableType]
+            items: list[typing.Any] = parsed
             for value in items:
                 if value:
                     subjects.add(str(value))
@@ -827,7 +827,7 @@ async def _events_activity(
         if isinstance(meta_raw, dict):
             meta_dict = typing.cast(
                 'dict[str, typing.Any]',
-                meta_raw,  # pyright: ignore[reportUnknownArgumentType]
+                meta_raw,
             )
             value = meta_dict.get('summary')
             if isinstance(value, str):

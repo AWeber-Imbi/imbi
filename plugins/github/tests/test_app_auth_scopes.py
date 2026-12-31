@@ -144,7 +144,7 @@ class ScopedMintTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_repositories_reach_the_mint_body(self) -> None:
         route = _mock_token()
         async with httpx.AsyncClient(base_url=_BASE) as client:
-            await _app_auth._mint(  # pyright: ignore[reportPrivateUsage]
+            await _app_auth._mint(
                 client, '42', _app_auth.freeze_scope({}), ['demo']
             )
         self.assertEqual(

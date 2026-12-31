@@ -30,8 +30,8 @@ import jwt
 from imbi.common import cache
 from imbi.common.plugins.errors import PluginInstallationMissing
 from imbi.plugins.github.deployment import (
-    _auth_headers,  # pyright: ignore[reportPrivateUsage]
-    _raise_on_401,  # pyright: ignore[reportPrivateUsage]
+    _auth_headers,
+    _raise_on_401,
 )
 
 LOGGER = logging.getLogger(__name__)

@@ -149,10 +149,7 @@ def _row_to_model(
             status_code=500,
             detail='Unexpected vertex shape from graph',
         )
-    props: dict[str, typing.Any] = {
-        str(k): v  # pyright: ignore[reportUnknownArgumentType]
-        for k, v in parsed.items()  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType]
-    }
+    props: dict[str, typing.Any] = {str(k): v for k, v in parsed.items()}
     instance = model_cls.model_validate(_coerce_complex(model_cls, props))
     return instance.model_dump(mode='json')
 

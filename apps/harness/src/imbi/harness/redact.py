@@ -133,6 +133,6 @@ class Redactor:
                 ).items()
             }
         if isinstance(value, list):
-            items: list[typing.Any] = value  # pyright: ignore[reportUnknownVariableType]
+            items: list[typing.Any] = value
             return [self.payload(item) for item in items]
         return value

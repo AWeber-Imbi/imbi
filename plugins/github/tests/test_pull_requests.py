@@ -583,7 +583,7 @@ class SyncAllHistoryTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(
             cutoff,
             before
-            - pull_requests._PRUNE_MARGIN  # pyright: ignore[reportPrivateUsage]
+            - pull_requests._PRUNE_MARGIN
             + datetime.timedelta(seconds=1),
         )
         # Nothing stale, so no delete mutation at all.
@@ -749,7 +749,7 @@ class SyncAllHistoryTestCase(unittest.IsolatedAsyncioTestCase):
         # per-field limit; every ID must still be excluded.
         pr_ids = [str(1_000_000_000 + n) for n in range(9_999)]
         started_at = datetime.datetime.now(datetime.UTC)
-        await pull_requests._prune_stale_prs(  # pyright: ignore[reportPrivateUsage]
+        await pull_requests._prune_stale_prs(
             'proj-1', 'github.com', started_at, pr_ids
         )
         sql, params = self._select()
@@ -876,8 +876,8 @@ class PruneCutoffBindingTestCase(unittest.TestCase):
         )
         berlin = zoneinfo.ZoneInfo('Europe/Berlin')
         for sql in (
-            pull_requests._SELECT_STALE_SQL,  # pyright: ignore[reportPrivateUsage]
-            pull_requests._DELETE_STALE_SQL,  # pyright: ignore[reportPrivateUsage]
+            pull_requests._SELECT_STALE_SQL,
+            pull_requests._DELETE_STALE_SQL,
         ):
             _query, bound = binding.bind_query(
                 sql,

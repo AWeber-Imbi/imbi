@@ -49,4 +49,4 @@ def configure_logging(
         loggers.setdefault('imbi', {})
         loggers['imbi']['level'] = 'DEBUG'
 
-    config.dictConfig(log_config)  # type: ignore[arg-type]
+    config.dictConfig(dict(log_config))

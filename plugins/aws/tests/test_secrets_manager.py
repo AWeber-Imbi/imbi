@@ -11,7 +11,7 @@ import uuid
 from collections import abc
 from unittest import mock
 
-from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+from botocore import (
     exceptions as botocore_exceptions,
 )
 

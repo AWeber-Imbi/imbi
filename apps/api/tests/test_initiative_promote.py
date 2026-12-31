@@ -110,9 +110,9 @@ class PromotionTestCase(unittest.TestCase):
             stage.model_validate(fact('deployed:production', promote=True)),
         ]
         with self.assertRaisesRegex(ValueError, 'must wait for a deploy'):
-            initiative_endpoints._table(table)  # pyright: ignore[reportPrivateUsage]
+            initiative_endpoints._table(table)
         table.insert(1, stage.model_validate(fact('deployed:staging')))
-        self.assertEqual(initiative_endpoints._table(table), table)  # pyright: ignore[reportPrivateUsage]
+        self.assertEqual(initiative_endpoints._table(table), table)
 
     def test_a_stage_that_waits_for_a_release_promotes(self) -> None:
         stage = initiative_endpoints.InitiativeStage
@@ -121,7 +121,7 @@ class PromotionTestCase(unittest.TestCase):
             stage.model_validate(fact('merged')),
             stage.model_validate(fact('released', promote=True)),
         ]
-        self.assertEqual(initiative_endpoints._table(table), table)  # pyright: ignore[reportPrivateUsage]
+        self.assertEqual(initiative_endpoints._table(table), table)
         stored_table = [stored(s.model_dump()) for s in table]
         self.assertEqual(stages.promotion(stored_table, 1), ('', ''))
         self.assertIsNone(stages.promotion(stored_table, 0))
@@ -591,7 +591,7 @@ class RecheckRollbackTestCase(unittest.IsolatedAsyncioTestCase):
         self.row = {**ROW, 'kind': 'rollback', 'sha': SHA[:7]}
 
     async def recheck(self) -> str | None:
-        return await initiative_promote._recheck_rollback(  # pyright: ignore[reportPrivateUsage]
+        return await initiative_promote._recheck_rollback(
             mock.Mock(), self.row
         )
 
@@ -672,7 +672,7 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def consider(self) -> dict[str, typing.Any]:
-        await initiative_promote._consider(  # pyright: ignore[reportPrivateUsage]
+        await initiative_promote._consider(
             self.db,
             self.tasks,
             models.PromotionPolicy(),
@@ -784,7 +784,7 @@ class ReviewTestCase(unittest.IsolatedAsyncioTestCase):
             'status': 'declined',
             'reason': 'Adds a setting.',
             'updated_at': initiative_promote._now()
-            - datetime.timedelta(days=1),  # pyright: ignore[reportPrivateUsage]
+            - datetime.timedelta(days=1),
         }
         note = await self.consider()
         self.assertEqual(
@@ -1199,7 +1199,7 @@ class PlanTestCase(ProcessTestCase):
                     )
                 )
                 self.assertEqual(
-                    await initiative_promote._shipped(  # pyright: ignore[reportPrivateUsage]
+                    await initiative_promote._shipped(
                         self.graph, self.org, env, found
                     ),
                     shipped,
@@ -1297,15 +1297,15 @@ class PlanTestCase(ProcessTestCase):
 
         async def failed() -> list[str]:
             if candidate.short_id:
-                rows = await initiative_promote._holding_checks(  # pyright: ignore[reportPrivateUsage]
+                rows = await initiative_promote._holding_checks(
                     self.graph, self.org, [self.lead]
                 )
-                checks = initiative_promote._checks_of(rows, candidate)  # pyright: ignore[reportPrivateUsage]
+                checks = initiative_promote._checks_of(rows, candidate)
             else:
-                checks = await initiative_promote._promotion_checks(  # pyright: ignore[reportPrivateUsage]
+                checks = await initiative_promote._promotion_checks(
                     self.graph, candidate
                 )
-            return initiative_promote._holding(checks, candidate)  # pyright: ignore[reportPrivateUsage]
+            return initiative_promote._holding(checks, candidate)
 
         await self.report(name='error-rate', verdict='fail')
         self.assertEqual(await failed(), ['error-rate'])

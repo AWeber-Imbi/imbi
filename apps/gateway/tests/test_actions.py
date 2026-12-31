@@ -2146,7 +2146,7 @@ class ImbiClientRecordDeploymentTests(helpers.TestCase):
         )
         self.assertEqual(500, response.status_code)
         self.assertEqual(
-            actions._DEPLOYMENT_WRITE_RETRIES + 1,  # pyright: ignore[reportPrivateUsage]
+            actions._DEPLOYMENT_WRITE_RETRIES + 1,
             mock_post.await_count,
         )
 

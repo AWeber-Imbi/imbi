@@ -819,9 +819,7 @@ class SwarmRun(task.TaskRun):
         async def capture(args: Body) -> Body:
             error = typing.cast(
                 'jsonschema.exceptions.ValidationError | None',
-                jsonschema.exceptions.best_match(  # pyright: ignore[reportUnknownMemberType]
-                    validator.iter_errors(args)
-                ),
+                jsonschema.exceptions.best_match(validator.iter_errors(args)),
             )
             if error:
                 text = f'Error: invalid arguments - {error.message}'
@@ -874,7 +872,7 @@ class SwarmRun(task.TaskRun):
         self,
         data: sdk.HookInput,
         tool_use_id: str | None,
-        context: sdk.HookContext,
+        _context: sdk.HookContext,
     ) -> sdk.HookJSONOutput:
         """The policy of a task session. The engine's own tools of the
         session wait while the ticket is paused, with no other policy.
@@ -895,7 +893,7 @@ class SwarmRun(task.TaskRun):
         options: Body = self.ticket.get('options') or {}
         if write and options.get('dry_run'):
             return self._refuse(tool_use_id, 'dry_run_write')
-        output = await super().pre_tool_use(data, tool_use_id, context)
+        output = await super().pre_tool_use(data, tool_use_id, _context)
         if output or not write:
             return output
         imbi_tool = name.startswith(f'mcp__{relay.SERVER}__')

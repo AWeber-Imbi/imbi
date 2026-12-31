@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportMissingTypeArgument=false, reportUnknownParameterType=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: RUF012, TC002
 """Base HTTP client that sends each request through the broker.
 

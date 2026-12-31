@@ -6,8 +6,8 @@ import logging
 import typing
 from collections import abc
 
-import aioboto3  # pyright: ignore[reportMissingTypeStubs]
-from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+import aioboto3
+from botocore import (
     exceptions as botocore_exceptions,
 )
 
@@ -59,7 +59,7 @@ class StorageClient:
             await stack.__aenter__()
             try:
                 self._s3 = await stack.enter_async_context(
-                    self._session.client('s3', **kwargs)  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType,reportArgumentType]
+                    self._session.client('s3', **kwargs)
                 )
             except BaseException:
                 await stack.aclose()

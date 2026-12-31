@@ -2,7 +2,7 @@
 
 import logging
 
-import filetype  # pyright: ignore[reportMissingTypeStubs]
+import filetype
 
 from imbi.api import settings
 
@@ -93,7 +93,7 @@ def _validate_magic_bytes(
     if not data:
         raise UploadValidationError('File is empty')
 
-    detected = filetype.guess(data)  # pyright: ignore[reportUnknownMemberType]
+    detected = filetype.guess(data)
     if detected is None:
         raise UploadValidationError(
             f'Unable to detect file type from content; '

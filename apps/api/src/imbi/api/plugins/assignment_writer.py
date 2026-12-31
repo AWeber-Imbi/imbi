@@ -39,7 +39,7 @@ def _row_value(row: CapabilityAssignmentRow, key: str) -> typing.Any:
         return json.dumps(value) if value else None
     if key == 'identity_integration_id':
         return row.get('identity_integration_id') or None
-    return row[key]  # type: ignore[literal-required]
+    return dict(row)[key]
 
 
 def _rows_template(

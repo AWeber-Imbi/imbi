@@ -16,6 +16,8 @@ import shutil
 import tarfile
 import tempfile
 
+import pydantic
+
 from imbi.swarm import mixins, models, prompts, utils
 
 
@@ -120,7 +122,7 @@ class DockerActions(mixins.WorkflowLoggerMixin):
         # Convert file:// scheme to extracted:// for docker extract actions
         dest_url = action.destination
         if str(dest_url).startswith('file:///'):
-            dest_url = models.ResourceUrl(
+            dest_url = pydantic.AnyUrl(
                 str(dest_url).replace('file:///', 'extracted:///', 1)
             )
         dest_path = utils.resolve_path(

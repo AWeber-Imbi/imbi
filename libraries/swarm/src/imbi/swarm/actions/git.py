@@ -40,6 +40,8 @@ class GitActions(mixins.WorkflowLoggerMixin):
                     action.name,
                     action.source,
                 )
+                if action.source is None:
+                    raise RuntimeError('No source to extract')
                 if not await git.extract_file_from_commit(
                     working_directory=self.context.working_directory
                     / 'repository',
@@ -84,6 +86,8 @@ class GitActions(mixins.WorkflowLoggerMixin):
                     action.url,
                     destination_path,
                 )
+                if action.url is None:
+                    raise RuntimeError('No URL to clone')
                 await git.clone_to_directory(
                     working_directory=self.context.working_directory,
                     clone_url=action.url,

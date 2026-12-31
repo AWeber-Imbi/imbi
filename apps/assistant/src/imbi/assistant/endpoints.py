@@ -736,19 +736,24 @@ async def _run_server_tool(
             db, mcp_manager, auth_ctx, org_id
         )
         rebuild['tools'], rebuild['system'] = tools, prompt.text
+    openapi: dict[str, typing.Any] = {
+        'success': openapi_success,
+        'tool_count': openapi_count,
+    }
+    external: dict[str, typing.Any] = {
+        'success': external_success,
+        'tool_count': external_count,
+    }
     payload: dict[str, typing.Any] = {
         'success': openapi_success and external_success,
         'tool_count': openapi_count + external_count,
-        'openapi': {'success': openapi_success, 'tool_count': openapi_count},
-        'external_mcp': {
-            'success': external_success,
-            'tool_count': external_count,
-        },
+        'openapi': openapi,
+        'external_mcp': external,
     }
     if openapi_error is not None:
-        payload['openapi']['error'] = openapi_error
+        openapi['error'] = openapi_error
     if external_error is not None:
-        payload['external_mcp']['error'] = external_error
+        external['error'] = external_error
     is_error = not payload['success']
     tool_results.append(
         _tool_result_block(tb['id'], json.dumps(payload), is_error)

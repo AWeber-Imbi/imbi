@@ -489,7 +489,7 @@ class ApprovalTests(PMProposalTestCase):
             _ticket(part='Part 2', prerequisites='#1'),
         )
         accepted = await self.accept_only(proposal)
-        make = pm_proposals._make  # pyright: ignore[reportPrivateUsage]
+        make = pm_proposals._make
         calls: list[int] = []
 
         async def stop_at_second(*args: typing.Any) -> str:

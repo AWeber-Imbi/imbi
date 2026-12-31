@@ -41,8 +41,10 @@ from imbi.common.plugins.base import (
     Plugin,
     PluginManifest,
     ToolDescriptor,
+    ToolsCapability,
     WebhookActionsCapability,
     WorkflowStepDescriptor,
+    WorkflowStepsCapability,
 )
 from imbi.common.plugins.errors import PluginNotFoundError
 
@@ -261,7 +263,7 @@ def _validate_action_names(source: str, handler: type) -> str | None:
 
 def _validate_tool_names(source: str, handler: type) -> str | None:
     try:
-        descriptors = handler.tools()  # type: ignore[attr-defined]
+        descriptors = typing.cast('type[ToolsCapability]', handler).tools()
     except Exception as exc:  # noqa: BLE001 - report as a load error
         return f'{source}: tools() raised: {exc}'
     if not isinstance(descriptors, list) or any(
@@ -273,7 +275,9 @@ def _validate_tool_names(source: str, handler: type) -> str | None:
 
 def _validate_step_names(source: str, handler: type) -> str | None:
     try:
-        descriptors = handler.steps()  # type: ignore[attr-defined]
+        descriptors = typing.cast(
+            'type[WorkflowStepsCapability]', handler
+        ).steps()
     except Exception as exc:  # noqa: BLE001 - report as a load error
         return f'{source}: steps() raised: {exc}'
     if not isinstance(descriptors, list) or any(

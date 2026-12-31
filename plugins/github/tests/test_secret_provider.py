@@ -116,7 +116,7 @@ class HostAllowlistTestCase(unittest.TestCase):
 
 class ExpiryTestCase(unittest.TestCase):
     def test_expiry_is_always_aware(self) -> None:
-        expiry = github_app._expiry  # pyright: ignore[reportPrivateUsage]
+        expiry = github_app._expiry
         utc = datetime.UTC
         self.assertEqual(
             expiry('2099-01-01T00:00:00'),

@@ -106,7 +106,7 @@ class GitHubIdentity(IdentityCapability):
         if isinstance(raw, str) and raw.strip():
             return raw.split()
         if isinstance(raw, list):
-            items: list[typing.Any] = raw  # pyright: ignore[reportUnknownVariableType]
+            items: list[typing.Any] = raw
             return [str(s) for s in items]
         return list(DEFAULT_SCOPES)
 

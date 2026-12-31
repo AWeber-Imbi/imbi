@@ -61,8 +61,8 @@ async def _active_editors(
     key = _key(org_id, document_id)
     pipe = client.pipeline(transaction=False)
     pipe.zremrangebyscore(key, '-inf', time.time())
-    pipe.zrange(key, 0, -1)  # pyright: ignore[reportUnknownMemberType]
-    results = await pipe.execute()  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+    pipe.zrange(key, 0, -1)
+    results = await pipe.execute()
     return _decode_members(results[-1])
 
 
@@ -113,8 +113,8 @@ async def heartbeat_document_editing(
         # keys behind once every member has expired.
         pipe.expire(key, PRESENCE_TTL_SECONDS)
         pipe.zremrangebyscore(key, '-inf', now)
-        pipe.zrange(key, 0, -1)  # pyright: ignore[reportUnknownMemberType]
-        results = await pipe.execute()  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+        pipe.zrange(key, 0, -1)
+        results = await pipe.execute()
         editors = _decode_members(results[-1])
     except Exception:
         LOGGER.exception(

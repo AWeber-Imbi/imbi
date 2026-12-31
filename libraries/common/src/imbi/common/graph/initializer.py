@@ -9,6 +9,7 @@ import psycopg
 from psycopg import sql
 
 from imbi.common import settings
+from imbi.common.graph import client
 
 LOGGER = logging.getLogger(__name__)
 
@@ -302,7 +303,7 @@ async def _create_vlabel_indexes(
             sql.SQL(
                 'ag_catalog.agtype_access_operator('
                 'properties, \'"{}"\'::agtype)',
-            ).format(sql.SQL(attr))
+            ).format(client.trusted_sql(attr))
             for attr in attrs
         )
 
@@ -390,7 +391,7 @@ async def _assert_no_duplicates(
         sql.SQL(
             'ag_catalog.agtype_access_operator('
             'properties, \'"{}"\'::agtype) IS NOT NULL',
-        ).format(sql.SQL(attr))
+        ).format(client.trusted_sql(attr))
         for attr in attrs
     )
     await cursor.execute(

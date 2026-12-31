@@ -1178,7 +1178,7 @@ def _is_foreign_prompt(org_slug: str, namespace: str, slug: str) -> bool:
     ``.``, or a prompt in another namespace, belongs to no
     organization.
     """
-    owner = prompts._prompt_org(namespace, slug)  # pyright: ignore[reportPrivateUsage]
+    owner = prompts._prompt_org(namespace, slug)
     return owner is not None and owner != org_slug
 
 
@@ -1285,9 +1285,7 @@ async def _save_label_move(
     namespace, prompt_slug, selector = ref
     if _is_version_selector(selector):
         return None
-    await prompts._require_promote(  # pyright: ignore[reportPrivateUsage]
-        db, auth, namespace, prompt_slug, org_slug
-    )
+    await prompts._require_promote(db, auth, namespace, prompt_slug, org_slug)
     try:
         move = await _label_move(
             db, org_id, ref, snapshot.prompt_version, auth.principal_name
@@ -1302,7 +1300,7 @@ async def _save_label_move(
             f'The {org_slug!r} organization has no prompt '
             f'{namespace}/{prompt_slug}'
         )
-    prompts._check_not_archived(prompt)  # pyright: ignore[reportPrivateUsage]
+    prompts._check_not_archived(prompt)
     return statement or prompts.labels_statement(
         prompt, prompt.labels, prompt.default_label
     )
@@ -1637,7 +1635,7 @@ async def _execute(
         expect_rows=True,
     )
     try:
-        await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
+        await db._execute_batch(
             [guard, *statements],
             shared_lock=relational.organization_delete_lock_key(org_id),
         )

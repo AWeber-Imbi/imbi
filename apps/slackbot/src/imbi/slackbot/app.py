@@ -108,5 +108,5 @@ cli.command('serve')(
 
 
 @cli.callback()
-def _callback() -> None:  # pyright: ignore[reportUnusedFunction]
+def _callback() -> None:
     """Imbi Slack Bot CLI"""

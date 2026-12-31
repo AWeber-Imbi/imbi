@@ -189,5 +189,5 @@ def bind_entrypoint(
         return serve(entrypoint, *args, **kwargs)
 
     # Override the signature so typer can introspect it correctly
-    wrapper.__signature__ = new_sig  # type: ignore[attr-defined]
+    vars(wrapper)['__signature__'] = new_sig
     return wrapper

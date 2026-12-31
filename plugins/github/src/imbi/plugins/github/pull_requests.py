@@ -53,18 +53,18 @@ from imbi.plugins.github._repos import (
     resolve_repository_target,
 )
 from imbi.plugins.github.commits import (
-    _BACKFILL_MAX_WAIT_SECONDS,  # pyright: ignore[reportPrivateUsage]
-    _client,  # pyright: ignore[reportPrivateUsage]
-    _publish_best_effort,  # pyright: ignore[reportPrivateUsage]
-    _request,  # pyright: ignore[reportPrivateUsage]
-    _resolve,  # pyright: ignore[reportPrivateUsage]
-    _resolve_bearer,  # pyright: ignore[reportPrivateUsage]
-    _resolve_host_for_context,  # pyright: ignore[reportPrivateUsage]
+    _BACKFILL_MAX_WAIT_SECONDS,
+    _client,
+    _publish_best_effort,
+    _request,
+    _resolve,
+    _resolve_bearer,
+    _resolve_host_for_context,
 )
 from imbi.plugins.github.deployment import (
-    _next_page_url,  # pyright: ignore[reportPrivateUsage]
-    _parse_iso,  # pyright: ignore[reportPrivateUsage]
-    _query_param,  # pyright: ignore[reportPrivateUsage]
+    _next_page_url,
+    _parse_iso,
+    _query_param,
 )
 
 LOGGER = logging.getLogger(__name__)

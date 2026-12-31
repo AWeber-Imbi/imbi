@@ -63,7 +63,7 @@ async def issue_code(
         'scope': scope,
         'org_slug': org_slug,
     }
-    await valkey_client.set(  # pyright: ignore[reportUnknownMemberType]
+    await valkey_client.set(
         f'{_KEY_PREFIX}{code}', json.dumps(payload), ex=_TTL_SECONDS
     )
     return code
@@ -77,9 +77,7 @@ async def consume_code(
     The ``GETDEL`` makes redemption single-use: a second exchange of the
     same code finds nothing and returns ``None``.
     """
-    raw = await valkey_client.getdel(  # pyright: ignore[reportUnknownMemberType]
-        f'{_KEY_PREFIX}{code}'
-    )
+    raw = await valkey_client.getdel(f'{_KEY_PREFIX}{code}')
     if raw is None:
         return None
     if isinstance(raw, bytes):
@@ -128,7 +126,7 @@ async def issue_consent_token(
 ) -> str:
     """Store a pending authorization request and return its token."""
     token = secrets.token_urlsafe(32)
-    await valkey_client.set(  # pyright: ignore[reportUnknownMemberType]
+    await valkey_client.set(
         f'{_CONSENT_TOKEN_PREFIX}{token}',
         json.dumps(payload),
         ex=_CONSENT_TOKEN_TTL_SECONDS,
@@ -142,9 +140,7 @@ async def consume_consent_token(
     """Atomically fetch-and-delete a consent token (single use)."""
     if not token:
         return None
-    raw = await valkey_client.getdel(  # pyright: ignore[reportUnknownMemberType]
-        f'{_CONSENT_TOKEN_PREFIX}{token}'
-    )
+    raw = await valkey_client.getdel(f'{_CONSENT_TOKEN_PREFIX}{token}')
     if raw is None:
         return None
     if isinstance(raw, bytes):
@@ -165,7 +161,7 @@ async def remember_consent(
 ) -> None:
     """Record that the user approved the client for this redirect URI,
     in the organization ``org_slug``."""
-    await valkey_client.set(  # pyright: ignore[reportUnknownMemberType]
+    await valkey_client.set(
         _grant_key(
             payload['principal_id'],
             payload['client_id'],
@@ -181,7 +177,7 @@ async def consented_org(
 ) -> str | None:
     """The organization of the user's approval of this client and URI,
     or ``None`` for no approval."""
-    raw = await valkey_client.get(  # pyright: ignore[reportUnknownMemberType]
+    raw = await valkey_client.get(
         _grant_key(
             payload['principal_id'],
             payload['client_id'],

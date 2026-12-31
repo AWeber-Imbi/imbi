@@ -26,7 +26,7 @@ import orjson
 import pydantic
 
 if typing.TYPE_CHECKING:
-    from imbi.common import graph
+    from imbi.common.graph import Graph
     from imbi.common.plugins import identity
 
 SecretCapability = typing.Literal[
@@ -267,7 +267,7 @@ def parse_reference(value: str, *, field: bool = True) -> Reference:
 class SecretProviderHost(typing.Protocol):
     """The broker services that imbi-api gives each provider."""
 
-    def graph(self) -> graph.Graph:
+    def graph(self) -> Graph:
         """Return the graph of imbi-api.
 
         Raises:

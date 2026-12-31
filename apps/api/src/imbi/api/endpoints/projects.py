@@ -3672,20 +3672,19 @@ async def _execute_project_update(
         )
 
     try:
-        project = dynamic_model(
-            id=project_id,
-            team=models.Team(
-                name='',
-                slug=effective_team,
-                organization=models.Organization(
+        project = dynamic_model.model_validate(
+            {
+                **merged,
+                **extra_fields,
+                'id': project_id,
+                'team': models.Team(
                     name='',
-                    slug=org_slug,
+                    slug=effective_team,
+                    organization=models.Organization(name='', slug=org_slug),
                 ),
-            ),
-            project_types=[],
-            environments=[],
-            **merged,  # type: ignore[arg-type]
-            **extra_fields,
+                'project_types': [],
+                'environments': [],
+            }
         )
     except pydantic.ValidationError as e:
         LOGGER.warning('Validation error updating project: %s', e)
@@ -3772,7 +3771,7 @@ async def _execute_project_update(
             # imbi-common exposes ``_execute_batch`` as the host-side
             # transactional primitive (see ``project_analysis``); it is
             # single-underscore by convention, not truly private.
-            await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
+            await db._execute_batch(
                 statements,
             )
             updated = await db.execute(

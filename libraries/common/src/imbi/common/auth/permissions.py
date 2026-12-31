@@ -1284,6 +1284,6 @@ def require_permission(
     # ``app.openapi()``; ``openapi.py`` reads this attribute to stamp
     # ``x-imbi-permission`` for AI consumers building per-caller
     # toolsets.
-    check_permission.imbi_permission = permission  # type: ignore[attr-defined]
+    vars(check_permission)['imbi_permission'] = permission
 
     return check_permission

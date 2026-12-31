@@ -73,6 +73,8 @@ class FileActions(mixins.WorkflowLoggerMixin):
         file_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Append content to file
+        if action.content is None:
+            raise RuntimeError('No content to write')
         if isinstance(action.content, bytes):
             with file_path.open('ab') as f:
                 f.write(action.content)
@@ -362,6 +364,8 @@ class FileActions(mixins.WorkflowLoggerMixin):
         file_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Write content to file
+        if action.content is None:
+            raise RuntimeError('No content to write')
         if isinstance(action.content, bytes):
             with file_path.open('wb') as f:
                 f.write(action.content)

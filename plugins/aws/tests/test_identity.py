@@ -51,11 +51,11 @@ class HandlerTestCase(unittest.TestCase):
     def test_region_and_start_url_required(self) -> None:
         plugin = AWSIdentity()
         with self.assertRaises(ValueError):
-            plugin._region(  # pyright: ignore[reportPrivateUsage]
+            plugin._region(
                 _ctx(integration={}, capability={'start_url': 'https://x'})
             )
         with self.assertRaises(ValueError):
-            plugin._start_url(  # pyright: ignore[reportPrivateUsage]
+            plugin._start_url(
                 _ctx(integration={'region': 'us-east-1'}, capability={})
             )
 
@@ -666,9 +666,7 @@ class ResolveAccountOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
                 ]
 
         ctx = _ctx(environment='production')
-        account_id, _, _ = await AWSIdentity()._resolve_account(  # pyright: ignore[reportPrivateUsage]
-            _FakeDB(), ctx
-        )
+        account_id, _, _ = await AWSIdentity()._resolve_account(_FakeDB(), ctx)
         self.assertEqual(account_id, '111111111111')
 
 

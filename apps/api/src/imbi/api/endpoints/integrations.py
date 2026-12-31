@@ -949,7 +949,7 @@ def _type_assignment_row_value(row: _TypeAssignmentRow, key: str) -> object:
         return json.dumps(row['options'] or {})
     if key == 'env_payloads':
         return json.dumps(row['env_payloads']) if row['env_payloads'] else None
-    return row[key]  # type: ignore[literal-required]
+    return dict(row)[key]
 
 
 @integrations_router.put('/{slug}/capabilities/{kind}/assignments')

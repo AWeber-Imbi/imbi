@@ -444,7 +444,7 @@ class CreateCustomOpenapiTestCase(unittest.TestCase):
         mapped = '/organizations/{org_slug}/teams/'
 
         @app.get(mapped)
-        async def list_teams(  # pyright: ignore[reportUnusedFunction]
+        async def list_teams(
             org_slug: str,
         ) -> list[dict]:
             return []
@@ -519,9 +519,7 @@ class BlueprintSchemaNamespaceTestCase(unittest.TestCase):
         app = fastapi.FastAPI(title='Test', version='1.0.0')
 
         @app.get('/projects/')
-        async def list_projects() -> (  # pyright: ignore[reportUnusedFunction]
-            ProjectResponse
-        ):
+        async def list_projects() -> ProjectResponse:
             return ProjectResponse(only_the_endpoint_has_this='x')
 
         schema = openapi.create_custom_openapi(app)()
@@ -584,13 +582,13 @@ class BlueprintSchemaNamespaceTestCase(unittest.TestCase):
         # An unmapped path is enough to make FastAPI publish the
         # colliding component before the blueprint pass runs.
         @app.post('/decoys/')
-        async def create_decoy(  # pyright: ignore[reportUnusedFunction]
+        async def create_decoy(
             body: TeamBlueprintRequest,
         ) -> dict:
             return {}
 
         @app.post(mapped)
-        async def create_team(  # pyright: ignore[reportUnusedFunction]
+        async def create_team(
             org_slug: str,
             body: TeamCreate,
         ) -> dict:

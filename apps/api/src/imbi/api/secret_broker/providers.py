@@ -16,7 +16,7 @@ import uuid
 
 import pydantic
 
-from imbi.common import graph
+from imbi.common.graph import Graph
 from imbi.common.plugins import registry as plugin_registry
 from imbi.common.plugins import secrets
 from imbi.common.plugins.identity import AccessToken, TokenExchanger
@@ -167,10 +167,10 @@ class FakeProvider(secrets.SecretProvider):
 class _Host:
     """The broker services of :class:`secrets.SecretProviderHost`."""
 
-    def graph(self) -> graph.Graph:
+    def graph(self) -> Graph:
         from imbi.api import lifespans
 
-        db = lifespans._graph  # pyright: ignore[reportPrivateUsage]
+        db = lifespans._graph
         if db is None:
             raise BrokerError(
                 'secret_provider_unavailable', 'graph_unavailable'

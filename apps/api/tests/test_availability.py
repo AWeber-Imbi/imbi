@@ -83,7 +83,7 @@ class RefusalTests(unittest.TestCase):
 
     def test_off(self) -> None:
         off = {'jo@example.com': '2026-12-23'}
-        refusal = test_pm_routing._refusal  # pyright: ignore[reportPrivateUsage]
+        refusal = test_pm_routing._refusal
         for action in (
             {
                 'action': 'change_ticket',

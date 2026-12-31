@@ -36,6 +36,7 @@ import collections.abc
 import contextvars
 import functools
 import json
+import operator
 import re
 import typing
 
@@ -418,15 +419,17 @@ def _sorting_filter(
     return wrapper
 
 
-_COMPARE: dict[str, collections.abc.Callable[[object, object], object]] = {
-    'eq': lambda a, b: a == b,
-    'ne': lambda a, b: a != b,
-    'gt': lambda a, b: a > b,  # type: ignore[operator]
-    'gteq': lambda a, b: a >= b,  # type: ignore[operator]
-    'lt': lambda a, b: a < b,  # type: ignore[operator]
-    'lteq': lambda a, b: a <= b,  # type: ignore[operator]
-    'in': lambda a, b: a in b,  # type: ignore[operator]
-    'notin': lambda a, b: a not in b,  # type: ignore[operator]
+_COMPARE: dict[
+    str, collections.abc.Callable[[typing.Any, typing.Any], object]
+] = {
+    'eq': operator.eq,
+    'ne': operator.ne,
+    'gt': operator.gt,
+    'gteq': operator.ge,
+    'lt': operator.lt,
+    'lteq': operator.le,
+    'in': lambda a, b: operator.contains(b, a),
+    'notin': lambda a, b: not operator.contains(b, a),
 }
 
 

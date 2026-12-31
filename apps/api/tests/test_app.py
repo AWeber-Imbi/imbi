@@ -62,7 +62,7 @@ class CreateAppTestCase(unittest.TestCase):
         self.assertIsNotNone(
             access_log_mw, 'AccessLogMiddleware was not installed'
         )
-        assert access_log_mw is not None  # narrow for basedpyright
+        assert access_log_mw is not None  # narrow for ty
         quiet_paths = typing.cast(
             'set[str]', access_log_mw.kwargs['quiet_paths']
         )

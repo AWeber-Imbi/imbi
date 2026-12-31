@@ -57,7 +57,7 @@ See `src/imbi_slackbot/settings.py` for the full set.
 ```bash
 moon run root:setup      # install deps + pre-commit hooks
 moon run slackbot:test   # run the test suite with coverage
-moon run slackbot:lint slackbot:typecheck slackbot:format   # ruff + basedpyright + format check
+moon run slackbot:lint slackbot:typecheck slackbot:format   # ruff + ty + format check
 uv run --env-file .env.test imbi-slackbot serve   # run the bot
 ```
 

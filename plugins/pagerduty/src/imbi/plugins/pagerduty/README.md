@@ -22,7 +22,7 @@ entry points. All plugin base classes come from `imbi.common.plugins`.
 ```bash
 moon run root:setup     # uv sync + pre-commit hooks
 moon run pagerduty:test # coverage (fails under 85%)
-moon run pagerduty:lint pagerduty:typecheck pagerduty:format   # ruff + basedpyright + format check
+moon run pagerduty:lint pagerduty:typecheck pagerduty:format   # ruff + ty + format check
 ```
 
 Authentication is a PagerDuty REST API key (`auth_type='api_token'`),

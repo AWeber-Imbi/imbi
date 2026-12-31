@@ -394,7 +394,7 @@ class Reconciler:
         # webhook without the rule, and a webhook outside the org rolls
         # the delete back.
         try:
-            await self.steps.db._execute_batch(  # pyright: ignore[reportPrivateUsage]
+            await self.steps.db._execute_batch(
                 [
                     cypher.Statement(_DELETE_RULES, marker),
                     cypher.Statement(_CREATE_RULE, values, expect_rows=True),

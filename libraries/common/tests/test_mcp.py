@@ -678,7 +678,7 @@ class RememberApiKeyOwnerTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_user_owned_key_logs_the_email(self) -> None:
         """A user-owned key renders the owner, not the opaque key id."""
-        mcp._remember_api_key_owner(  # pyright: ignore[reportPrivateUsage]
+        mcp._remember_api_key_owner(
             'Bearer ik_abc123_secret', {'email': 'gavinr@aweber.com'}
         )
         self.assertEqual(
@@ -688,7 +688,7 @@ class RememberApiKeyOwnerTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_profile_without_email_is_ignored(self) -> None:
         """A profile with no email (service account) adds no label."""
-        mcp._remember_api_key_owner(  # pyright: ignore[reportPrivateUsage]
+        mcp._remember_api_key_owner(
             'Bearer ik_abc123_secret', {'is_admin': False}
         )
         self.assertEqual(
@@ -698,7 +698,7 @@ class RememberApiKeyOwnerTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_jwt_credential_is_ignored(self) -> None:
         """A JWT caller needs no label; the cache stays untouched."""
-        mcp._remember_api_key_owner(  # pyright: ignore[reportPrivateUsage]
+        mcp._remember_api_key_owner(
             'Bearer header.payload.signature', {'email': 'a@b.com'}
         )
         self.assertEqual(
@@ -708,9 +708,7 @@ class RememberApiKeyOwnerTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_credential_is_ignored(self) -> None:
         """An unauthenticated lookup has no key to label."""
-        mcp._remember_api_key_owner(  # pyright: ignore[reportPrivateUsage]
-            None, {'email': 'a@b.com'}
-        )
+        mcp._remember_api_key_owner(None, {'email': 'a@b.com'})
         self.assertEqual(
             'ik_abc123',
             await _logged_principal(b'Bearer ik_abc123_secret'),

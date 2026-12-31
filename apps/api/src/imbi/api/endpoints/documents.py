@@ -389,9 +389,7 @@ async def _create_document_impl(
         expect_rows=True,
     )
     try:
-        await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
-            [create], shared_lock=lock_key
-        )
+        await db._execute_batch([create], shared_lock=lock_key)
     except graph.StatementMatchedNothing:
         raise fastapi.HTTPException(
             status_code=404, detail=not_found_detail

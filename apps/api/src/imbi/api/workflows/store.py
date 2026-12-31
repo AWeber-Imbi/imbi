@@ -86,23 +86,23 @@ class WorkflowStore:
         self._pool = pool
 
     async def _one(
-        self, query: str, params: tuple[typing.Any, ...]
+        self, query: typing.LiteralString, params: tuple[typing.Any, ...]
     ) -> Row | None:
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cur,
         ):
-            await cur.execute(query, params)  # pyright: ignore[reportArgumentType]
+            await cur.execute(query, params)
             return await cur.fetchone()
 
     async def _all(
-        self, query: str, params: tuple[typing.Any, ...]
+        self, query: typing.LiteralString, params: tuple[typing.Any, ...]
     ) -> list[Row]:
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cur,
         ):
-            await cur.execute(query, params)  # pyright: ignore[reportArgumentType]
+            await cur.execute(query, params)
             return await cur.fetchall()
 
     async def list_all(self, organization_id: str) -> list[Row]:

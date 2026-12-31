@@ -257,8 +257,8 @@ async def forget_member_cache(org_slug: str) -> None:
     try:
         client = valkey.get_client()
         keys: list[bytes | str] = [
-            key  # pyright: ignore[reportUnknownVariableType]
-            async for key in client.scan_iter(  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
+            key
+            async for key in client.scan_iter(
                 match=f'imbi:org-member:{org_slug}:*'
             )
         ]
@@ -433,7 +433,7 @@ def org_access(
             )
         return auth
 
-    check.imbi_permission = permission  # type: ignore[attr-defined]
+    vars(check)['imbi_permission'] = permission
     return check
 
 

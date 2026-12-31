@@ -13,7 +13,7 @@ from imbi.common import slack_messages
 
 Row = dict[str, typing.Any]
 
-_ticket = test_pm_proposals._ticket  # pyright: ignore[reportPrivateUsage]
+_ticket = test_pm_proposals._ticket
 
 
 class CapTests(test_pm_proposals.PMProposalTestCase):

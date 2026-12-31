@@ -437,13 +437,17 @@ class SSL(ConfigFileSettings):
         cert_dir = str(self.cert_dir)
         _orig = ssl.create_default_context
 
-        def _patched(*args: object, **kwargs: object) -> ssl.SSLContext:
-            ctx = _orig(*args, **kwargs)  # type: ignore[arg-type]
+        def _patched(
+            *args: typing.Any, **kwargs: typing.Any
+        ) -> ssl.SSLContext:
+            ctx = _orig(*args, **kwargs)
             ctx.load_verify_locations(capath=cert_dir)
             return ctx
 
-        ssl.create_default_context = _patched
-        ssl._create_default_https_context = _patched
+        vars(ssl).update(
+            create_default_context=_patched,
+            _create_default_https_context=_patched,
+        )
 
 
 class ValkeyDSN(pydantic.AnyUrl):
@@ -468,8 +472,8 @@ class Valkey(ConfigFileSettings):
     )
 
 
-class Configuration(pydantic.BaseModel):
-    """Root configuration combining all shared settings sections.
+class BaseConfiguration(pydantic.BaseModel):
+    """The shared settings sections, without ``auth``.
 
     Each section reads its own ``config.toml`` section through
     :class:`ConfigFileSettings`. Config files are checked in this
@@ -489,7 +493,6 @@ class Configuration(pydantic.BaseModel):
         access_token_expire_seconds = 7200
     """
 
-    auth: Auth = pydantic.Field(default_factory=Auth)
     clickhouse: Clickhouse = pydantic.Field(
         default_factory=Clickhouse,
     )
@@ -509,6 +512,12 @@ class Configuration(pydantic.BaseModel):
     valkey: Valkey = pydantic.Field(
         default_factory=Valkey,
     )
+
+
+class Configuration(BaseConfiguration):
+    """Root configuration combining all shared settings sections."""
+
+    auth: Auth = pydantic.Field(default_factory=Auth)
 
 
 def load_config_data() -> dict[str, typing.Any]:

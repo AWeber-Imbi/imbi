@@ -1,6 +1,4 @@
-# Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
-# basedpyright.
-# pyright: reportOperatorIssue=false, reportOptionalMemberAccess=false
+# Moved from imbi-automations (ADR 0029).
 # ruff: noqa: PLC0208, PLR2004, RET505
 """Claude Code action implementation for AI-powered transformations.
 
@@ -267,26 +265,14 @@ class ClaudeAction(mixins.WorkflowLoggerMixin):
         agent_prompt = self.claude.get_agent_prompt(agent)
         prompt = f'{agent_prompt}\n\n---\n\n# TASK\n\n'
 
-        if agent == models.ClaudeAgentType.planning:
-            prompt_file = (
-                self.context.working_directory
-                / 'workflow'
-                / action.planning_prompt
-            )
-        elif agent == models.ClaudeAgentType.task:
-            prompt_file = (
-                self.context.working_directory
-                / 'workflow'
-                / action.task_prompt
-            )
-        elif agent == models.ClaudeAgentType.validation:
-            prompt_file = (
-                self.context.working_directory
-                / 'workflow'
-                / action.validation_prompt
-            )
-        else:
-            raise RuntimeError(f'Unknown agent: {agent}')
+        names = {
+            models.ClaudeAgentType.planning: action.planning_prompt,
+            models.ClaudeAgentType.task: action.task_prompt,
+            models.ClaudeAgentType.validation: action.validation_prompt,
+        }
+        if (name := names.get(agent)) is None:
+            raise RuntimeError(f'No prompt for agent: {agent}')
+        prompt_file = self.context.working_directory / 'workflow' / name
 
         if prompt_file.suffix == '.j2':
             data: dict[str, typing.Any] = dict(self.prompt_kwargs)

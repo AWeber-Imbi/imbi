@@ -1810,7 +1810,10 @@ def _retry_deadlock[**P, R](
                     if retried:
                         raise
                     retried = True
-                    LOGGER.warning('Deadlock in %s; retrying', method.__name__)
+                    LOGGER.warning(
+                        'Deadlock in %s; retrying',
+                        getattr(method, '__name__', method),
+                    )
         finally:
             _agents.reset(token)
 

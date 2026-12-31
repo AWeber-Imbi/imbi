@@ -12,9 +12,9 @@ import secrets as stdlib_secrets
 import typing
 import uuid
 
-import aioboto3  # pyright: ignore[reportMissingTypeStubs]
+import aioboto3
 import pydantic
-from botocore import (  # pyright: ignore[reportMissingTypeStubs]
+from botocore import (
     exceptions as botocore_exceptions,
 )
 
@@ -105,9 +105,7 @@ _AWS_UNAVAILABLE = frozenset(
 
 def client_error_code(err: botocore_exceptions.ClientError) -> str:
     """The AWS error code of ``err``. Never the message."""
-    return str(
-        err.response.get('Error', {}).get('Code', '')  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
-    )
+    return str(err.response.get('Error', {}).get('Code', ''))
 
 
 def _aws_error(err: Exception) -> secrets.BrokerError:

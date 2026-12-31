@@ -31,7 +31,7 @@ def use_plugin_providers(case: unittest.TestCase) -> None:
     from imbi.plugins.aws.secrets_manager import AwsSecretsManager
     from imbi.plugins.github.secret_provider import GitHubApp
 
-    host = providers._Host()  # pyright: ignore[reportPrivateUsage]
+    host = providers._Host()
     # Start from these providers only: a registry that an earlier test
     # loaded must not add more types.
     for patcher in (
@@ -44,7 +44,7 @@ def use_plugin_providers(case: unittest.TestCase) -> None:
             },
             clear=True,
         ),
-        mock.patch.dict(providers._LOADED, clear=True),  # pyright: ignore[reportPrivateUsage]
+        mock.patch.dict(providers._LOADED, clear=True),
         mock.patch.object(
             providers.plugin_registry, 'list_plugins', return_value=[]
         ),

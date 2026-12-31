@@ -702,8 +702,8 @@ async def _hydrate_release_train(
     # Lazy import to avoid a circular dependency: project_deployments
     # already imports ``append_deployment_event`` from this module.
     from imbi.api.endpoints.project_deployments import (
-        _handler,  # pyright: ignore[reportPrivateUsage]
-        _resolve_and_context,  # pyright: ignore[reportPrivateUsage]
+        _handler,
+        _resolve_and_context,
     )
 
     try:

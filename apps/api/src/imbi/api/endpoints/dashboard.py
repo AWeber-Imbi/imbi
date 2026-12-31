@@ -194,7 +194,7 @@ async def _check_valkey() -> DatastoreStatus:
     try:
         client = valkey.get_client()
         info = await asyncio.wait_for(
-            client.info('memory'),  # pyright: ignore[reportUnknownMemberType]
+            client.info('memory'),
             _CHECK_TIMEOUT,
         )
     except Exception as err:  # noqa: BLE001

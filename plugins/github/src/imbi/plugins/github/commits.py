@@ -54,14 +54,14 @@ from imbi.plugins.github import _app_auth
 from imbi.plugins.github._hosts import host_to_api_base, resolve_host
 from imbi.plugins.github._repos import resolve_owner_repo
 from imbi.plugins.github.deployment import (
-    _auth_headers,  # pyright: ignore[reportPrivateUsage]
-    _checks_disabled,  # pyright: ignore[reportPrivateUsage]
-    _next_page_url,  # pyright: ignore[reportPrivateUsage]
-    _parse_iso,  # pyright: ignore[reportPrivateUsage]
-    _query_param,  # pyright: ignore[reportPrivateUsage]
-    _raise_on_401,  # pyright: ignore[reportPrivateUsage]
-    _read_check_status,  # pyright: ignore[reportPrivateUsage]
-    _short_sha,  # pyright: ignore[reportPrivateUsage]
+    _auth_headers,
+    _checks_disabled,
+    _next_page_url,
+    _parse_iso,
+    _query_param,
+    _raise_on_401,
+    _read_check_status,
+    _short_sha,
 )
 
 LOGGER = logging.getLogger(__name__)
