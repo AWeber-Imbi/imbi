@@ -265,6 +265,17 @@ describe('Proposals', () => {
       section.getByRole('link', { name: 'Move SDLC-1 to testing' }),
     ).toHaveAttribute('href', '/initiatives/SDLC/decisions/p-1')
     expect(screen.getByText('No tickets wait on you.')).toBeInTheDocument()
+    vi.mocked(endpoints.listTicketTodo).mockResolvedValue({
+      proposals: [],
+      targets: {
+        answer: 4,
+        by_level: null,
+        go_no_go: 168,
+        review: 24,
+        ship: 24,
+      },
+      tickets: [],
+    })
     fireEvent.click(section.getByRole('button', { name: 'Accept' }))
     await waitFor(() =>
       expect(endpoints.acceptInitiativeProposal).toHaveBeenCalledWith(
@@ -276,8 +287,11 @@ describe('Proposals', () => {
     )
     // The decided proposal leaves the list.
     await waitFor(() =>
-      expect(endpoints.listTicketTodo).toHaveBeenCalledTimes(2),
+      expect(
+        screen.queryByRole('region', { name: 'Proposals' }),
+      ).not.toBeInTheDocument(),
     )
+    expect(screen.getByText('Nothing waits on you.')).toBeInTheDocument()
   })
 })
 
