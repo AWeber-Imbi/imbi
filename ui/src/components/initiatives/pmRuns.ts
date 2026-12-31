@@ -81,7 +81,12 @@ export function useThread(orgSlug: string, key: string) {
     isLoaded: !!messages.data && !!proposals.data,
     isLoadingOlder: messages.isFetchingNextPage || proposals.isFetchingNextPage,
     items: items
-      .filter((item) => Date.parse(item.at) >= since)
+      // A reply is older than its proposal: keep both if one is in range.
+      .filter(
+        (item) =>
+          Date.parse(item.at) >= since ||
+          (!!item.proposal && Date.parse(item.proposal.created_at) >= since),
+      )
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
     loadOlder: () => {
       if (messages.hasNextPage) void messages.fetchNextPage()

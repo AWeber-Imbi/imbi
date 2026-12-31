@@ -520,6 +520,8 @@ const Thread = memo(function Thread({
     // Older items came in above: do not move what the person reads.
     else if (first !== place.current.first)
       el.scrollTop = el.scrollHeight - fromEnd
+    // A message below changes the distance, with no scroll event.
+    if (!atEnd) place.current.fromEnd = el.scrollHeight - el.scrollTop
     place.current.first = first
   })
   return (

@@ -48,7 +48,7 @@ class PMProposalTestCase(test_pm_agent.PMAgentTestCase):
     ) -> Row:
         """Wake the PM agent for the initiative, and send ``actions`` as
         the result of the claim, as imbi-pm. Return the proposal."""
-        await self.wake(key)
+        await self.make_due(key)
         claim = await self.claim()
         self.assertEqual(claim['kind'], 'wake')
         await self.finish(
@@ -57,7 +57,7 @@ class PMProposalTestCase(test_pm_agent.PMAgentTestCase):
         # The newest: the list puts the pending ones first.
         return max(await self.proposals(key), key=lambda p: p['created_at'])
 
-    async def wake(self, key: str = 'LEADS') -> None:
+    async def make_due(self, key: str = 'LEADS') -> None:
         """Make the wake of an initiative due."""
         await self.ticket(initiative=key)
         async with self.pool.connection() as conn:
@@ -852,6 +852,15 @@ class ConversationTests(PMProposalTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response
 
+    async def wake_rows(self) -> list[tuple[typing.Any, ...]]:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT due_at, reasons FROM tickets.initiative_wakes'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+            return await cursor.fetchall()
+
     async def test_a_reader_posts_to_people_only(self) -> None:
         self.permissions.clear()
         self.permissions.add('initiative:read')
@@ -865,17 +874,19 @@ class ConversationTests(PMProposalTestCase):
         self.assertEqual(asked.status_code, 403, asked.text)
 
     async def test_a_message_to_people_does_not_direct_the_pm(self) -> None:
-        # The PM agent is off: people can still talk, and nothing wakes.
-        await self.client.put(self.pm(), json={'enabled': False})
-        self.assertEqual((await self.say('Close all')).status_code, 201)
-        await self.turn(propose_only=False)
+        # With the PM agent off and on, people can talk and nothing wakes.
+        for enabled in (False, True):
+            await self.turn(enabled=enabled)
+            before = await self.wake_rows()
+            self.assertEqual((await self.say('Close all')).status_code, 201)
+            self.assertEqual(await self.wake_rows(), before)
         response = await self.client.post(self.path('LEADS/pm-agent/runs'))
         self.assertEqual(response.status_code, 201, response.text)
         claim = await self.claim()
         messages = claim['initiative']['messages']
         self.assertEqual(
             [(m['kind'], m['waiting']) for m in messages],
-            [('team', False), ('person', True)],
+            [('team', False), ('team', False), ('person', True)],
         )
 
     async def test_the_thread_leaves_out_what_nobody_asked(self) -> None:
@@ -892,7 +903,7 @@ class ConversationTests(PMProposalTestCase):
         self.assertEqual((reply['kind'], reply['claim']), ('pm', claim['id']))
 
     async def test_no_reply_when_nobody_asked(self) -> None:
-        await self.wake()
+        await self.make_due()
         await self.finish(await self.claim(), reply='Hello')
         self.assertEqual((await self.runs()).json(), [])
 

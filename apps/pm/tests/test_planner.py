@@ -163,11 +163,14 @@ class PlannerTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_slow_organization_does_not_hold_up_others(self) -> None:
         stop = asyncio.Event()
+        slow_started = asyncio.Event()
         done: list[str] = []
 
         async def work_once(org: str) -> bool:
             if org == 'slow':
+                slow_started.set()
                 await asyncio.Event().wait()
+            await slow_started.wait()
             done.append(org)
             stop.set()
             return False
