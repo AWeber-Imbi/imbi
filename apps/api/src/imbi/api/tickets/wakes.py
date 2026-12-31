@@ -92,8 +92,11 @@ def wakes(
     if event_type == 'turn':
         return actor.kind not in ('agent', 'subagent')
     if event_type == 'check.reported':
-        # The harness reports the checks of an agent while it works.
-        return actor.channel != 'harness'
+        # The harness reports the checks of an agent while it works. A
+        # check that starts gives the PM agent nothing to act on.
+        return (
+            actor.channel != 'harness' and payload.get('verdict') != 'pending'
+        )
     if event_type == 'state.changed':
         return payload.get('to') == 'closed'
     if event_type == 'request.opened':

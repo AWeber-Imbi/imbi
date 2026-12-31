@@ -53,7 +53,7 @@ export function systemText(
     case 'attachment.removed':
       return `File removed: ${String(p.filename)}`
     case 'check.reported':
-      return `Check ${p.name}: ${p.verdict ?? 'reported'}${p.value != null ? ` (${typeof p.value === 'string' ? p.value : JSON.stringify(p.value)})` : ''}`
+      return `Check ${p.name}: ${p.timed_out ? 'no result in time' : (p.verdict ?? 'reported')}${p.value != null ? ` (${typeof p.value === 'string' ? p.value : JSON.stringify(p.value)})` : ''}`
     case 'child.created':
       return `Ticket ${p.child} created under this ticket`
     case 'control.changed':

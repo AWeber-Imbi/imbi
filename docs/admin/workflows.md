@@ -1721,7 +1721,8 @@ work sends the ticket back.
 |---|---|
 | `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
 | `name` | The name of the check, at most 100 characters |
-| `verdict` | `pass`, `fail`, or `warn`, or a reference that gives one |
+| `verdict` | `pending` when the check starts, then `pass`, `fail`, or `warn`, or a reference that gives one |
+| `timeout_minutes` | Optional, for `pending` only. The minutes to wait for the result, 1 to 1440. The default is 60 |
 | `value`, `baseline`, `delta` | Optional. A number or a short text |
 | `source` | Optional. A URL of the evidence, or a short text |
 | `sha` | Optional. The commit that the check is about |

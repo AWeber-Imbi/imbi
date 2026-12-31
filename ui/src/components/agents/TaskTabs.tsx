@@ -92,8 +92,12 @@ const VERDICT: Record<string, undefined | { kind: StatusKind; label: string }> =
   {
     fail: { kind: 'danger', label: 'Failing' },
     pass: { kind: 'success', label: 'Passing' },
+    pending: { kind: 'running', label: 'Running' },
     warn: { kind: 'warning', label: 'Watch' },
   }
+
+/** Imbi fails a pending check that gets no result in time. */
+const NO_RESULT = { kind: 'danger', label: 'No result' } as const
 
 /**
  * The latest report of each check: value, delta, baseline, verdict, and
@@ -114,7 +118,7 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
           // Only the payload fields that ADR 0020 names. Who ran the
           // check (its provenance) comes later, from the harness plan.
           const p = e.payload
-          const verdict = VERDICT[String(p.verdict)]
+          const verdict = p.timed_out ? NO_RESULT : VERDICT[String(p.verdict)]
           const delta =
             typeof p.delta === 'number' && p.delta > 0 ? `+${p.delta}` : p.delta
           const detail = [
@@ -140,6 +144,11 @@ export function ChecksTab({ events }: { events: TicketEvent[] }) {
                 {detail.length > 0 && (
                   <div className="text-tertiary text-xs">
                     {detail.join(' · ')}
+                  </div>
+                )}
+                {p.verdict === 'pending' && (
+                  <div className="text-tertiary text-xs">
+                    started <RelativeTime tooltip={false} value={e.at} />
                   </div>
                 )}
               </div>

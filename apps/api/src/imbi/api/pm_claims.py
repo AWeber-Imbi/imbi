@@ -148,7 +148,8 @@ _SIGNALS: typing.LiteralString = (
     " l.payload->'name', 'verdict', l.payload->'verdict',"
     " 'value', l.payload->'value', 'baseline', l.payload->'baseline',"
     " 'source', l.payload->'source', 'sha', l.payload->'sha',"
-    " 'environment', l.payload->'environment', 'at', l.at))"
+    " 'environment', l.payload->'environment',"
+    " 'timed_out', l.payload->'timed_out', 'at', l.at))"
     ' FROM latest AS l WHERE l.ticket_id = t.id'
     ' ORDER BY l.seq DESC LIMIT %(checks)s) AS checks,'
     " ARRAY(SELECT jsonb_build_object('ticket', p.short_id,"

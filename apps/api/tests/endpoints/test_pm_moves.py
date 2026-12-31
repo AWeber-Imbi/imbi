@@ -198,7 +198,12 @@ class FactTests(PMMoveTestCase):
             await self.store.report_check(
                 self.org,
                 short_id,
-                {'name': 'smoke', 'verdict': verdict, 'sha': 'abcdef1'},
+                {
+                    'name': 'smoke',
+                    'verdict': verdict,
+                    'sha': 'abcdef1',
+                    'timed_out': verdict == 'fail',
+                },
                 store.IMBI,
             )
         found = await self.wake()
@@ -225,8 +230,13 @@ class FactTests(PMMoveTestCase):
         )
         (check,) = ticket['checks']
         self.assertEqual(
-            (check['name'], check['verdict'], check['sha']),
-            ('smoke', 'fail', 'abcdef1'),
+            (
+                check['name'],
+                check['verdict'],
+                check['sha'],
+                check['timed_out'],
+            ),
+            ('smoke', 'fail', 'abcdef1', True),
         )
         (required,) = ticket['requires']
         self.assertIsNotNone(required.pop('at'))
@@ -478,4 +488,14 @@ class RuleTests(unittest.TestCase):
             actor = store.Actor('system', 'x', channel)  # type: ignore[arg-type]
             self.assertIs(
                 wakes.wakes('check.reported', {}, actor), expected, channel
+            )
+
+    def test_a_pending_check_does_not_wake_it(self) -> None:
+        for verdict, expected in (('pending', False), ('pass', True)):
+            self.assertIs(
+                wakes.wakes(
+                    'check.reported', {'verdict': verdict}, store.IMBI
+                ),
+                expected,
+                verdict,
             )

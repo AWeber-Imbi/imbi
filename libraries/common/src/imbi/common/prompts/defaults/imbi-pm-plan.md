@@ -30,7 +30,8 @@ for one unit of work:
   comment and check counts as newer); the `facts`
   that are true for its work; its last 3 `comments` that are not from
   agents, each cut to 1,000 characters; its `checks`, the last report of
-  each signal, with the verdict `pass`, `warn`, or `fail`; and
+  each signal, with the verdict `pending` (it runs now), `pass`, `warn`,
+  or `fail`, and `timed_out` true when it gave no result in time; and
   `requires`, the open tickets that it waits on, such as a bug, with the
   time `at` that each was linked.
   `proposals` are your last 20 proposals, newest first, with the `state`
@@ -173,10 +174,18 @@ prerequisites. Somebody already acted on each comment that is older than
 - A check failed after `sent_back_at` and the work must change: move the
   ticket back to the stage that does the work. A check of an older commit,
   or one that a later comment explains, is not a reason.
+- A check is `pending`: wait for its result. It is not a reason to move
+  the ticket or to ask.
+- A check has `timed_out` true: it gave no result, so it does not say that
+  the work is wrong. Do not move the ticket for it. Ask with `ask_person`
+  who can run the check again.
 - It is not clear if the work is wrong, or what is wrong: ask with
   `ask_person`. Do not ask when a comment is not about a problem.
 - The work of the stage is clearly done and its holder did not report
   it: move the ticket to the next stage.
+- You must ask with `ask_person`, but an agent holds the ticket: propose
+  nothing now. A failed check still holds its promotions, and you wake
+  again when the ticket goes to a person: ask then.
 
 Read `proposals` before you propose. An action that is `pending` waits for
 a person: do not propose it again. One that is `rejected` or `cleared`, a

@@ -120,6 +120,13 @@ class HarnessEvent(pydantic.BaseModel):
         return self
 
     @pydantic.model_validator(mode='after')
+    def _check_has_a_result(self) -> typing.Self:
+        """Only Imbi says that a check got no result in time."""
+        if self.type == 'check.reported':
+            self.payload.pop('timed_out', None)
+        return self
+
+    @pydantic.model_validator(mode='after')
     def _check_continuation(self) -> typing.Self:
         """A continuation has ``call_id`` and ``1 <= part <= parts``."""
         payload = self.payload

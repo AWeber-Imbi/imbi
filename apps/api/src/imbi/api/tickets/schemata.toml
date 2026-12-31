@@ -143,6 +143,7 @@ when = """
 SELECT to_regclass('tickets.events_checks_idx') IS NULL
     OR to_regclass('tickets.events_promotion_payload_idx') IS NULL
     OR to_regclass('tickets.tickets_closed_done_idx') IS NULL
+    OR to_regclass('tickets.events_pending_checks_idx') IS NULL
 """
 sql = """
 CREATE INDEX IF NOT EXISTS events_checks_idx ON tickets.events
@@ -152,6 +153,8 @@ CREATE INDEX IF NOT EXISTS events_promotion_payload_idx ON tickets.events
   USING GIN (payload) WHERE type = 'stage.promotion';
 CREATE INDEX IF NOT EXISTS tickets_closed_done_idx ON tickets.tickets
   (closed_at) WHERE status = 'closed' AND outcome = 'done_acted';
+CREATE INDEX IF NOT EXISTS events_pending_checks_idx ON tickets.events (at)
+  WHERE type = 'check.reported' AND payload->>'verdict' = 'pending';
 """
 
 # Release B: drop the views that release A left under the old names.
