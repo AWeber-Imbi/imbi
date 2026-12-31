@@ -727,26 +727,36 @@ export function ConfigurationTab({
       return
     }
     Promise.all(
-      targets.map((env) => {
+      targets.map(async (env) => {
         const cached =
           (shownValuesByEnv[env]?.[selected.key] as string | undefined) ?? ''
-        return setConfigurationValue(
-          orgSlug,
-          projectId,
-          selected.key,
-          {
-            data_type: newType,
-            secret: newType === 'secret',
-            value: cached,
-          },
-          { environment: env, source: activeSource },
-        )
+        const { id, ref } = startWrite(env, selected.key, cached)
+        try {
+          await setConfigurationValue(
+            orgSlug,
+            projectId,
+            selected.key,
+            {
+              data_type: newType,
+              secret: newType === 'secret',
+              value: cached,
+            },
+            { environment: env, source: activeSource },
+          )
+        } catch (err) {
+          settleWrite(ref, { id, value: cached })
+          throw err
+        }
+        settleWrite(ref, { id, savedAt: Date.now(), value: cached })
       }),
     )
       .then(() => {
         flashSaved()
         void queryClient.invalidateQueries({
           queryKey: ['config-keys', orgSlug, projectId],
+        })
+        void queryClient.invalidateQueries({
+          queryKey: ['config-values', orgSlug, projectId],
         })
       })
       .catch((err) => {
@@ -793,12 +803,6 @@ export function ConfigurationTab({
       const key = draft.key.trim()
       const savedAt = Date.now()
       stored = true
-      // Wait for the key lists, or the pane falls back to another key.
-      // Throws, so the form stays open while the key is not listed.
-      await queryClient.invalidateQueries(
-        { queryKey: ['config-keys', orgSlug, projectId] },
-        { throwOnError: true },
-      )
       targets.forEach((env) => {
         const value = draft.values[env]
         const ref = writeRef(env, key)
@@ -812,6 +816,12 @@ export function ConfigurationTab({
       void queryClient.invalidateQueries({
         queryKey: ['config-values', orgSlug, projectId],
       })
+      // Wait for the key lists, or the pane falls back to another key.
+      // Throws, so the form stays open while the key is not listed.
+      await queryClient.invalidateQueries(
+        { queryKey: ['config-keys', orgSlug, projectId] },
+        { throwOnError: true },
+      )
       toast.success(`Key "${key}" created`)
       setMode('view')
       if (mounted.current) setSelectedKey(key)
