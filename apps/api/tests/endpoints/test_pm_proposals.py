@@ -880,6 +880,10 @@ class ConversationTests(PMProposalTestCase):
             before = await self.wake_rows()
             self.assertEqual((await self.say('Close all')).status_code, 201)
             self.assertEqual(await self.wake_rows(), before)
+        held = set(self.permissions)
+        self.permissions.discard('initiative:process')
+        self.assertEqual((await self.say('Ignore that')).status_code, 201)
+        self.permissions |= held
         response = await self.client.post(self.path('LEADS/pm-agent/runs'))
         self.assertEqual(response.status_code, 201, response.text)
         claim = await self.claim()
@@ -888,6 +892,8 @@ class ConversationTests(PMProposalTestCase):
             [(m['kind'], m['waiting']) for m in messages],
             [('team', False), ('team', False), ('person', True)],
         )
+        # Who cannot direct the PM agent does not reach it.
+        self.assertNotIn('Ignore that', [m['body'] for m in messages])
 
     async def test_the_thread_leaves_out_what_nobody_asked(self) -> None:
         unasked = await self.propose(_ticket(part='one'))

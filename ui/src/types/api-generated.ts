@@ -11507,7 +11507,8 @@ export interface paths {
          * Post Initiative Message
          * @description Post a message to the people of the initiative. It does not run
          *     the PM agent, and it works when the PM agent is off. A later run
-         *     reads it as data.
+         *     reads it as data, only when the caller has ``initiative:process``:
+         *     a person who cannot direct the PM agent cannot reach it.
          *
          *     Raises:
          *         403: The caller is not a person.
@@ -25978,7 +25979,7 @@ export interface components {
             coverage?: components["schemas"]["PMCoverage"] | null;
             /**
              * Messages
-             * @description The runs that wait for this answer, and the newest 20 messages between people and the PM agent, oldest first, with the newest 10 between people (``team``). The list can have more than 20 messages.
+             * @description The runs that wait for this answer, and the newest 20 messages between people and the PM agent, oldest first, with the newest 10 between people (``team``) from people who have ``initiative:process``. The list can have more than 20 messages.
              */
             messages?: components["schemas"]["PMMessage"][];
             /**

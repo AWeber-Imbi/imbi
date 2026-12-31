@@ -25,7 +25,8 @@ type Row = dict[str, typing.Any]
 #: The most messages that the API returns.
 MAX_LISTED = 200
 #: The newest messages between people that a wake gives, apart from
-#: :data:`MAX_CLAIMED`, so that they do not push out the others.
+#: :data:`MAX_CLAIMED`, so that they do not push out the others. Only those
+#: from a person who can direct the PM agent (``for_pm``).
 MAX_TEAM = 10
 #: The newest messages that a wake gives to the PM agent. The runs that the
 #: claim has to answer are given too, when they are older than these. It is
@@ -57,13 +58,23 @@ async def add(
     body: str,
     reasoning: str = '',
     claim_id: uuid.UUID | None = None,
+    for_pm: bool = False,
 ) -> Row:
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(
             'INSERT INTO tickets.pm_messages (organization_id,'  # noqa: S608
-            ' initiative_id, kind, author, body, reasoning, claim)'
-            ' VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING ' + _COLUMNS,
-            (org_id, initiative_id, kind, author, body, reasoning, claim_id),
+            ' initiative_id, kind, author, body, reasoning, claim, for_pm)'
+            ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING ' + _COLUMNS,
+            (
+                org_id,
+                initiative_id,
+                kind,
+                author,
+                body,
+                reasoning,
+                claim_id,
+                for_pm,
+            ),
         )
         return typing.cast('Row', await cursor.fetchone())
 
@@ -130,7 +141,7 @@ async def recent(
             ' OR id IN (SELECT id FROM tickets.pm_messages'
             ' WHERE organization_id = %(org)s'
             ' AND initiative_id = %(initiative)s'
-            " AND kind = 'team'"
+            " AND kind = 'team' AND for_pm"
             ' ORDER BY created_at DESC, id LIMIT %(team)s))'
             ' ORDER BY created_at, id DESC',
             {
@@ -150,10 +161,20 @@ async def post(
     initiative_id: uuid.UUID,
     author: str,
     body: str,
+    for_pm: bool,
 ) -> Row:
-    """Store a message to the people. It does not wake the PM agent."""
+    """Store a message to the people. It does not wake the PM agent.
+    A later claim has it only with ``for_pm``."""
     async with db.pool.connection() as conn:
-        return await add(conn, org_id, initiative_id, 'team', author, body)
+        return await add(
+            conn,
+            org_id,
+            initiative_id,
+            'team',
+            author,
+            body,
+            for_pm=for_pm,
+        )
 
 
 async def page(
