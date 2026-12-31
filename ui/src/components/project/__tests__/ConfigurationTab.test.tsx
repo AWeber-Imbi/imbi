@@ -10,7 +10,7 @@ import {
 } from '@/api/endpoints'
 import { ConfigurationTab } from '@/components/project/ConfigurationTab'
 import { ThemeProvider } from '@/contexts/ThemeContext'
-import { render, screen, waitFor } from '@/test/utils'
+import { act, render, screen, waitFor } from '@/test/utils'
 import type { ConfigKeyValueResponse, Environment } from '@/types'
 
 vi.mock('@/api/endpoints', () => ({
@@ -238,6 +238,121 @@ describe('ConfigurationTab Duplicate action', () => {
         { environment: 'production', source: 'aws' },
       ),
     )
+  })
+})
+
+describe('ConfigurationTab value save', () => {
+  it('keeps the typed value during the write, then marks it saved', async () => {
+    vi.mocked(listConfigurationKeys).mockImplementation(
+      async () => keyList() as never,
+    )
+    stubValues({
+      production: async () => [value(PASSWORD_KEY, 'old-prod')],
+      staging: async () => [value(PASSWORD_KEY, 'old-staging')],
+    })
+    let finish = () => {}
+    vi.mocked(setConfigurationValue).mockImplementation(
+      () => new Promise<void>((resolve) => (finish = resolve)) as never,
+    )
+    renderTab()
+    const user = userEvent.setup()
+    const input = await screen.findByDisplayValue('old-staging')
+    await user.clear(input)
+    // Not `type`: its click loses focus to the panels in jsdom.
+    await user.keyboard('new-staging')
+    await user.tab()
+    expect(input).toHaveValue('new-staging')
+    expect(screen.queryByText('Staging saved')).not.toBeInTheDocument()
+
+    stubValues({
+      production: async () => [value(PASSWORD_KEY, 'old-prod')],
+      staging: async () => [value(PASSWORD_KEY, 'new-staging')],
+    })
+    finish()
+    expect(await screen.findByText('Staging saved')).toBeInTheDocument()
+    expect(input).toHaveValue('new-staging')
+  })
+})
+
+describe('ConfigurationTab unacknowledged writes', () => {
+  it('keeps the create form open when the key list does not refresh', async () => {
+    vi.mocked(setConfigurationValue).mockResolvedValue(undefined as never)
+    stubValues({
+      production: async () => [value(PASSWORD_KEY, 'pw-prod')],
+      staging: async () => [value(PASSWORD_KEY, 'pw-staging')],
+    })
+    renderTab()
+    const user = userEvent.setup()
+    const button = await duplicateButton()
+    await waitFor(() => expect(button).toBeEnabled())
+    await user.click(button)
+    vi.mocked(listConfigurationKeys).mockRejectedValue(new ApiError(403, 'no'))
+    const save = screen.getByRole('button', { name: /save/i })
+    save.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(setConfigurationValue).toHaveBeenCalled())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(save).toBeInTheDocument()
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(listConfigurationKeys).mockImplementation(
+      async () => keyList() as never,
+    )
+    stubValues({
+      production: async () => [value(PASSWORD_KEY, 'old-prod')],
+      staging: async () => [value(PASSWORD_KEY, 'old-staging')],
+    })
+  })
+
+  const edit = async (input: HTMLElement, text: string) => {
+    const user = userEvent.setup()
+    await user.clear(input)
+    await user.keyboard(text)
+    await user.tab()
+  }
+
+  it('keeps the value when the refetch after a save fails', async () => {
+    vi.mocked(setConfigurationValue).mockResolvedValue(undefined as never)
+    renderTab()
+    const input = await screen.findByDisplayValue('old-staging')
+    stubValues({ staging: () => Promise.reject(new ApiError(403, 'no')) })
+    await edit(input, 'new-staging')
+    expect(await screen.findByText('Staging saved')).toBeInTheDocument()
+    expect(input).toHaveValue('new-staging')
+  })
+
+  it('restores the last saved value when a newer save fails', async () => {
+    vi.mocked(setConfigurationValue)
+      .mockResolvedValueOnce(undefined as never)
+      .mockRejectedValueOnce(new ApiError(500, 'no'))
+    renderTab()
+    const input = await screen.findByDisplayValue('old-staging')
+    stubValues({ staging: () => Promise.reject(new ApiError(403, 'no')) })
+    await edit(input, 'first')
+    expect(await screen.findByText('Staging saved')).toBeInTheDocument()
+    await edit(input, 'second')
+    await waitFor(() => expect(input).toHaveValue('first'))
+    expect(screen.queryByText('Staging saved')).not.toBeInTheDocument()
+  })
+
+  it('keeps a newer pending value when an older save fails', async () => {
+    const fail: (() => void)[] = []
+    vi.mocked(setConfigurationValue).mockImplementation(
+      () =>
+        new Promise<void>((_, reject) =>
+          fail.push(() => reject(new ApiError(500, 'no'))),
+        ) as never,
+    )
+    renderTab()
+    const input = await screen.findByDisplayValue('old-staging')
+    await edit(input, 'a')
+    await edit(input, 'b')
+    await edit(input, 'a')
+    await waitFor(() => expect(fail).toHaveLength(3))
+    await act(async () => fail[0]())
+    expect(input).toHaveValue('a')
   })
 })
 
