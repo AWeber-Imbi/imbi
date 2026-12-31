@@ -13,6 +13,7 @@ from fastapi import testclient
 from starlette import websockets
 
 from imbi.api import realtime
+from imbi.api.auth import permissions
 from imbi.api.endpoints import initiatives
 from imbi.common import graph, lifespan, valkey
 from imbi.common import realtime as events
@@ -232,6 +233,26 @@ class RealtimeTests(unittest.TestCase):
             with self.assertRaises(websockets.WebSocketDisconnect) as raised:
                 socket.receive_json()
         self.assertEqual(raised.exception.code, realtime.UNAUTHORIZED)
+
+
+class AllowedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_one_organization_does_not_narrow_the_next(self) -> None:
+        async def narrow(
+            org_slug: str, db: object, auth: permissions.AuthContext
+        ) -> None:
+            if org_slug == 'other':
+                auth.permissions = set()
+
+        auth = permissions.AuthContext(
+            auth_method='jwt', permissions={'initiative:read'}
+        )
+        hub = realtime.Hub()
+        with mock.patch.object(realtime.organizations, 'check_member', narrow):
+            found = [
+                await hub.allowed(mock.Mock(), auth, f'initiative:{org}:A')
+                for org in ('other', 'acme')
+            ]
+        self.assertEqual(found, [False, True])
 
 
 #: The mutating routes of the PM agent of an initiative. None: it

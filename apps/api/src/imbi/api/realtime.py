@@ -331,6 +331,8 @@ class Hub:
     ) -> bool:
         parts = topic.split(':')
         entry = TOPICS[parts[0]]
+        # check_member narrows the permissions to one organization.
+        auth = auth.model_copy()
         try:
             await organizations.check_member(parts[1], db, auth)
         except fastapi.HTTPException:
