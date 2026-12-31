@@ -174,6 +174,13 @@ class RenderTestCase(PromptsTestBase):
         result = prompts.render(template='Static template')
         self.assertEqual(result, 'Static template')
 
+    def test_render_external_source_without_context(self) -> None:
+        """An external URL source does not need a context."""
+        template_file = self.working_dir / 'template.txt'
+        template_file.write_text('Static', encoding='utf-8')
+        source_url = models.ResourceUrl(f'external://{template_file}')
+        self.assertEqual(prompts.render(source=source_url), 'Static')
+
     def test_render_with_anyurl_source(self) -> None:
         """Test render with AnyUrl source."""
         # Create a template file

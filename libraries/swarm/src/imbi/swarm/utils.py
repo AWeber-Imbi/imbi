@@ -347,7 +347,7 @@ def python_init_file_path(
 
 
 def resolve_path(
-    context: models.WorkflowContext,
+    context: models.WorkflowContext | None,
     path: models.ResourceUrl | pathlib.Path | str | None,
     default_scheme: str = 'file',
 ) -> pathlib.Path:
@@ -375,18 +375,15 @@ def resolve_path(
     if not uri.scheme and default_scheme:
         uri = yarl.URL(f'{default_scheme}://{path_component}')
 
+    if uri.scheme == 'external':  # External to working directory
+        return pathlib.Path('/' + path_component)
+    if context is None:
+        raise ValueError(f'context is required for a {uri.scheme} path')
+
     match uri.scheme:
-        case 'external':  # External to working directory
-            return pathlib.Path('/' + path_component)
-        case 'extracted':
+        case 'extracted' | 'repository' | 'workflow':
             return context.working_directory / str(uri.scheme) / path_component
-        case 'file':
-            return context.working_directory / path_component
-        case 'repository':
-            return context.working_directory / str(uri.scheme) / path_component
-        case 'workflow':
-            return context.working_directory / str(uri.scheme) / path_component
-        case '':
+        case 'file' | '':
             return context.working_directory / path_component
         case _:
             raise RuntimeError(f'Invalid path scheme: {uri.scheme}')

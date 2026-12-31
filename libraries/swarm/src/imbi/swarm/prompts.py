@@ -48,15 +48,14 @@ def render(
         Rendered template as string.
 
     Raises:
-        ValueError: If source is not provided.
+        ValueError: If source is not provided, or if the source URL needs
+            a context and there is none.
     """
     if not source and not template:
         raise ValueError('source or template is required')
     if source and template:
         raise ValueError('You can not specify both source and template')
     elif isinstance(source, pydantic.AnyUrl):
-        if context is None:
-            raise ValueError('context is required for a URL source')
         source = utils.resolve_path(context, source)
     if source and not isinstance(source, pathlib.Path):
         raise RuntimeError(f'source is not a Path object: {type(source)}')
