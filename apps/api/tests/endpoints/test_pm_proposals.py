@@ -4,13 +4,14 @@ Postgres that ``root:services`` boots."""
 import typing
 import unittest
 import uuid
+from collections import abc
 from unittest import mock
 
 import orjson
 from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_pm_agent
-from imbi.api import models, pm_notices, pm_proposals
+from imbi.api import models, pm_events, pm_notices, pm_proposals
 from imbi.api.auth import permissions
 
 Row = dict[str, typing.Any]
@@ -771,6 +772,58 @@ class DecisionLogTests(PMProposalTestCase):
             self.path(f'LEADS/proposals/{uuid.uuid4()}')
         )
         self.assertEqual(response.status_code, 404, response.text)
+
+
+class RealtimeEventTests(PMProposalTestCase):
+    """Each write route of the PM agent of an initiative publishes on
+    the topic of the initiative (ADR 0023)."""
+
+    async def published(self, call: abc.Awaitable[typing.Any]) -> list[str]:
+        """The resources that ``call`` published."""
+        with mock.patch.object(pm_events.realtime, 'publish') as publish:
+            await call
+        events = [c.args[1] for c in publish.await_args_list]
+        for event in events:
+            self.assertEqual(event.topic, f'initiative:{self.org}:LEADS')
+        return [e.resource for e in events]
+
+    async def test_claim_answer_and_decisions(self) -> None:
+        await self.turn(propose_only=True)
+        first: list[Row] = []
+
+        async def propose() -> None:
+            # A part of its own: the same one is not made twice.
+            part = f'Part {len(first)}'
+            first.append(await self.propose(_ticket(part=part)))
+
+        # The claim, then the answer and the proposal.
+        self.assertEqual(
+            await self.published(propose()),
+            ['messages', 'messages', 'proposals'],
+        )
+        self.assertEqual(
+            await self.published(self.decide(first[0], 'reject')),
+            ['proposals'],
+        )
+        await propose()
+        # The decision, then what was applied.
+        self.assertEqual(
+            await self.published(self.decide(first[1], 'accept')),
+            ['proposals', 'proposals'],
+        )
+
+    async def test_run_and_failure(self) -> None:
+        await self.turn()
+        run = self.client.post(self.path('LEADS/pm-agent/runs'))
+        self.assertEqual(await self.published(run), ['messages'])
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.robot
+        claim = (await self.client.post(f'{self.pm()}/claims')).json()
+        failed = self.client.post(
+            f'{self.pm()}/claims/{claim["id"]}/failed',
+            json={'code': '502', 'error': 'No model'},
+        )
+        self.assertEqual(await self.published(failed), ['messages'])
 
 
 class NoticeTests(PMProposalTestCase):

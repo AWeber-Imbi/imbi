@@ -8,7 +8,7 @@ import typing
 import fastapi
 import pydantic
 
-from imbi.api import models
+from imbi.api import models, realtime
 from imbi.api.auth import permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.relationships import relationship_link
@@ -18,7 +18,11 @@ from imbi.common.graph import cypher as graph_cypher
 
 LOGGER = logging.getLogger(__name__)
 
-roles_router = fastapi.APIRouter(prefix='/roles', tags=['Roles'])
+roles_router = fastapi.APIRouter(
+    prefix='/roles',
+    tags=['Roles'],
+    dependencies=[fastapi.Depends(realtime.publishes_permissions)],
+)
 
 
 async def _read_role(

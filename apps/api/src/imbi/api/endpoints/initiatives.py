@@ -30,6 +30,7 @@ from imbi.api import (
     pm_chat,
     pm_claims,
     pm_digest,
+    pm_events,
     pm_notices,
     pm_proposals,
     swarms,
@@ -1834,7 +1835,7 @@ class PMClaim(pydantic.BaseModel):
     responses={204: {'description': 'The PM agent has no work now.'}},
 )
 async def claim_pm_work(
-    org_id: OrgId, db: graph.Pool, _: PlanAuth
+    org_slug: str, org_id: OrgId, db: graph.Pool, auth: PlanAuth
 ) -> PMClaim | fastapi.Response:
     """Claim the next work of the PM agent, for imbi-pm. A claim with no
     result in 10 minutes opens again.
@@ -1846,7 +1847,12 @@ async def claim_pm_work(
     found = await pm_claims.claim(db, org_id)
     if found is None:
         return fastapi.Response(status_code=204)
-    return PMClaim.model_validate(found)
+    claimed = PMClaim.model_validate(found)
+    if claimed.initiative is not None:
+        await pm_events.publish(
+            org_slug, claimed.initiative.key, auth.principal_name, 'messages'
+        )
+    return claimed
 
 
 class PMResult(pydantic.BaseModel):
@@ -1882,6 +1888,7 @@ class PMFailure(pydantic.BaseModel):
 
 @pm_agent_router.post('/claims/{claim_id}/failed', status_code=204)
 async def fail_pm_work(
+    org_slug: str,
     org_id: OrgId,
     claim_id: uuid.UUID,
     data: PMFailure,
@@ -1896,12 +1903,16 @@ async def fail_pm_work(
         404: The organization has no such open wake claim.
 
     """
-    if not await pm_chat.failed(
+    failed = await pm_chat.failed(
         db, org_id, claim_id, auth.principal_name, data.code, data.error
-    ):
+    )
+    if failed is None:
         raise fastapi.HTTPException(
             status_code=404, detail='The claim is not open'
         )
+    await pm_events.publish_for(
+        db, org_slug, org_id, failed, auth.principal_name, 'messages'
+    )
 
 
 @pm_agent_router.post('/claims/{claim_id}/done', status_code=204)
@@ -1945,6 +1956,17 @@ async def finish_pm_work(
         raise fastapi.HTTPException(
             status_code=404, detail='The claim is not open'
         ) from e
+
+    if done.initiative_id is not None:
+        await pm_events.publish_for(
+            db,
+            org_slug,
+            org_id,
+            done.initiative_id,
+            auth.principal_name,
+            'messages',
+            *(['proposals'] if proposal else []),
+        )
     if proposal is not None:
         if proposal['status'] == 'applied':
             await pm_proposals.apply(db, store, org_slug, org_id, proposal)
@@ -2110,6 +2132,7 @@ async def list_pm_runs(
 
 @initiatives_router.post('/{key}/pm-agent/runs', status_code=201)
 async def run_pm_agent(
+    org_slug: str,
     org_id: OrgId,
     key: str,
     db: graph.Pool,
@@ -2158,6 +2181,9 @@ async def run_pm_agent(
             status_code=409,
             detail=f'{pm_chat.MAX_CLAIMED} runs wait for the PM agent',
         )
+    await pm_events.publish(
+        org_slug, row['key'], auth.principal_name, 'messages'
+    )
     return PMMessage.model_validate(run)
 
 
@@ -2372,6 +2398,7 @@ def _may_decide(auth: permissions.AuthContext, row: Row) -> str:
 
 
 async def _decide(
+    org_slug: str,
     org_id: str,
     key: str,
     proposal_id: uuid.UUID,
@@ -2402,6 +2429,10 @@ async def _decide(
         raise fastapi.HTTPException(
             status_code=404, detail='Proposal not found'
         )
+    # Before an apply, which can take a while.
+    await pm_events.publish(
+        org_slug, row['key'], auth.principal_name, 'proposals'
+    )
     return row, found
 
 
@@ -2428,6 +2459,7 @@ async def accept_initiative_proposal(
 
     """
     row, found = await _decide(
+        org_slug,
         org_id,
         key,
         proposal_id,
@@ -2446,6 +2478,7 @@ async def accept_initiative_proposal(
 
 @initiatives_router.post('/{key}/proposals/{proposal_id}/reject')
 async def reject_initiative_proposal(
+    org_slug: str,
     org_id: OrgId,
     key: str,
     proposal_id: uuid.UUID,
@@ -2462,7 +2495,7 @@ async def reject_initiative_proposal(
 
     """
     row, found = await _decide(
-        org_id, key, proposal_id, db, auth, accept=False
+        org_slug, org_id, key, proposal_id, db, auth, accept=False
     )
     await pm_notices.decided(key.upper(), found)
     return await _read_proposal(db, org_id, auth, row, proposal_id)

@@ -22,6 +22,7 @@ from imbi.api import (
     openapi,
     plugins,
     preferences,
+    realtime,
     secret_broker,
     settings,
     stage_agents,
@@ -148,6 +149,7 @@ def create_app() -> fastapi.FastAPI:
             lifespans.storage_hook,
             lifespans.anthropic_hook,
             valkey.valkey_lifespan,
+            realtime.hub_lifespan,
             lifespans.score_worker_hook,
             lifespans.commit_sync_worker_hook,
             lifespans.pr_sync_worker_hook,
@@ -349,6 +351,10 @@ def create_app() -> fastapi.FastAPI:
         app.include_router(router, prefix=server_config.api_prefix)
     for router in endpoints.unprefixed_routers:
         app.include_router(router)
+    # A Starlette route: the HTTP dependencies of the app do not apply.
+    app.router.add_websocket_route(
+        server_config.api_prefix + realtime.PATH, realtime.endpoint
+    )
     agent_api.index(app, server_config.api_prefix)
     agent_tools.index(app)
     # On the app root, not under the API prefix: Prometheus scrapes it

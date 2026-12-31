@@ -11,6 +11,7 @@ import { ApiUnavailable } from './components/ApiUnavailable'
 import { AppShell } from './components/AppShell'
 import { BootstrapGate } from './components/BootstrapGate'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { RealtimeProvider } from './components/RealtimeProvider'
 import { Sk } from './components/ui/skeleton'
 import { OrganizationProvider } from './contexts/OrganizationContext'
 import { ThemeProvider } from './contexts/ThemeContext'
@@ -118,6 +119,7 @@ function App() {
     <ThemeProvider>
       <Toaster position="top-right" richColors />
       <ApiUnavailable />
+      <RealtimeProvider />
       <OrganizationProvider>
         <ErrorBoundary>
           <Suspense fallback={<PageFallback />}>

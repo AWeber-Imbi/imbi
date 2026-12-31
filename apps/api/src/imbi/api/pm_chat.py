@@ -186,10 +186,11 @@ async def failed(
     author: str,
     code: str,
     error: str,
-) -> bool:
+) -> uuid.UUID | None:
     """Record that the model call of an open wake claim failed. The claim
     stays open, so it is tried again. A repeat of the newest error is not
-    recorded again. False: the organization has no such open wake."""
+    recorded again. Return the initiative of the wake. None: the
+    organization has no such open wake."""
     async with db.pool.connection() as conn, conn.transaction():
         cursor = await conn.execute(
             'SELECT initiative_id FROM tickets.initiative_wakes'
@@ -197,7 +198,7 @@ async def failed(
             (org_id, claim_id),
         )
         if (found := await cursor.fetchone()) is None:
-            return False
+            return None
         await conn.execute(
             'UPDATE tickets.initiatives SET pm_failed_at = now(),'
             ' pm_failure_code = %s WHERE organization_id = %s AND id = %s',
@@ -211,4 +212,4 @@ async def failed(
         )
         if await cursor.fetchone() != ('error', error):
             await add(conn, org_id, found[0], 'error', author, error)
-    return True
+    return typing.cast('uuid.UUID', found[0])

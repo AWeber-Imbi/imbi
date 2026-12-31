@@ -23,6 +23,7 @@ import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { PageTabs, ZonePage } from '@/components/ZonePage'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useTopic } from '@/hooks/useRealtime'
 import { queryKeys } from '@/lib/queryKeys'
 
 const TABS = [
@@ -52,6 +53,7 @@ export function InitiativePage() {
     tab?: string
   }>()
   const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
+  useTopic(!!orgSlug && !!key && `initiative:${orgSlug}:${key.toUpperCase()}`)
   // The PM agent records and clears its failures in the background.
   const { data: initiative, error } = useInitiative(
     orgSlug,

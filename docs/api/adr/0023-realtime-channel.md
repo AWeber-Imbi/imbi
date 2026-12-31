@@ -4,7 +4,38 @@ Date: 2026-10-23
 
 ## Status
 
-Proposed
+Accepted, in part. The core is built.
+
+**Change of order (2026-12-31).** Initiatives are the first consumer of
+the channel, in place of deployments. The conversation and the decisions
+of an initiative are shared by several people, and they need the channel
+first. The deploy watch job, `notify` and the `user:` topic are not
+built. They stay as this ADR describes them.
+
+What the core has:
+
+- `/realtime`, the topic registry, `imbi.common.realtime.publish`,
+  `RealtimeProvider`, `useTopic`, `usePresence`, the invalidation
+  bridge and the fallback.
+- One topic, `initiative:<org>:<key>`, with the read permission
+  `initiative:read`. Its resources are `messages` and `proposals`. Its
+  presence state is `{"typing": boolean}`.
+
+Where the core differs from the text below:
+
+- A `permissions` event names nobody. Each pod checks again each socket
+  that has a subscription. It is published after each write of the
+  routers of roles, organization members and service accounts, after a
+  change or delete of a user or of their membership, and after the
+  delete of an organization.
+- Without a public URL, the `Origin` of the handshake can also be the
+  host of the request.
+- The contract test covers only the write routes of the PM agent of an
+  initiative. Other write routes do not publish, and the test does not
+  fail for them. Each later consumer adds its routes to the test.
+- The apply of a proposal publishes, so the retry sweep of imbi-api
+  does too. No poller changes yet. The polling of the PM tab goes away
+  with the new PM tab.
 
 Related: [ADR 0002](0002-authentication-and-authorization-architecture.md)
 (authentication), [ADR 0019](0019-apache-iggy-message-streaming.md)
@@ -146,6 +177,7 @@ checks that permission when a browser subscribes.
 
 | Topic | Read permission |
 |---|---|
+| `initiative:<org>:<key>` | `initiative:read` |
 | `org:<org>` | Membership |
 | `project:<org>:<project_id>` | `project:read` |
 | `agent:<org>:<slug>` | `agent:read` |
@@ -476,9 +508,9 @@ The work is one pull request for the core, then one per migration. Each
 pull request deletes the code it replaces. They can ship in the same
 release.
 
-1. **The core and deployments.** They go in one pull request because
-   deployments are the first feature that uses the core, and the core
-   cannot be tested end to end without one.
+1. **The core and initiatives.** They go in one pull request because
+   the core cannot be tested end to end without a consumer. The deploy
+   items below move to a later pull request.
    - The channel, the topic registry, `RealtimeProvider`, `useTopic`,
      the invalidation bridge, the fallback, and the contract test.
    - The deploy watch job, the `notify` on completion, and the limited

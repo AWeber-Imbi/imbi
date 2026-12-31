@@ -9,7 +9,7 @@ import fastapi
 import psycopg
 import pydantic
 
-from imbi.api import memory, models, preferences
+from imbi.api import memory, models, preferences, realtime
 from imbi.api.auth import organizations as organizations_auth
 from imbi.api.auth import password, permissions
 from imbi.api.endpoints import _helpers
@@ -20,6 +20,8 @@ from imbi.common import patch as json_patch
 LOGGER = logging.getLogger(__name__)
 
 users_router = fastapi.APIRouter(prefix='/users', tags=['Users'])
+# A change of what a user can read.
+_PUBLISHES = [fastapi.Depends(realtime.publishes_permissions)]
 
 
 async def _load_user_memberships(
@@ -797,6 +799,7 @@ _PATCHABLE_USER_FIELDS: tuple[typing.LiteralString, ...] = (
 
 @users_router.patch(
     '/{email}',
+    dependencies=_PUBLISHES,
     response_model=models.UserResponse,
     responses={
         409: {
@@ -999,7 +1002,7 @@ async def patch_user(
     )
 
 
-@users_router.delete('/{email}', status_code=204)
+@users_router.delete('/{email}', status_code=204, dependencies=_PUBLISHES)
 async def delete_user(
     email: str,
     db: graph.Pool,
@@ -1242,7 +1245,9 @@ async def reset_user_mfa(
     LOGGER.info('MFA reset for user %s by %s', email, auth.principal_name)
 
 
-@users_router.post('/{email}/organizations', status_code=204)
+@users_router.post(
+    '/{email}/organizations', status_code=204, dependencies=_PUBLISHES
+)
 async def add_to_organization(
     email: str,
     membership: dict[str, str],
@@ -1300,6 +1305,7 @@ async def add_to_organization(
 
 @users_router.patch(
     '/{email}/organizations/{org_slug}',
+    dependencies=_PUBLISHES,
     status_code=204,
 )
 async def update_organization_role(
@@ -1339,6 +1345,7 @@ async def update_organization_role(
 
 @users_router.delete(
     '/{email}/organizations/{org_slug}',
+    dependencies=_PUBLISHES,
     status_code=204,
 )
 async def remove_from_organization(

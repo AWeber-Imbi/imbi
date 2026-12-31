@@ -92,6 +92,12 @@ These releases need only the new image: 2.92.0, 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    tool search tool. An assistant model must be Claude 4.5 or later. Before
    you deploy, change each assistant prompt, default model, or catalog
    model that is older.
+5. Pages of initiatives now update through a WebSocket at `/realtime`
+   under the API path, for example `/api/realtime`. Before you deploy,
+   make sure that each proxy in front of Imbi passes WebSocket upgrades on
+   that path. The `Origin` of the browser must be the public URL
+   (`IMBI_API_URL`) or be in `cors_allowed_origins`. Without the socket,
+   the pages still work and show that live updates are paused.
 
 ## 2.93.0
 

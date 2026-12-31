@@ -238,6 +238,8 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/api/, ''),
           target,
+          // The /realtime WebSocket.
+          ws: true,
         },
       },
     },

@@ -7,7 +7,7 @@ import typing
 import fastapi
 import pydantic
 
-from imbi.api import harness, models
+from imbi.api import harness, models, realtime
 from imbi.api.auth import internal_services, permissions
 from imbi.api.auth import organizations as org_auth
 from imbi.api.endpoints import _helpers
@@ -20,7 +20,10 @@ LOGGER = logging.getLogger(__name__)
 service_accounts_router = fastapi.APIRouter(
     prefix='/service-accounts',
     tags=['Service Accounts'],
-    dependencies=[fastapi.Depends(_helpers.guard_internal_service_accounts)],
+    dependencies=[
+        fastapi.Depends(_helpers.guard_internal_service_accounts),
+        fastapi.Depends(realtime.publishes_permissions),
+    ],
 )
 
 #: Mounted on ``org_router``: the service accounts that the organization
@@ -28,6 +31,7 @@ service_accounts_router = fastapi.APIRouter(
 org_service_accounts_router = fastapi.APIRouter(
     prefix='/service-accounts',
     tags=['Service Accounts'],
+    dependencies=[fastapi.Depends(realtime.publishes_permissions)],
 )
 
 #: Mounted on ``org_service_accounts_router``: the routes of one
