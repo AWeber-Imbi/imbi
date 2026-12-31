@@ -335,7 +335,7 @@ unset.
 | `IMBI_API_URL` | str | `''` | Public imbi-api URL with its path prefix, for example `https://imbi.example.com/api`. The path is the API route prefix. |
 | `IMBI_PM_SA_CLIENT_ID` | str | none | Client ID of the service account of imbi-pm. Each round fails without it. See [PM Agent Service](../pm/index.md). |
 | `IMBI_PM_SA_CLIENT_SECRET` | SecretStr | none | Its client secret |
-| `IMBI_PM_POLL_INTERVAL` | float | `60.0` | Seconds between two rounds over the organizations |
+| `IMBI_PM_POLL_INTERVAL` | float | `60.0` | Seconds between two reads of the organizations |
 
 ### imbi-scheduler
 
