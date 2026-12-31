@@ -226,10 +226,44 @@ class StartTests(PMMoveTestCase):
             self.assertEqual(await cursor.fetchall(), [('review',)])
 
     async def test_not_past_a_gate(self) -> None:
-        action = await self.start(stage='production')
+        # It uses no place of the limit, so the next one fits.
+        response = await self.patch('LEADS', ticket_limit=1)
+        self.assertEqual(response.status_code, 200, response.text)
+        ticket = {
+            'action': 'create_ticket',
+            'description': 'The design is in another ticket.',
+            'reason': 'The design needs a change in this repository.',
+        }
+        proposal = await self.propose(
+            {**ticket, 'title': 'Part 1', 'stage': 'production'},
+            {**ticket, 'title': 'Part 2'},
+        )
+        first, second = proposal['actions']
+        self.assertEqual(first['state'], 'refused', first)
+        self.assertIn('approver', first['reason'])
+        self.assertEqual(second['state'], 'applied', second)
+        self.assertEqual(await self.pm_tickets(), 1)
+
+    async def test_a_process_that_goes_away_makes_no_ticket(self) -> None:
+        make = self.store.create
+
+        async def create(
+            task: tickets.NewTask, *args: typing.Any
+        ) -> typing.Any:
+            if task.origin_kind == store.PM_ORIGIN:
+                # After Imbi read the process, before it makes the ticket.
+                async with self.pool.connection() as conn:
+                    await conn.execute(
+                        "UPDATE tickets.initiatives SET stages = '[]'"
+                        ' WHERE organization_id = %s',
+                        (self.org,),
+                    )
+            return await make(task, *args)
+
+        with mock.patch.object(self.store, 'create', create):
+            action = await self.start(stage='review')
         self.assertEqual(action['state'], 'failed', action)
-        self.assertIn('approver', action['reason'])
-        self.assertIsNone(action['ticket'])
+        self.assertIn('no process', action['reason'])
         self.assertEqual(await self.pm_tickets(), 0)
 
     async def test_a_stage_that_is_not_there(self) -> None:

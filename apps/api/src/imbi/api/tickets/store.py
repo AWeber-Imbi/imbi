@@ -2003,11 +2003,7 @@ class TicketStore:
                     for p in prerequisites
                 ):
                     status = 'held'
-                process = (
-                    await _process_of(conn, initiative_id)
-                    if follows_process(task.origin_kind, task.origin)
-                    else None
-                )
+                process = await _process_for_new(conn, task, initiative_id)
                 # The process sets the stage, after the insert.
                 fields, stage = (
                     stages.split(task.custom_fields)
@@ -7458,6 +7454,28 @@ async def _process_of(
         (initiative_id,),
     )
     return row if row and row['in_force'] else None
+
+
+async def _process_for_new(
+    conn: Conn, task: NewTask, initiative_id: uuid.UUID | None
+) -> Row | None:
+    """The process that a new ticket follows.
+
+    Raises:
+        stages.StageRefused: The PM agent chose a stage, and the
+            initiative has no process now.
+
+    """
+    if not follows_process(task.origin_kind, task.origin):
+        return None
+    process = await _process_of(conn, initiative_id)
+    if (
+        process is None
+        and task.origin_kind == PM_ORIGIN
+        and stages.FIELD in task.custom_fields
+    ):
+        raise stages.StageRefused('the initiative has no process now')
+    return process
 
 
 async def _process(write: _Write) -> Row | None:

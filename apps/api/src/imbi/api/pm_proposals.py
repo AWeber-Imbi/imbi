@@ -476,15 +476,20 @@ def _flow_refusal(new: TicketMove | PersonQuestion, task: Row) -> str | None:
 
 
 def _stage_refusal(new: NewTicket, initiative: Row) -> str | None:
-    """Why a new ticket cannot start in its stage, before Imbi looks at
-    the gates and the facts."""
+    """Why a new ticket cannot start in its stage. The store checks it
+    again when it makes the ticket."""
     if new.stage is None:
         return None
     if new.action == 'create_analysis_ticket':
         return 'An analysis ticket follows no process: it has no stage'
     # With no process, a blueprint can have a field with this name.
-    if stages.index(initiative['process'], new.stage) < 0:
+    process: list[Row] = initiative['process']
+    if (at := stages.index(process, new.stage)) < 0:
         return f'The process has no stage {new.stage!r}'
+    try:
+        stages.check_pm_move(process, -1, at, ())
+    except (stages.GateOpen, stages.StageRefused) as e:
+        return str(e)
     return None
 
 
