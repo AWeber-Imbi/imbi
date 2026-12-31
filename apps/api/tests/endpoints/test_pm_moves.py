@@ -479,3 +479,13 @@ class RuleTests(unittest.TestCase):
             self.assertIs(
                 wakes.wakes('check.reported', {}, actor), expected, channel
             )
+
+    def test_a_pending_check_does_not_wake_it(self) -> None:
+        for verdict, expected in (('pending', False), ('pass', True)):
+            self.assertIs(
+                wakes.wakes(
+                    'check.reported', {'verdict': verdict}, store.IMBI
+                ),
+                expected,
+                verdict,
+            )

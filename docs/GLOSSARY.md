@@ -306,6 +306,9 @@ The person accountable for a ticket, or the service account of the agent when no
 **Ticket Role**:
 A named role on a ticket, such as product owner, held by one person in the organization.
 
+**Ticket Check**:
+A named result about the work of a ticket, such as the error rate after a deploy. It is pending from its start until it passes, warns, or fails, and only the latest report of each name counts. The checks that GitHub runs on a pull request are not ticket checks.
+
 **Summary Field**:
 A custom field that a Ticket blueprint marks to show on ticket rows, such as the delivery stage, so people see it without opening the ticket.
 

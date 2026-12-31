@@ -856,7 +856,8 @@ be closed, so that a check after the deploy that closed it counts:
 | Field | What to enter |
 |---|---|
 | `name` | The name of the check, at most 100 characters. Only the latest report of each name counts |
-| `verdict` | `pass`, `fail`, or `warn` |
+| `verdict` | `pending` when the check starts, then `pass`, `fail`, or `warn` |
+| `timeout_minutes` | Optional, for `pending` only. The minutes to wait for the result, 1 to 1440. The default is 60 |
 | `value`, `baseline`, `delta` | Optional. A number or a short text |
 | `source` | Optional. A URL of the evidence, or a short text |
 | `sha` | Optional. The commit that the check is about, 7 to 40 hex characters. With no commit, the check is about the ticket as a whole |
@@ -867,6 +868,17 @@ be closed, so that a check after the deploy that closed it counts:
  "source": "https://grafana.example.com/d/web", "sha": "3f2a9c1",
  "environment": "production"}
 ```
+
+**Report a check when it starts.** Report `pending` when the check starts,
+and the result under the same `name` when it ends. The tab shows a pending
+check as **Running**. A pending check holds the promotions of the ticket in
+the same way as a failed one, so a new run of a failed check does not let the
+promotion go. It does not wake the PM agent. When no result comes in
+`timeout_minutes`, Imbi reports the check as `fail` with `timed_out`, and the
+tab shows **No result**. That check still holds the promotions, but it does
+not send the ticket back or roll back a deploy, because it does not say that
+the work is bad. A result that comes later replaces it. Imbi cannot see a
+check that never started.
 
 **A failed check holds the next promotion.** When the latest report of a
 check of the ticket is `fail`, each promotion and release of the ticket
@@ -911,7 +923,9 @@ holds its chain, Imbi tries again at the next round.
 
 1. Open the workflow that watches the health of a deploy, for example
    **Deploy health watch**.
-2. After the step that gives the verdict, add a **Report check** step
+2. Before the watch starts, add a **Report check** step with the verdict
+   `pending`, and a `timeout_minutes` that is longer than the watch. After
+   the step that gives the verdict, add a **Report check** step
    (`report_check`). Set `ticket` to the ticket of the deployment, for
    example `{{ trigger.task_id }}`, `name` to the name of the check,
    `verdict` to the verdict of the watch, and `sha` and `environment` to

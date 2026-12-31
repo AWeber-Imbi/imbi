@@ -830,6 +830,12 @@ class RegistryTestCase(unittest.TestCase):
         for params in (
             {'ticket': 'T-1', 'name': 'error-rate', 'verdict': 'fail'},
             {
+                'ticket': 'T-1',
+                'name': 'error-rate',
+                'verdict': 'pending',
+                'timeout_minutes': 90,
+            },
+            {
                 'ticket': '{{ trigger.task_id }}',
                 'name': 'error-rate',
                 'verdict': '{{ watch.result.verdict }}',
@@ -843,6 +849,12 @@ class RegistryTestCase(unittest.TestCase):
         for params in (
             {'ticket': 'T-1', 'name': 'x', 'verdict': 'bad'},
             {'ticket': 'T-1', 'name': 'x', 'verdict': 'fail', 'sha': 'zz'},
+            {
+                'ticket': 'T-1',
+                'name': 'x',
+                'verdict': 'pending',
+                'timeout_minutes': 0,
+            },
             {'ticket': 'T-1', 'name': '', 'verdict': 'fail'},
         ):
             with (

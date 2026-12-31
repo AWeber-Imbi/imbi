@@ -287,7 +287,8 @@ async def sweep_once(
     """Republish what ClickHouse does not have and archive complete runs.
 
     Cancel the child runs of waiting ``run_workflow`` steps that ended.
-    With ``tasks``, also cancel the tasks of agent steps that ended, and
+    With ``tasks``, also cancel the tasks of agent steps that ended, fail
+    the pending checks that got no result in time, and
     with ``trigger`` too, start the missed runs of ticket changes. With
     ``deployments``, start the missed runs of finished deployments, and
     with ``releases``, those of releases of releasable projects.
@@ -322,6 +323,11 @@ async def sweep_once(
                 LOGGER.warning(
                     'ticket_state_changed retry failed', exc_info=True
                 )
+        # Before the facts, so that a promotion sees the checks that ended.
+        try:
+            await tasks.expire_checks()
+        except Exception:  # noqa: BLE001 -- the next round tries again
+            LOGGER.warning('Check expiry failed', exc_info=True)
         if db is not None and (found := db()) is not None:
             await _initiatives(found, tasks)
     await _retry_outboxes(deployments, releases)

@@ -1027,7 +1027,13 @@ class TicketCheckReport(pydantic.BaseModel):
     deploy (D9). The latest report of each ``name`` counts."""
 
     name: check_step.Name
-    verdict: typing.Literal['pass', 'fail', 'warn']
+    verdict: typing.Literal['pending', 'pass', 'fail', 'warn'] = (
+        pydantic.Field(
+            description='``pending``: the check started and has no result '
+            'yet. It holds the promotions of the ticket. Report the result '
+            'under the same name.',
+        )
+    )
     value: check_step.Value | None = None
     baseline: check_step.Value | None = None
     delta: check_step.Value | None = None
@@ -1043,11 +1049,22 @@ class TicketCheckReport(pydantic.BaseModel):
         pattern=rf'^{check_step.ENVIRONMENT}$',
         description=check_step.ENVIRONMENT_DESCRIPTION,
     )
+    timeout_minutes: check_step.TimeoutMinutes | None = None
 
     @pydantic.field_validator('sha')
     @classmethod
     def _lower(cls, value: str | None) -> str | None:
         return value and value.lower()
+
+    @pydantic.model_validator(mode='after')
+    def _timeout(self) -> typing.Self:
+        """Only a pending check waits. A workflow step can take its verdict
+        from a reference, so a timeout with a result is not an error."""
+        if self.verdict != 'pending':
+            self.timeout_minutes = None
+        elif self.timeout_minutes is None:
+            self.timeout_minutes = check_step.DEFAULT_TIMEOUT_MINUTES
+        return self
 
 
 class RelatedTask(pydantic.BaseModel):
@@ -4571,7 +4588,9 @@ async def report_ticket_check(
     a deploy. Imbi writes a ``check.reported`` event with the caller as
     the actor. A failed check holds the promotions of the ticket, and a
     check that fails after Imbi promoted the work sends the ticket back
-    (ADR 0039). The ticket can be closed: a deploy that closed it can
+    (ADR 0039). A ``pending`` check holds the promotions until its result
+    comes. With no result after ``timeout_minutes``, Imbi reports it as
+    failed. The ticket can be closed: a deploy that closed it can
     still fail its checks. Imbi watches a ticket that its deploy closed
     for 24 hours. After that time, or on a ticket that Imbi did not
     close, Imbi records the check, but the check does not send the ticket

@@ -75,6 +75,18 @@ To restart iggy-connect:
 These releases need only the new image: 2.92.0, 2.82.0, 2.76.0, 2.39.1, 2.37.0,
 2.35.1, 2.34.0, 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Unreleased
+
+1. Deploy imbi-api before you activate a workflow that reports a `pending`
+   check: an older imbi-api refuses it.
+2. Behavior change: a check with the verdict `pending` holds the promotions
+   of its ticket, and Imbi fails it when it gets no result in time. This also
+   applies to the `pending` checks that an agent harness already reports.
+3. `imbi-api setup-prompts` does not change the `imbi-pm/plan` prompt that
+   exists. To tell the PM agent about `pending` and `timed_out`, add a version
+   from `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md`
+   in the prompt CMS, and move the `stable` label to it.
+
 ## 2.93.0
 
 1. The PM agent can move a ticket to another stage of its process with

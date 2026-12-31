@@ -6,7 +6,7 @@ import typing
 import httpx
 
 from apps.api.tests.endpoints import test_agent_task_harness
-from imbi.api import models
+from imbi.api import models, tickets
 from imbi.api.auth import permissions
 
 CHECK = {
@@ -67,6 +67,123 @@ class CheckTests(test_agent_task_harness.HarnessTestCase):
             response.json()['payload'], {'name': 'smoke', 'verdict': 'pass'}
         )
 
+    async def test_a_pending_check(self) -> None:
+        for body, minutes in (
+            ({}, 60),
+            ({'timeout_minutes': 5}, 5),
+        ):
+            with self.subTest(body=body):
+                response = await self.report(
+                    {'name': 'smoke', 'verdict': 'pending', **body}
+                )
+                self.assertEqual(response.status_code, 201, response.text)
+                self.assertEqual(
+                    response.json()['payload'],
+                    {
+                        'name': 'smoke',
+                        'verdict': 'pending',
+                        'timeout_minutes': minutes,
+                    },
+                )
+        # A result does not wait.
+        response = await self.report(
+            {'name': 'smoke', 'verdict': 'pass', 'timeout_minutes': 5}
+        )
+        self.assertEqual(
+            response.json()['payload'], {'name': 'smoke', 'verdict': 'pass'}
+        )
+
+    async def age(self, minutes: int) -> None:
+        """Make each check of the ticket older."""
+        async with self.store._pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.events SET at = at - interval '1 minute' * %s"
+                " WHERE type = 'check.reported' AND ticket_id = (SELECT id"
+                ' FROM tickets.tickets WHERE organization_id = %s'
+                " AND short_id = 'T-1')",
+                (minutes, self.org),
+            )
+
+    async def checks(self) -> list[dict[str, typing.Any]]:
+        return [
+            e['payload']
+            for e in await self.events()
+            if e['type'] == 'check.reported'
+        ]
+
+    async def test_a_pending_check_expires(self) -> None:
+        pending = {
+            'name': 'smoke',
+            'verdict': 'pending',
+            'source': 'https://ci.example.com/1',
+            'timeout_minutes': 10,
+        }
+        await self.report(pending)
+        await self.report({'name': 'latency', 'verdict': 'pending'})
+        await self.age(9)
+        await self.store.expire_checks()
+        self.assertEqual(len(await self.checks()), 2)
+        await self.age(2)
+        await self.store.expire_checks()
+        await self.store.expire_checks()  # One time.
+        checks = await self.checks()
+        self.assertEqual(len(checks), 3)
+        self.assertEqual(
+            checks[-1],
+            {
+                'name': 'smoke',
+                'verdict': 'fail',
+                'source': 'https://ci.example.com/1',
+                'timed_out': True,
+            },
+        )
+        # A result that comes later counts, and the default is 60 minutes.
+        await self.report({'name': 'smoke', 'verdict': 'pass'})
+        await self.age(60)
+        await self.store.expire_checks()
+        checks = await self.checks()
+        self.assertEqual(len(checks), 5)
+        self.assertEqual(
+            checks[-1],
+            {'name': 'latency', 'verdict': 'fail', 'timed_out': True},
+        )
+
+    async def test_a_check_with_a_result_does_not_expire(self) -> None:
+        await self.report({'name': 'smoke', 'verdict': 'pending'})
+        await self.report({'name': 'smoke', 'verdict': 'warn'})
+        await self.age(2000)
+        await self.store.expire_checks()
+        self.assertEqual(len(await self.checks()), 2)
+
+    async def test_the_timeouts_of_a_harness(self) -> None:
+        """Imbi does not validate the payload of a harness."""
+        for name, timeout in (
+            ('text', 'soon'),
+            ('small', -5),
+            ('large', 10**30),
+        ):
+            await self.store.report_check(
+                self.org,
+                'T-1',
+                {
+                    'name': name,
+                    'verdict': 'pending',
+                    'timeout_minutes': timeout,
+                },
+                tickets.Actor('agent', 'x', 'harness'),
+            )
+        for minutes, expected in (
+            (2, ['small']),
+            (60, ['small', 'text']),
+            (1440, ['small', 'text', 'large']),
+        ):
+            await self.age(minutes)
+            await self.store.expire_checks()
+            self.assertEqual(
+                [c['name'] for c in await self.checks() if 'timed_out' in c],
+                expected,
+            )
+
     async def test_a_ticket_of_another_organization(self) -> None:
         self.act_as_user()
         response = await self.report(org=self.other_org)
@@ -86,6 +203,8 @@ class CheckTests(test_agent_task_harness.HarnessTestCase):
             {'name': 'x', 'verdict': 'fail', 'value': 'v' * 201},
             {'name': 'x', 'verdict': 'fail', 'value': {'a': 1}},
             {'name': 'x', 'verdict': 'fail', 'source': 's' * 2001},
+            {'name': 'x', 'verdict': 'pending', 'timeout_minutes': 0},
+            {'name': 'x', 'verdict': 'pending', 'timeout_minutes': 1441},
         ):
             with self.subTest(body=body):
                 response = await self.report(body)

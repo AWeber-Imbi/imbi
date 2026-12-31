@@ -365,6 +365,18 @@ class CheckTestCase(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(await self.check(), 'checks failed: error-rate')
 
+    async def test_a_pending_check(self) -> None:
+        self.failed = [
+            {'name': 'latency', 'verdict': 'pending'},
+            {'name': 'smoke', 'verdict': 'pending', 'sha': 'b' * 7},
+        ]
+        self.assertEqual(await self.check(), 'checks still running: latency')
+        self.failed.append({'name': 'error-rate', 'verdict': 'fail'})
+        self.assertEqual(
+            await self.check(),
+            'checks failed: error-rate; checks still running: latency',
+        )
+
     async def test_a_check_of_the_next_commit_does_not_hold(self) -> None:
         # The source serves B now; the queued promotion is still of A.
         later = deployment('staging', MERGED + HOUR, sha='b' * 40)
@@ -1285,7 +1297,7 @@ class PlanTestCase(ProcessTestCase):
 
         async def failed() -> list[str]:
             if candidate.short_id:
-                rows = await initiative_promote._failing(  # pyright: ignore[reportPrivateUsage]
+                rows = await initiative_promote._holding_checks(  # pyright: ignore[reportPrivateUsage]
                     self.graph, self.org, [self.lead]
                 )
                 checks = initiative_promote._checks_of(rows, candidate)  # pyright: ignore[reportPrivateUsage]
@@ -1297,6 +1309,9 @@ class PlanTestCase(ProcessTestCase):
 
         await self.report(name='error-rate', verdict='fail')
         self.assertEqual(await failed(), ['error-rate'])
+        # A new run of it does not hide the failure.
+        await self.report(name='error-rate', verdict='pending')
+        self.assertEqual(await failed(), ['error-rate'])
         # The latest report of a check counts.
         await self.report(name='error-rate', verdict='pass')
         self.assertEqual(await failed(), [])
@@ -1307,6 +1322,8 @@ class PlanTestCase(ProcessTestCase):
         # The claim has no ticket: the promotions of the ticket find it.
         await self.sweep()
         candidate = dataclasses.replace(candidate, short_id='')
+        self.assertEqual(await failed(), ['smoke'])
+        await self.report(name='smoke', verdict='pending', sha=SHA[:7])
         self.assertEqual(await failed(), ['smoke'])
 
     async def test_a_failed_check_after_the_promotion_rolls_back(
@@ -1385,6 +1402,23 @@ class PlanTestCase(ProcessTestCase):
         self.assertEqual(await self.finish(rollback, status='succeeded'), 204)
         await self.sweep()
         self.assertIsNone(await self.claim())
+
+    async def test_a_check_with_no_result_does_not_send_it_back(self) -> None:
+        await self.sweep()
+        claim = await self.claim()
+        assert claim
+        self.assertEqual(await self.finish(claim, status='succeeded'), 204)
+        for check in (
+            {'verdict': 'pending'},
+            {'verdict': 'fail', 'timed_out': True},
+        ):
+            await self.report(
+                name='error-rate', environment='production', **check
+            )
+            await self.sweep()
+            await self.fail_checks([claim['id']], ['error-rate'])
+            self.assertEqual(await self.stage_of(), 'production')
+            self.assertEqual(await self.check_failed(), [])
 
     async def test_a_check_before_the_success_is_recorded(self) -> None:
         # The check fails while the deploy runs, before imbi-workflows

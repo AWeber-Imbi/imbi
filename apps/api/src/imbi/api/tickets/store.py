@@ -59,6 +59,7 @@ from imbi.common.labels import (
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.llm import spend
 from imbi.common.workflows.registry import agent as agent_step
+from imbi.common.workflows.registry import report_check as check_step
 
 type Pool = psycopg_pool.AsyncConnectionPool[
     psycopg.AsyncConnection[typing.Any]
@@ -534,13 +535,36 @@ latest AS (
 #: which the worker sets after its last poll. The claim checks the row
 #: again until the deploy is sent, so a check that failed before the last
 #: claim held the row. A check with a sha is for that commit only
-#: (``versioning.same_commit``).
+#: (``versioning.same_commit``). Not a check that got no result
+#: (:meth:`TicketStore.expire_checks`): it does not say that the deploy is
+#: bad, so it must not roll it back.
 CHECK_OF_PROMOTION: typing.LiteralString = """
 l.at > p.created_at
+AND l.payload->>'timed_out' IS NULL
 AND (coalesce(l.payload->>'sha', '') = ''
      OR (p.sha <> ''
          AND (starts_with(lower(p.sha), lower(l.payload->>'sha'))
               OR starts_with(lower(l.payload->>'sha'), lower(p.sha)))))
+"""
+
+#: The ``pending`` checks with no later report of the same name that
+#: waited for longer than their timeout. A harness writes its payload with
+#: no validation, so a timeout that is not a number is the default.
+_EXPIRED_CHECKS: typing.LiteralString = """
+SELECT t.organization_id, t.short_id, e.seq, e.payload
+  FROM tickets.events AS e
+  JOIN tickets.tickets AS t ON t.id = e.ticket_id
+ WHERE e.type = 'check.reported' AND e.payload->>'verdict' = 'pending'
+   AND e.at < now() - interval '1 minute' * CASE
+         WHEN jsonb_typeof(e.payload->'timeout_minutes') = 'number'
+         THEN LEAST(GREATEST((e.payload->>'timeout_minutes')::numeric, 1),
+                    %(most)s)::float8
+         ELSE %(default)s END
+   AND NOT EXISTS (
+       SELECT 1 FROM tickets.events AS l
+        WHERE l.ticket_id = e.ticket_id AND l.type = 'check.reported'
+          AND l.payload->>'name' IS NOT DISTINCT FROM e.payload->>'name'
+          AND l.seq > e.seq)
 """
 
 #: Whether the tickets of an initiative follow its stages.
@@ -5200,6 +5224,50 @@ class TicketStore:
                     }
                 )
             return await write.event('check.reported', payload, actor)
+
+    async def expire_checks(self) -> int:
+        """Report each ``pending`` check with no result in time as failed,
+        with ``timed_out``, and return the number. The workflow that
+        started it probably stopped. The check still holds the promotions
+        of the ticket, but it does not send the ticket back. A result that
+        comes later replaces it."""
+        limits = {
+            'default': check_step.DEFAULT_TIMEOUT_MINUTES,
+            'most': check_step.MAX_TIMEOUT_MINUTES,
+        }
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                _EXPIRED_CHECKS + ' ORDER BY e.at LIMIT 500', limits
+            )
+            found = await cursor.fetchall()
+        expired = 0
+        for organization_id, short_id, seq, _ in found:
+            try:
+                async with self._write(
+                    organization_id, short_id, closed=None
+                ) as write:
+                    # The result can come before the lock.
+                    cursor = await write.conn.execute(
+                        _EXPIRED_CHECKS
+                        + ' AND e.ticket_id = %(id)s AND e.seq = %(seq)s',
+                        {**limits, 'id': write.task['id'], 'seq': seq},
+                    )
+                    row = await cursor.fetchone()
+                    if row is None:
+                        continue
+                    payload = {
+                        **row[3],
+                        'verdict': 'fail',
+                        'timed_out': True,
+                    }
+                    payload.pop('timeout_minutes', None)
+                    await write.event('check.reported', payload, IMBI)
+                    expired += 1
+            except TaskNotFound:
+                continue
+            except Exception:  # the next round tries again
+                LOGGER.exception('No expiry of a check of %s', short_id)
+        return expired
 
     async def open_request(
         self,

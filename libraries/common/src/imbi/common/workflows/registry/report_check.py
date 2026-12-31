@@ -4,7 +4,9 @@ imbi-api writes the ``check.reported`` event for the engine
 (``POST .../steps/{node_id}/report-check``), as the report-check route
 does, with the workflow service account as the actor. A failed check
 holds the promotions of the ticket, and a check that fails after Imbi
-promoted the work sends the ticket back (ADR 0039).
+promoted the work sends the ticket back (ADR 0039). A workflow reports
+``pending`` when its check starts, and the result under the same name
+when it ends.
 """
 
 import typing
@@ -36,6 +38,20 @@ Source = typing.Annotated[
         description='A URL of the evidence, or a short text.',
     ),
 ]
+#: How long a ``pending`` check waits for its result, in minutes.
+DEFAULT_TIMEOUT_MINUTES = 60
+MAX_TIMEOUT_MINUTES = 24 * 60
+TimeoutMinutes = typing.Annotated[
+    int,
+    pydantic.Field(
+        ge=1,
+        le=MAX_TIMEOUT_MINUTES,
+        description='For ``pending``: the minutes to wait for the result. '
+        'After that, Imbi reports the check as failed with no result. '
+        f'{DEFAULT_TIMEOUT_MINUTES} when empty. Not used for the other '
+        'verdicts.',
+    ),
+]
 SHA_DESCRIPTION = (
     'The commit that the check is about. With no commit, the check is '
     'about the ticket as a whole.'
@@ -53,8 +69,8 @@ class Params(pydantic.BaseModel):
     )
     name: Name
     verdict: str = pydantic.Field(
-        pattern=rf'^(?:pass|fail|warn|{graph.REFERENCE})$',
-        description='pass, fail, or warn.',
+        pattern=rf'^(?:pending|pass|fail|warn|{graph.REFERENCE})$',
+        description='pending when the check starts, then pass, fail, or warn.',
     )
     value: Value | None = None
     baseline: Value | None = None
@@ -71,6 +87,7 @@ class Params(pydantic.BaseModel):
         pattern=rf'^(?:{ENVIRONMENT}|{graph.REFERENCE})$',
         description=ENVIRONMENT_DESCRIPTION,
     )
+    timeout_minutes: TimeoutMinutes | None = None
 
 
 class Output(pydantic.BaseModel):

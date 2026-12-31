@@ -31,13 +31,14 @@ before it queues a commit, and the row is ``reviewing`` until the ticket
 closes. When the agent finds the change safe, the row is queued. Else it
 is ``declined``, and a person must promote.
 
-Agents and workflows report checks on a ticket (``check.reported``,
-D9). Imbi does not judge the health of a deploy. A failed check holds
-each promotion of the ticket (:func:`check`). When a check fails in the
-environment after Imbi shipped the promotion, :func:`react` sends the
-ticket back to the stage that builds the work, and with the stage option
-``rollback`` it queues a rollback: the row of the promotion becomes a
-``rollback`` row, which imbi-workflows ships with the rollback step.
+Agents and workflows report checks on a ticket (``check.reported``, D9).
+Imbi does not judge the health of a deploy. A failed check, or one that is
+still pending, holds each promotion of the ticket (:func:`check`). When a
+check fails in the environment after Imbi shipped the promotion,
+:func:`react` sends the ticket back to the stage that builds the work, and
+with the stage option ``rollback`` it queues a rollback: the row of the
+promotion becomes a ``rollback`` row, which imbi-workflows ships with the
+rollback step.
 """
 
 import contextlib
@@ -108,9 +109,10 @@ _NEW_TRY: typing.LiteralString = (
     ' updated_at = clock_timestamp()'
 )
 
-#: The failed checks of the tickets, each with the promotions of its
-#: ticket: a check holds each promotion of its commit (:func:`_holding`).
-_FAILED_CHECKS: typing.LiteralString = (
+#: The failed and pending checks of the tickets, each with the promotions
+#: of its ticket: a check holds each promotion of its commit
+#: (:func:`_holding`).
+_HOLDING_CHECKS: typing.LiteralString = (
     """
 WITH ticket AS (
   SELECT id, short_id FROM tickets.tickets
@@ -127,12 +129,12 @@ SELECT t.short_id, l.payload,
          WHERE s.ticket_id = t.id AND s.type = 'stage.promotion')
          AS promotions
   FROM latest AS l JOIN ticket AS t ON t.id = l.ticket_id
- WHERE l.payload->>'verdict' = 'fail'
+ WHERE l.payload->>'verdict' IN ('fail', 'pending')
 """
 )
 
-#: The failed checks of the open tickets of a claimed promotion: the
-#: tickets with a ``stage.promotion`` event of its commit.
+#: The failed and pending checks of the open tickets of a claimed
+#: promotion: the tickets with a ``stage.promotion`` event of its commit.
 _PROMOTION_CHECKS: typing.LiteralString = (
     """
 WITH ticket AS (
@@ -143,7 +145,8 @@ WITH ticket AS (
 """  # noqa: S608 - constants
     + ticket_store.LATEST_CHECKS
     + """
-SELECT l.payload FROM latest AS l WHERE l.payload->>'verdict' = 'fail'
+SELECT l.payload FROM latest AS l
+ WHERE l.payload->>'verdict' IN ('fail', 'pending')
 """
 )
 
@@ -361,8 +364,8 @@ async def check(
     checks: abc.Iterable[Row],
 ) -> str | None:
     """Why Imbi must not promote the candidate now, or ``None``. ``checks``:
-    the failed checks of its tickets. These are the checks of the
-    Deploybee gate that the promote route does not make.
+    the failed and pending checks of its tickets. These are the checks of
+    the Deploybee gate that the promote route does not make.
     The route refuses the rest when Imbi ships: ``can_promote``,
     ``allow_autonomous``, release blockers, a promotion in flight, and red
     CI."""
@@ -381,8 +384,8 @@ async def check(
         return 'Imbi does not promote projects of its type'
     if policy.opt_out_fact and _false(props.get(policy.opt_out_fact)):
         return f'the project opted out: {policy.opt_out_fact} is false'
-    if failed := _holding(checks, c):
-        return f'checks failed: {", ".join(failed)}'
+    if reason := _why_held(checks, c):
+        return reason
     if c.is_release or c.source_state is None:
         return None  # A release has no environments.
     current = c.source_state.current
@@ -406,8 +409,24 @@ async def check(
     return None
 
 
+def _why_held(checks: abc.Iterable[Row], candidate: Candidate) -> str:
+    """The checks that hold the candidate, as text. Empty: none does."""
+    failed: list[Row] = []
+    pending: list[Row] = []
+    for each in checks:
+        (pending if each['verdict'] == 'pending' else failed).append(each)
+    return '; '.join(
+        f'{what}: {", ".join(names)}'
+        for what, found in (
+            ('checks failed', failed),
+            ('checks still running', pending),
+        )
+        if (names := _holding(found, candidate))
+    )
+
+
 def _holding(checks: abc.Iterable[Row], candidate: Candidate) -> list[str]:
-    """The names of the failed checks that hold the candidate. A check with
+    """The names of the checks that hold the candidate. A check with
     a ``sha`` holds only the promotion of that commit."""
     return sorted(
         {
@@ -419,20 +438,21 @@ def _holding(checks: abc.Iterable[Row], candidate: Candidate) -> list[str]:
     )
 
 
-async def _failing(
+async def _holding_checks(
     db: graph.Graph, org_id: str, short_ids: list[str]
 ) -> list[Row]:
-    """The failed checks of the tickets, for :func:`_checks_of`."""
+    """The failed and pending checks of the tickets, for
+    :func:`_checks_of`."""
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
-        await cursor.execute(_FAILED_CHECKS, (org_id, short_ids))
+        await cursor.execute(_HOLDING_CHECKS, (org_id, short_ids))
         return await cursor.fetchall()
 
 
 def _checks_of(failing: abc.Iterable[Row], candidate: Candidate) -> list[Row]:
-    """The failed checks of the ticket of the candidate, and of each ticket
+    """The checks that hold the ticket of the candidate, and each ticket
     with a promotion of the same commit."""
     c = candidate
     promotion = {
@@ -492,7 +512,7 @@ async def plan(
     if not waiting:
         return
     policy = await _policy(db, org_id)
-    failing = await _failing(
+    failing = await _holding_checks(
         db, org_id, [task['short_id'] for task, *_ in waiting]
     )
     slugs = await agent_refs.slugs_by_id(
@@ -627,7 +647,7 @@ async def _consider(
     agent_id: str | None,
     agent_slug: str | None,
 ) -> None:
-    """``checks``: the failed checks of the tickets of the candidate,
+    """``checks``: the checks that hold the tickets of the candidate,
     ``agent_id``: the review agent of the stage, and ``agent_slug`` its
     slug, ``None`` when it is not in the organization."""
     c = candidate
@@ -977,7 +997,8 @@ async def _recheck_rollback(db: graph.Graph, row: Row) -> str | None:
 async def _promotion_checks(
     db: graph.Graph, candidate: Candidate
 ) -> list[Row]:
-    """The failed checks of the open tickets of the claimed promotion."""
+    """The failed and pending checks of the open tickets of the claimed
+    promotion."""
     c = candidate
     promotion = {
         'project_id': c.project_id,

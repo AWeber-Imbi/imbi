@@ -1367,6 +1367,11 @@ describe('Tasks', () => {
         verdict: 'fail',
       }),
       event(5, 'check.reported', { name: 'tests', verdict: 'pending' }),
+      event(6, 'check.reported', {
+        name: 'smoke',
+        timed_out: true,
+        verdict: 'fail',
+      }),
     ]
     vi.mocked(endpoints.listTicketEvents).mockImplementation(
       async (_org, _id, afterSeq) => log.filter((e) => e.seq > afterSeq),
@@ -1381,10 +1386,13 @@ describe('Tasks', () => {
       within(row).getByText('delta +38 · baseline 120ms · source grafana'),
     ).toBeInTheDocument()
     const other = screen.getByText('tests').closest('[role="listitem"]')!
-    expect(within(other).getByText('pending')).toBeInTheDocument()
+    expect(within(other).getByText('Running')).toBeInTheDocument()
+    expect(within(other).getByText(/^started/)).toBeInTheDocument()
     expect(within(other).getByText('—')).toBeInTheDocument()
+    const late = screen.getByText('smoke').closest('[role="listitem"]')!
+    expect(within(late).getByText('No result')).toBeInTheDocument()
     expect(
-      screen.getByRole('tab', { name: 'Signals and checks1 failing' }),
+      screen.getByRole('tab', { name: 'Signals and checks2 failing' }),
     ).toHaveAttribute('aria-selected', 'true')
   })
 
