@@ -72,6 +72,10 @@ async def member_org_id(
 
 OrgId = typing.Annotated[str, fastapi.Depends(member_org_id)]
 
+#: Blocks of a server-side tool: the API runs them, and they go back in
+#: the assistant turn as they are.
+_SERVER_TOOL_BLOCKS = frozenset({'server_tool_use', 'tool_search_tool_result'})
+
 # Every route is in one organization, and checks that the user is a
 # member of it. FastAPI caches the dependency, so a route that takes
 # ``OrgId`` too does not run the query again.
@@ -337,26 +341,92 @@ def _build_api_message(
     msg: models.Message,
 ) -> dict[str, typing.Any]:
     """Reconstruct Anthropic API message format."""
-    if msg.role == 'assistant' and msg.tool_use:
-        content: list[dict[str, typing.Any]] = []
-        if msg.content:
-            content.append({'type': 'text', 'text': msg.content})
-        content.extend(
+    if msg.role == 'assistant' and (msg.tool_use or msg.server_tool_blocks):
+        return _build_assistant_message(
             {
-                'type': 'tool_use',
-                'id': tb['id'],
-                'name': tb['name'],
-                'input': tb['input'],
-            }
-            for tb in msg.tool_use
+                'text': msg.content,
+                'server_blocks': msg.server_tool_blocks or [],
+            },
+            msg.tool_use or [],
         )
-        return {'role': 'assistant', 'content': content}
     if msg.role == 'user' and msg.tool_results:
         return {
             'role': 'user',
             'content': msg.tool_results,
         }
     return {'role': msg.role, 'content': msg.content}
+
+
+def _prune_tool_search(
+    messages: list[dict[str, typing.Any]],
+    tools: list[dict[str, typing.Any]] | None,
+) -> list[dict[str, typing.Any]]:
+    """Remove stored tool search data that ``tools`` cannot satisfy.
+
+    The API rejects a reference to a tool that is not in ``tools``, so
+    one renamed or removed operation would break a conversation for
+    good. Without the search tool, its blocks are removed too.
+
+    A server tool call with no result stays only while its turn runs,
+    so that a paused turn can resume. After the next user message, the
+    API rejects it.
+    """
+    names = {tool['name'] for tool in tools or []}
+    answered: set[str] = set()
+    turn_start = 0
+    for index, message in enumerate(messages):
+        if isinstance(message['content'], str):
+            if message['role'] == 'user':
+                turn_start = index
+            continue
+        answered.update(
+            block['tool_use_id']
+            for block in message['content']
+            if block['type'] == 'tool_search_tool_result'
+        )
+    pruned: list[dict[str, typing.Any]] = []
+    for index, message in enumerate(messages):
+        if isinstance(message['content'], str):
+            pruned.append(message)
+            continue
+        content: list[dict[str, typing.Any]] = []
+        for block in message['content']:
+            if block['type'] in _SERVER_TOOL_BLOCKS:
+                if mcp.TOOL_SEARCH_NAME not in names:
+                    continue
+                if (
+                    block['type'] == 'server_tool_use'
+                    and index < turn_start
+                    and block['id'] not in answered
+                ):
+                    continue
+                result: typing.Any = block.get('content')
+                if 'tool_references' in (result or {}):
+                    found: list[dict[str, str]] = result['tool_references']
+                    references = [
+                        reference
+                        for reference in found
+                        if reference['tool_name'] in names
+                    ]
+                    pruned_block = {
+                        **block,
+                        'content': {**result, 'tool_references': references},
+                    }
+                    content.append(pruned_block)
+                    continue
+            content.append(block)
+        if content:
+            pruned.append({**message, 'content': content})
+    return pruned
+
+
+def _parse_tool_input(raw: str) -> dict[str, typing.Any]:
+    """Parse the streamed JSON input of a tool call."""
+    try:
+        parsed: dict[str, typing.Any] = json.loads(raw or '{}')
+    except json.JSONDecodeError:
+        return {}
+    return parsed
 
 
 def _sse_event(event_type: str, data: typing.Any) -> str:
@@ -410,18 +480,23 @@ async def _process_stream_events(
     tool_use_blocks: list[dict[str, typing.Any]],
     state: dict[str, typing.Any],
 ) -> collections.abc.AsyncIterator[str]:
-    """Process streaming events from the Anthropic API."""
-    current_tool_id: str | None = None
-    current_tool_name: str | None = None
+    """Process streaming events from the Anthropic API.
+
+    The blocks of server-side tools go to ``state['server_blocks']``,
+    to be sent back to the model as they are.
+    """
+    # The tool call whose input is streaming. A server tool call is a
+    # dumped block, so it has a ``type``.
+    current: dict[str, typing.Any] | None = None
     current_tool_input = ''
 
     async for event in stream:
         if event.type == 'content_block_start':
             block = event.content_block
+            current_tool_input = ''
             if block.type == 'tool_use':
-                current_tool_id = block.id
-                current_tool_name = block.name
-                current_tool_input = ''
+                current = {'id': block.id, 'name': block.name, 'input': {}}
+                tool_use_blocks.append(current)
                 yield _sse_event(
                     'tool_use_start',
                     {
@@ -429,6 +504,10 @@ async def _process_stream_events(
                         'name': block.name,
                     },
                 )
+            elif block.type in _SERVER_TOOL_BLOCKS:
+                kept = block.model_dump(mode='json', exclude_none=True)
+                state['server_blocks'].append(kept)
+                current = kept if block.type == 'server_tool_use' else None
         elif event.type == 'content_block_delta':
             delta = event.delta
             if delta.type == 'text_delta':
@@ -436,28 +515,17 @@ async def _process_stream_events(
                 yield _sse_event('text', {'text': delta.text})
             elif delta.type == 'input_json_delta':
                 current_tool_input += delta.partial_json
-                yield _sse_event(
-                    'tool_input',
-                    {
-                        'partial_json': (delta.partial_json),
-                    },
-                )
+                if current is None or 'type' not in current:
+                    yield _sse_event(
+                        'tool_input',
+                        {
+                            'partial_json': (delta.partial_json),
+                        },
+                    )
         elif event.type == 'content_block_stop':
-            if current_tool_id and current_tool_name:
-                try:
-                    parsed = json.loads(current_tool_input or '{}')
-                except json.JSONDecodeError:
-                    parsed = {}
-                tool_use_blocks.append(
-                    {
-                        'id': current_tool_id,
-                        'name': current_tool_name,
-                        'input': parsed,
-                    }
-                )
-                current_tool_id = None
-                current_tool_name = None
-                current_tool_input = ''
+            if current is not None:
+                current['input'] = _parse_tool_input(current_tool_input)
+                current = None
             yield _sse_event('content_block_stop', {})
         elif event.type == 'message_delta':
             state['stop_reason'] = event.delta.stop_reason
@@ -476,6 +544,7 @@ def _build_assistant_message(
     content: list[dict[str, typing.Any]] = []
     if state['text']:
         content.append({'type': 'text', 'text': state['text']})
+    content.extend(state['server_blocks'])
     content.extend(
         {
             'type': 'tool_use',
@@ -497,20 +566,26 @@ async def _build_tools_and_system(
     """Build the Anthropic tool payload and system prompt from
     the current MCP, server, and client tool sets. The external MCP
     tools are those of the conversation's organization.
+
+    The Imbi API tools number in the hundreds, so they load only when
+    the model finds them with the tool search tool.
     """
     ext_manager = await external_mcp.get_manager(db, org_id)
     await ext_manager.sync_enabled(db)
-    all_tools = (
-        mcp_manager.get_tools()
-        + mcp.get_server_tools()
-        + client_tools.get_tools()
-        + ext_manager.get_tools()
-    )
+    deferred = mcp_manager.get_tools()
+    all_tools = [
+        *([mcp.TOOL_SEARCH] if deferred else []),
+        *mcp.get_server_tools(),
+        *client_tools.get_tools(),
+        *ext_manager.get_tools(),
+        *({**tool, 'defer_loading': True} for tool in deferred),
+    ]
     system = await system_prompt.build_system_prompt(
         db,
         auth_ctx,
         org_id=org_id,
         tool_names=[
+            *([mcp.TOOL_SEARCH_NAME] if deferred else []),
             *mcp_manager.get_tool_names(),
             mcp.REFRESH_TOOL_NAME,
             *client_tools.get_tool_names(),
@@ -759,6 +834,9 @@ async def _persist_tool_round(
     the conversation with an orphan ``tool_use`` — which would make
     every future ``send_message`` 400 with "tool_use ids were found
     without tool_result blocks immediately after".
+
+    A paused turn (``pause_turn``) has no tool results: only the
+    assistant message is written.
     """
     await age_ops.add_message(
         db,
@@ -766,15 +844,17 @@ async def _persist_tool_round(
         role='assistant',
         content=state['text'],
         tool_use=tool_use_blocks,
+        server_tool_blocks=state['server_blocks'] or None,
         token_usage=(state['usage'] or None),
     )
-    await age_ops.add_message(
-        db,
-        conversation_id=conversation_id,
-        role='user',
-        content='',
-        tool_results=tool_results,
-    )
+    if tool_results:
+        await age_ops.add_message(
+            db,
+            conversation_id=conversation_id,
+            role='user',
+            content='',
+            tool_results=tool_results,
+        )
 
 
 async def _stream_response(
@@ -809,6 +889,7 @@ async def _stream_response(
         'text': '',
         'stop_reason': None,
         'usage': {},
+        'server_blocks': [],
     }
 
     for _round in range(max_rounds):
@@ -819,6 +900,7 @@ async def _stream_response(
             'text': '',
             'stop_reason': None,
             'usage': {},
+            'server_blocks': [],
         }
         tool_use_blocks: list[dict[str, typing.Any]] = []
 
@@ -827,7 +909,9 @@ async def _stream_response(
             'model': model,
             'max_tokens': max_tokens,
             'system': system,
-            'messages': api_messages,
+            'messages': _prune_tool_search(api_messages, tools),
+            # Each round resends the turn so far: cache it for the next.
+            'cache_control': {'type': 'ephemeral'},
         }
         if tools:
             kwargs['tools'] = tools
@@ -851,6 +935,14 @@ async def _stream_response(
             return
 
         accumulated_text += state['text']
+
+        if state['stop_reason'] == 'pause_turn':
+            # A long server-side tool run: send the turn back to resume.
+            api_messages.append(_build_assistant_message(state, []))
+            await asyncio.shield(
+                _persist_tool_round(db, conversation_id, state, [], [])
+            )
+            continue
 
         if state['stop_reason'] != 'tool_use' or not tool_use_blocks:
             if state['stop_reason'] == 'max_tokens':
@@ -913,7 +1005,8 @@ async def _stream_response(
             f'\n\n[Stopped after {max_rounds} tool rounds. The work is '
             'not complete. Send "continue" to resume.]'
         )
-        state['text'] = notice
+        # The last round stored its blocks: do not store them again.
+        state.update(text=notice, server_blocks=[])
         accumulated_text += notice
         yield _sse_event('text', {'text': notice})
 
@@ -927,6 +1020,7 @@ async def _stream_response(
         conversation_id=conversation_id,
         role='assistant',
         content=state['text'],
+        server_tool_blocks=state['server_blocks'] or None,
         token_usage=(state['usage'] or None),
     )
 
