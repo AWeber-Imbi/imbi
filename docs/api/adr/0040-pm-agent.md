@@ -110,8 +110,9 @@ initiative has no more than one open claim.
 All who can read the initiative see one conversation and can write to the
 other people in it. To ask the PM agent needs the permissions of a run. A
 message to the people never wakes the PM agent. A later wake gives it to the
-PM agent as data: it is never an instruction or an approval, so a person who
-can only read the initiative cannot direct the PM agent with it.
+PM agent only when its author had `initiative:process` when they posted it, so
+a person who can only read the initiative cannot direct the PM agent with it.
+The PM agent reads it as data: it is never an instruction or an approval.
 
 The PM agent replies only to a run that a person asked for. To ask people
 something without that, it makes a proposal. The conversation shows a
