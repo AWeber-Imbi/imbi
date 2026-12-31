@@ -24,6 +24,9 @@ owner team of a swarm, in ``slack_channel``, that a run finished or
 paused (:func:`post_swarm_run`).
 An entry with ``handoff`` set and no ``recipient`` tells a team, in
 ``slack_channel``, that a ticket waits for a person and nobody has it.
+An entry with ``proposal`` set is a proposal of the PM agent that waits
+for a person. ``short_id`` and ``ticket_title`` are the key and the name
+of its initiative. The form accepts or rejects the whole proposal.
 
 """
 
@@ -62,6 +65,8 @@ GROUP = 'imbi-slackbot'
 METADATA_KEY = 'ticket_request'
 APPROVE = 'Approve'
 REJECT = 'Reject'
+#: The choice that approves a proposal of the PM agent, as in the UI.
+ACCEPT = 'Accept'
 #: The most options that a select and a radio take.
 _MAX_OPTIONS = 100
 _MAX_RADIO = 10
@@ -529,7 +534,10 @@ def form_spec(entry: Entry) -> forms.FormSpec:
                 'type': 'radio',
                 'id': 'decision',
                 'label': 'Decision',
-                'options': [APPROVE, REJECT],
+                'options': [
+                    ACCEPT if entry.get('proposal') else APPROVE,
+                    REJECT,
+                ],
             }
         ]
     elif options and _choosable(options):
@@ -573,6 +581,8 @@ def form_spec(entry: Entry) -> forms.FormSpec:
 def resolution(entry: Entry, values: dict[str, typing.Any]) -> Entry | None:
     """Return the resolve body for the answers; ``None`` when empty."""
     if entry['kind'] == 'approval':
+        if values.get('decision') == ACCEPT:
+            return {'status': 'accepted'}
         if values.get('decision') == APPROVE:
             return {
                 'status': 'approved',
@@ -602,6 +612,13 @@ async def _resolve(
         f'/organizations/{entry["org_slug"]}/tickets/{entry["short_id"]}'
         f'/requests/{entry["request_id"]}/resolve'
     )
+    if entry.get('proposal'):
+        verb = 'accept' if body['status'] == 'accepted' else 'reject'
+        path = (
+            f'/organizations/{entry["org_slug"]}/initiatives'
+            f'/{entry["short_id"]}/proposals/{entry["request_id"]}/{verb}'
+        )
+        body = {}
     try:
         async with identity.api_client(user) as client:
             response = await client.post(path, json=body)
@@ -619,6 +636,13 @@ def _check(entry: Entry, response: httpx.Response) -> None:
     """
     if response.is_success:
         return
+    if entry.get('proposal') and response.status_code in (403, 404, 409):
+        # The detail of these routes is a sentence.
+        detail = identity.response_detail(response)
+        raise forms.Rejected(
+            f'{detail or "The proposal is gone"}.',
+            retry=response.status_code == 403,
+        )
     if response.status_code == 403:
         raise forms.Rejected('You do not have the ticket:resolve permission.')
     if response.status_code in (404, 409):
@@ -646,8 +670,9 @@ async def _post_form(
         LOGGER.info('No form for %s: %s', entry['request_id'], err)
         # Do not repeat the question: slackwright refused it, for
         # example because it asks for a secret.
+        what = 'proposal' if entry.get('proposal') else 'ticket'
         text = (
-            f'{_heading(entry)}\n\nThis ticket needs input. Answer it in Imbi.'
+            f'{_heading(entry)}\n\nThis {what} needs input. Answer it in Imbi.'
         )
         await render.post_markdown(slack, channel, None, text)
         return
@@ -752,7 +777,8 @@ def _resolved_blocks(
     answer in the UI can be for the person on the ticket only.
     """
     status = entry['status']
-    header = blocks.plain(f'{entry["short_id"]} {status}')
+    what = ' proposal' if entry.get('proposal') else ''
+    header = blocks.plain(f'{entry["short_id"]}{what} {status}')
     resolved: list[Entry] = [
         {'type': 'header', 'text': header},
         {'type': 'markdown', 'text': summary},
@@ -821,7 +847,14 @@ async def _direct_channel(slack: SlackClient, email: str) -> str:
 
 
 def _heading(entry: Entry) -> str:
-    """Return a Markdown line that names and links the ticket."""
+    """Return a Markdown line that names and links the ticket, or the
+    initiative of a proposal."""
+    if entry.get('proposal'):
+        key = entry['short_id']
+        url = links.proposal_url(key, entry['request_id'])
+        name = f'[{key}]({url})' if url else key
+        title = render.neutralize_broadcasts(entry['ticket_title'])
+        return f'**{name}** · {title}'
     return handoffs.heading(
         entry['short_id'], entry['ticket_title'], entry['org_slug']
     )

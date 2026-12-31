@@ -781,6 +781,31 @@ async def list_for(
         return await cursor.fetchall()
 
 
+_PENDING: typing.LiteralString = (
+    'SELECT p.*, to_jsonb(i) AS initiative'
+    ' FROM tickets.initiative_proposals AS p'
+    ' JOIN tickets.initiatives AS i ON i.id = p.initiative_id'
+    ' AND i.organization_id = p.organization_id'
+    " WHERE p.organization_id = %s AND p.status = 'pending'"
+    " AND i.status = 'active' AND (%s::uuid IS NULL OR p.id = %s)"
+    ' ORDER BY p.created_at, p.id'
+)
+
+
+async def pending(
+    db: graph.Graph, org_id: str, proposal_id: uuid.UUID | None = None
+) -> list[Row]:
+    """Return the proposals that wait for a decision, oldest first, each
+    with its ``initiative``: those of all the active initiatives of the
+    organization, or only ``proposal_id``."""
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(_PENDING, (org_id, proposal_id, proposal_id))
+        return await cursor.fetchall()
+
+
 async def decide(
     db: graph.Graph,
     org_id: str,
