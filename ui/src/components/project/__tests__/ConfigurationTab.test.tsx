@@ -275,6 +275,26 @@ describe('ConfigurationTab value save', () => {
 })
 
 describe('ConfigurationTab unacknowledged writes', () => {
+  it('keeps the create form open when the key list does not refresh', async () => {
+    vi.mocked(setConfigurationValue).mockResolvedValue(undefined as never)
+    stubValues({
+      production: async () => [value(PASSWORD_KEY, 'pw-prod')],
+      staging: async () => [value(PASSWORD_KEY, 'pw-staging')],
+    })
+    renderTab()
+    const user = userEvent.setup()
+    const button = await duplicateButton()
+    await waitFor(() => expect(button).toBeEnabled())
+    await user.click(button)
+    vi.mocked(listConfigurationKeys).mockRejectedValue(new ApiError(403, 'no'))
+    const save = screen.getByRole('button', { name: /save/i })
+    save.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(setConfigurationValue).toHaveBeenCalled())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(save).toBeInTheDocument()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(listConfigurationKeys).mockImplementation(

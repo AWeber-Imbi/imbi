@@ -436,9 +436,13 @@ export function ConfigurationTab({
 
   const writeRef = (env: string, key: string) => `${activeSource}:${env}:${key}`
 
-  const startWrite = (env: string, key: string, value: string) => {
+  const startWrite = (
+    env: string,
+    key: string,
+    value: string,
+    id = ++lastWriteId.current,
+  ) => {
     const ref = writeRef(env, key)
-    const id = ++lastWriteId.current
     latestWrite.current[ref] = id
     setWrites((prev) => {
       const old = prev[ref]
@@ -767,7 +771,9 @@ export function ConfigurationTab({
       toast.error('Set a value for at least one environment')
       return
     }
-    const lastIdBefore = lastWriteId.current
+    // Taken now, so an edit made while the create runs is newer.
+    const createId = ++lastWriteId.current
+    let stored = false
     try {
       await Promise.all(
         targets.map((env) =>
@@ -786,17 +792,21 @@ export function ConfigurationTab({
       )
       const key = draft.key.trim()
       const savedAt = Date.now()
+      stored = true
       // Wait for the key lists, or the pane falls back to another key.
-      await queryClient.invalidateQueries({
-        queryKey: ['config-keys', orgSlug, projectId],
-      })
+      // Throws, so the form stays open while the key is not listed.
+      await queryClient.invalidateQueries(
+        { queryKey: ['config-keys', orgSlug, projectId] },
+        { throwOnError: true },
+      )
       targets.forEach((env) => {
-        // An edit made while the create ran is newer. Keep it.
-        if ((latestWrite.current[writeRef(env, key)] ?? 0) > lastIdBefore)
-          return
         const value = draft.values[env]
-        const { id, ref } = startWrite(env, key, value)
-        settleWrite(ref, { id, savedAt, value })
+        const ref = writeRef(env, key)
+        // A newer edit keeps its value, with this one as its fallback.
+        if ((latestWrite.current[ref] ?? 0) < createId) {
+          startWrite(env, key, value, createId)
+        }
+        settleWrite(ref, { id: createId, savedAt, value })
       })
       // An existing key of the same name has cached values.
       void queryClient.invalidateQueries({
@@ -806,7 +816,11 @@ export function ConfigurationTab({
       setMode('view')
       if (mounted.current) setSelectedKey(key)
     } catch (err) {
-      toast.error(extractApiErrorDetail(err) ?? 'Failed to create key')
+      toast.error(
+        stored
+          ? 'The key was saved, but the key list did not refresh'
+          : (extractApiErrorDetail(err) ?? 'Failed to create key'),
+      )
     }
   }
 
