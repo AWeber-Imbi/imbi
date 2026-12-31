@@ -1629,6 +1629,7 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
                 return_value=auth_settings,
             ),
             self.assertLogs('imbi.api.endpoints.auth', 'WARNING') as logs,
+            mock.patch('imbi.common.realtime.publish_permissions') as publish,
         ):
             response = self.client.post(
                 '/auth/token/refresh',
@@ -1637,6 +1638,7 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
 
         reuse = [r for r in logs.records if 'reuse detected' in r.message]
         self.assertEqual(['ERROR'], [r.levelname for r in reuse])
+        publish.assert_awaited_once_with()
         self.assertEqual(response.status_code, 401)
         self.assertIn('revoked', response.json()['detail'].lower())
         # 3 execute() calls: atomic SET, reuse lookup, family cascade.
@@ -1717,6 +1719,9 @@ class LogoutTestCase(support.SharedAppTestCase):
         )
 
         self.client = testclient.TestClient(self.test_app)
+        patcher = mock.patch('imbi.common.realtime.publish_permissions')
+        self.publish = patcher.start()
+        self.addCleanup(patcher.stop)
 
         self.auth_settings = settings.Auth(
             jwt_secret='test-secret-key-min-32-chars-long',
@@ -1800,6 +1805,7 @@ class LogoutTestCase(support.SharedAppTestCase):
             )
 
             self.assertEqual(response.status_code, 204)
+            self.publish.assert_awaited_once_with()
             self.assertGreaterEqual(
                 self.mock_db.execute.call_count,
                 3,
@@ -1860,6 +1866,7 @@ class LogoutTestCase(support.SharedAppTestCase):
             )
 
             self.assertEqual(response.status_code, 204)
+            self.publish.assert_awaited_once_with()
             # revoke current, revoke all, delete sessions
             self.assertEqual(
                 self.mock_db.execute.call_count,

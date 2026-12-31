@@ -240,9 +240,10 @@ class Hub:
             return
         elif channel == realtime.PERMISSIONS_CHANNEL:
             for socket in self.sockets:
-                # A socket with no topics receives nothing. One check
-                # that waits covers any number of events.
-                if socket.topics and not socket.stale:
+                # A socket with no topics can be in a subscribe now, so
+                # check it too. One check that waits covers any number
+                # of events.
+                if not socket.stale:
                     socket.stale = True
                     self.spawn(self.reauthorize(socket))
         else:
@@ -332,14 +333,18 @@ class Hub:
         async with socket.lock:
             socket.stale = False
             try:
-                db, socket.auth = await self.authenticate(socket)
-            except fastapi.HTTPException:
-                socket.close(UNAUTHORIZED)
-                return
-            for topic in list(socket.topics):
-                if not await self.allowed(db, socket.auth, topic):
-                    await self.leave(socket, topic)
-                    socket.reply('error', topic, code='forbidden')
+                try:
+                    db, socket.auth = await self.authenticate(socket)
+                except fastapi.HTTPException:
+                    socket.close(UNAUTHORIZED)
+                    return
+                for topic in list(socket.topics):
+                    if not await self.allowed(db, socket.auth, topic):
+                        await self.leave(socket, topic)
+                        socket.reply('error', topic, code='forbidden')
+            except Exception:  # noqa: BLE001 -- fail closed
+                LOGGER.warning('Reauthorization failed', exc_info=True)
+                socket.close(TRY_AGAIN_LATER)
 
     async def handle(self, socket: Socket, text: str) -> None:
         """Do one message of the browser."""
@@ -421,13 +426,20 @@ class Hub:
             await websocket.close(TRY_AGAIN_LATER)
             return
         socket = Socket(websocket)
+        # Added before the token is read, so that a permission change
+        # during the read checks the socket again.
+        self.sockets.add(socket)
         try:
-            _, socket.auth = await self.authenticate(socket)
+            async with socket.lock:
+                _, socket.auth = await self.authenticate(socket)
             expires = _expires(websocket)
         except (fastapi.HTTPException, jwt.InvalidTokenError, KeyError):
+            self.sockets.discard(socket)
             await websocket.close(UNAUTHORIZED)
             return
-        self.sockets.add(socket)
+        except BaseException:
+            self.sockets.discard(socket)
+            raise
         receiver = asyncio.create_task(self._receive(socket))
         try:
             code = await self._send(socket, receiver, expires)

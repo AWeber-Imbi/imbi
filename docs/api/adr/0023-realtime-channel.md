@@ -23,11 +23,13 @@ What the core has:
 
 Where the core differs from the text below:
 
-- A `permissions` event names nobody. Each pod checks again each socket
-  that has a subscription. It is published after each write of the
-  routers of roles, organization members and service accounts, after a
-  change or delete of a user or of their membership, and after the
-  delete of an organization.
+- A `permissions` event names nobody. Each pod checks again each of its
+  sockets, also a socket with no subscription. It is published after
+  each write of the routers of roles, organization members and service
+  accounts, after a change or delete of a user or of their membership,
+  after the delete of an organization, after a logout, and after a
+  reused refresh token revokes its token family. A socket closes if the
+  check itself fails.
 - Without a public URL, the `Origin` of the handshake can also be the
   host of the request.
 - The contract test covers only the write routes of the PM agent of an

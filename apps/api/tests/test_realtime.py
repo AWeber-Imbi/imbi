@@ -1,6 +1,7 @@
 """Tests for the ``/realtime`` WebSocket (ADR 0023), against the live
 Valkey that ``root:services`` boots."""
 
+import asyncio
 import typing
 import unittest
 import uuid
@@ -171,6 +172,43 @@ class RealtimeTests(unittest.TestCase):
             self.auth.permissions = set()
             self.client.post('/permissions')
             self.assertEqual(_read_until(socket, 'error')['code'], 'forbidden')
+
+    def _assert_closed(self, socket: typing.Any, code: int) -> None:
+        with self.assertRaises(websockets.WebSocketDisconnect) as raised:
+            _read_until(socket, 'never')
+        self.assertEqual(raised.exception.code, code)
+
+    def test_a_failed_reauthorization_closes_the_socket(self) -> None:
+        for broken in (self.authenticate, self.member):
+            with self.connect() as socket:
+                self.subscribe(socket)
+                broken.side_effect = RuntimeError('database is down')
+                self.client.post('/permissions')
+                self._assert_closed(socket, realtime.TRY_AGAIN_LATER)
+            broken.side_effect = None
+
+    def test_a_socket_with_no_topics_is_checked_again(self) -> None:
+        with self.connect() as socket:
+            _read_until(socket, 'ping')
+            self.authenticate.side_effect = fastapi.HTTPException(401)
+            self.client.post('/permissions')
+            self._assert_closed(socket, realtime.UNAUTHORIZED)
+
+    def test_a_change_during_the_handshake_is_not_lost(self) -> None:
+        calls = 0
+
+        async def authenticate(_socket: object) -> tuple[object, object]:
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise fastapi.HTTPException(401)
+            await events.publish_permissions()
+            await asyncio.sleep(0.5)  # The event arrives during the read.
+            return mock.Mock(), self.auth
+
+        self.authenticate.side_effect = authenticate
+        with self.connect() as socket:
+            self._assert_closed(socket, realtime.UNAUTHORIZED)
 
     def test_bad_token_and_origin(self) -> None:
         # Refused before the handshake is accepted.
