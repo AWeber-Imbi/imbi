@@ -1,6 +1,6 @@
 import type { DeliveryMode } from '@/lib/delivery'
 
-import type { components } from './api-generated'
+import type { components, operations } from './api-generated'
 import type { ProjectServiceEdge } from './integrations'
 
 export interface AgeScoringPolicy extends ScoringPolicyBase {
@@ -1649,6 +1649,10 @@ export type ProjectRelationshipsResponse =
   Schemas['ProjectRelationshipsResponse']
 
 export type ProposalAction = Schemas['ProposalAction']
+export type ProposalCounts = Schemas['ProposalCounts']
+export type ProposalFilters = NonNullable<
+  operations['count_initiative_proposals_api_organizations__org_slug__initiatives__key__proposals_counts_get']['parameters']['query']
+>
 
 // Releases tab (build-and-release-only projects). Commit/tag data is read
 // from ClickHouse; release notes come from the graph Release nodes.

@@ -52,9 +52,7 @@ LOGGER = logging.getLogger(__name__)
 type Row = dict[str, typing.Any]
 type Conn = psycopg.AsyncConnection[typing.Any]
 
-#: The actions of the PM agent. Imbi applies each one except
-#: ``recommend_level``, which it only records for a person (PRD H1).
-KINDS = (
+Kind = typing.Literal[
     'create_ticket',
     'create_analysis_ticket',
     'change_ticket',
@@ -65,7 +63,11 @@ KINDS = (
     'answer_request',
     'state_conflict',
     'recommend_level',
-)
+]
+
+#: The actions of the PM agent. Imbi applies each one except
+#: ``recommend_level``, which it only records for a person (PRD H1).
+KINDS = typing.get_args(Kind)
 
 #: The role of the initiative that owns the tickets of the PM agent (PRD
 #: H9). With nobody in it, the person who made the initiative owns them.
@@ -750,39 +752,160 @@ async def record(
             return done, await cursor.fetchone()
 
 
+#: The outcome of a proposal, derived from its status and the states of
+#: its actions. The first ``WHEN`` that matches wins. The response, the
+#: filter and the counts all read it from here.
+_OUTCOME: typing.LiteralString = (
+    "CASE WHEN p.status <> 'applied' THEN p.status ELSE (SELECT CASE"
+    " WHEN bool_or(s = 'pending') THEN 'applying'"
+    " WHEN bool_and(s = 'recommended') THEN 'recommended'"
+    # A person cleared all that there was to apply.
+    " WHEN bool_and(s IN ('cleared', 'recommended')) THEN 'rejected'"
+    " WHEN bool_and(s IN ('applied', 'cleared', 'recommended'))"
+    " THEN 'applied'"
+    " WHEN bool_or(s = 'applied') THEN 'partly_applied'"
+    " WHEN bool_or(s = 'failed') THEN 'failed'"
+    " ELSE 'refused' END FROM (SELECT a->>'state' AS s"
+    ' FROM jsonb_array_elements(p.actions) AS a) AS states) END'
+)
+
+# The proposals of one initiative, with their outcome, and whether Imbi
+# applied them with nobody deciding.
+_PROPOSALS: typing.LiteralString = (
+    "SELECT p.*, p.status = 'applied' AND p.decided_by IS NULL"  # noqa: S608
+    " AND p.outcome NOT IN ('refused', 'recommended') AS automatic"
+    ' FROM (SELECT p.*, ' + _OUTCOME + ' AS outcome'
+    ' FROM tickets.initiative_proposals AS p'
+    ' WHERE p.organization_id = %(org)s'
+    ' AND p.initiative_id = %(initiative)s) AS p WHERE TRUE'
+)
+
+#: The value of ``decided_by`` for the proposals that Imbi applied with
+#: nobody deciding.
+AUTOMATIC = 'auto'
+
+
+@dataclasses.dataclass(frozen=True)
+class Filters:
+    """What a list or a count of proposals keeps. Days are in ``tz``."""
+
+    status: str | None = None
+    outcomes: tuple[str, ...] = ()
+    actions: tuple[str, ...] = ()
+    decided_by: str | None = None
+    since: datetime.date | None = None
+    until: datetime.date | None = None
+    tz: str = 'UTC'
+    q: str = ''
+
+
+def _where(filters: Filters) -> tuple[list[typing.LiteralString], Row]:
+    """The conditions on ``_PROPOSALS`` of the filters, and their
+    parameters."""
+    where: list[typing.LiteralString] = []
+    params: Row = {'tz': filters.tz}
+    if filters.status:
+        where.append('status = %(status)s')
+        params['status'] = filters.status
+    if filters.outcomes:
+        where.append('outcome = ANY(%(outcomes)s)')
+        params['outcomes'] = list(filters.outcomes)
+    if filters.actions:
+        where.append(
+            'EXISTS (SELECT 1 FROM jsonb_array_elements(actions) AS a'
+            " WHERE a->'action'->>'action' = ANY(%(actions)s))"
+        )
+        params['actions'] = list(filters.actions)
+    if filters.decided_by == AUTOMATIC:
+        where.append('automatic')
+    elif filters.decided_by:
+        where.append('lower(decided_by) = lower(%(by)s)')
+        params['by'] = filters.decided_by
+    if filters.since:
+        where.append(
+            'created_at >= (%(since)s::date::timestamp AT TIME ZONE %(tz)s)'
+        )
+        params['since'] = filters.since
+    if filters.until:
+        where.append(
+            'created_at <'
+            ' ((%(until)s::date + 1)::timestamp AT TIME ZONE %(tz)s)'
+        )
+        params['until'] = filters.until
+    if filters.q:
+        where.append(
+            '(summary ILIKE %(q)s OR EXISTS (SELECT 1 FROM'
+            ' jsonb_array_elements(actions) AS a WHERE concat_ws(chr(10),'
+            " a->'action'->>'title', a->'action'->>'projects',"
+            " a->'action'->>'ticket', a->>'ticket',"
+            " a->'action'->>'reason', a->>'reason') ILIKE %(q)s))"
+        )
+        params['q'] = f'%{ticket_store.escape_like(filters.q)}%'
+    return where, params
+
+
+def _filtered(
+    select: typing.LiteralString, where: list[typing.LiteralString]
+) -> typing.LiteralString:
+    query: typing.LiteralString = (
+        select + ' FROM (' + _PROPOSALS + ') AS p WHERE TRUE'  # noqa: S608
+    )
+    for condition in where:
+        query += ' AND ' + condition
+    return query
+
+
+# Pending when the first page was read. A decision between two pages does
+# not move a proposal, so no page repeats a row.
+_LISTED_FIRST: typing.LiteralString = (
+    "(status = 'pending' OR coalesce(decided_at >"
+    ' coalesce(%(as_of)s::timestamptz, now()), FALSE))'
+)
+
+
 async def list_for(
     db: graph.Graph,
     org_id: str,
     initiative_id: uuid.UUID,
     limit: int,
-    before: tuple[datetime.datetime, uuid.UUID] | None,
-    status: str | None = None,
+    before: tuple[bool, datetime.datetime, uuid.UUID, datetime.datetime]
+    | None,
+    filters: Filters,
+    newest: bool = False,
 ) -> list[Row]:
-    """Return the proposals of the initiative, newest first. With
-    ``status``, only the proposals with that status."""
+    """Return the proposals of the initiative: the pending ones first,
+    then newest first. With ``newest``, newest first only."""
+    first: typing.LiteralString = 'FALSE' if newest else _LISTED_FIRST
+    where, params = _where(filters)
+    params['as_of'] = None
+    if before:
+        where.append(
+            '(' + first + ', created_at, id) < (%(pending)s, %(at)s, %(id)s)'
+        )
+        params |= dict(
+            zip(('pending', 'at', 'id', 'as_of'), before, strict=True)
+        )
     async with (
         db.pool.connection() as conn,
         conn.cursor(row_factory=rows.dict_row) as cursor,
     ):
         await cursor.execute(
-            'SELECT * FROM tickets.initiative_proposals'  # noqa: S608
-            ' WHERE organization_id = %s AND initiative_id = %s'
-            ' AND (created_at, id) < (%s, %s)'
-            + (' AND status = %s' if status else '')
-            + ' ORDER BY created_at DESC, id DESC LIMIT %s',
-            (
-                org_id,
-                initiative_id,
-                *(before or initiatives.NEWEST),
-                *([status] if status else []),
-                limit,
-            ),
+            _filtered(
+                'SELECT *, ' + first + ' AS listed_first,'
+                ' coalesce(%(as_of)s::timestamptz, now()) AS as_of',
+                where,
+            )
+            + ' ORDER BY listed_first DESC, created_at DESC, id DESC'
+            ' LIMIT %(limit)s',
+            params
+            | {'org': org_id, 'initiative': initiative_id, 'limit': limit},
         )
         return await cursor.fetchall()
 
 
 _PENDING: typing.LiteralString = (
-    'SELECT p.*, to_jsonb(i) AS initiative'
+    'SELECT p.*, p.status AS outcome, FALSE AS automatic,'
+    ' to_jsonb(i) AS initiative'
     ' FROM tickets.initiative_proposals AS p'
     ' JOIN tickets.initiatives AS i ON i.id = p.initiative_id'
     ' AND i.organization_id = p.organization_id'
@@ -804,6 +927,79 @@ async def pending(
     ):
         await cursor.execute(_PENDING, (org_id, proposal_id, proposal_id))
         return await cursor.fetchall()
+
+
+async def get(
+    db: graph.Graph,
+    org_id: str,
+    initiative_id: uuid.UUID,
+    proposal_id: uuid.UUID,
+) -> Row | None:
+    """Return one proposal of the initiative."""
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(
+            _PROPOSALS + ' AND p.id = %(id)s',
+            {'org': org_id, 'initiative': initiative_id, 'id': proposal_id},
+        )
+        return await cursor.fetchone()
+
+
+async def counts(
+    db: graph.Graph,
+    org_id: str,
+    initiative_id: uuid.UUID,
+    filters: Filters,
+) -> Row:
+    """Count the proposals of the initiative. ``outcomes`` takes all the
+    filters but the outcomes; ``days`` all but ``since`` and ``until``,
+    so a chart can show the days outside the range. ``pending`` and
+    ``deciders`` take no filter."""
+    by_outcome, outcome_params = _where(
+        dataclasses.replace(filters, outcomes=())
+    )
+    by_day, day_params = _where(
+        dataclasses.replace(filters, since=None, until=None)
+    )
+    ids: Row = {'org': org_id, 'initiative': initiative_id}
+    async with (
+        db.pool.connection() as conn,
+        conn.cursor(row_factory=rows.dict_row) as cursor,
+    ):
+        await cursor.execute(
+            _filtered('SELECT outcome, count(*) AS count', by_outcome)
+            + ' GROUP BY outcome',
+            outcome_params | ids,
+        )
+        outcomes = {r['outcome']: r['count'] for r in await cursor.fetchall()}
+        await cursor.execute(
+            _filtered(
+                'SELECT (created_at AT TIME ZONE %(tz)s)::date AS day,'
+                ' outcome, count(*) AS count',
+                by_day,
+            )
+            + ' GROUP BY 1, 2 ORDER BY 1, 2',
+            day_params | ids,
+        )
+        days = await cursor.fetchall()
+        await cursor.execute(
+            "SELECT count(*) FILTER (WHERE status = 'pending') AS pending,"
+            ' array_agg(DISTINCT lower(decided_by))'
+            ' FILTER (WHERE decided_by IS NOT NULL) AS deciders'
+            ' FROM tickets.initiative_proposals'
+            ' WHERE organization_id = %(org)s'
+            ' AND initiative_id = %(initiative)s',
+            ids,
+        )
+        totals = await cursor.fetchone() or {}
+    return {
+        'outcomes': outcomes,
+        'days': days,
+        'pending': totals.get('pending') or 0,
+        'deciders': sorted(totals.get('deciders') or []),
+    }
 
 
 async def decide(
