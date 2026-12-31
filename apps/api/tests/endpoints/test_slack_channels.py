@@ -53,8 +53,15 @@ class SlackChannelsTestCase(support.SharedAppTestCase):
             posts=False,
         )
 
-    def test_refuses_a_reader(self) -> None:
+    def test_allows_a_viewer(self) -> None:
         self.auth.permissions = {'team:read'}
+        found = {'channels': [{'id': 'C1', 'name': 'ops'}]}
+        with mock.patch.object(slackbot, 'call', return_value=found):
+            response = self.client.get(PATH)
+        self.assertEqual(200, response.status_code, response.text)
+
+    def test_refuses_a_reader_of_other_things(self) -> None:
+        self.auth.permissions = {'project:read'}
         self.assertEqual(403, self.client.get(PATH).status_code)
 
     def test_no_slackbot(self) -> None:
