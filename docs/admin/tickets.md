@@ -1103,7 +1103,8 @@ itself.
   of work and their processes.
 - **Wakes:** when the PM agent is on, these changes wake it for an
   initiative: a ticket is created, closed, handed off, or given to another
-  assignee; a reply that is not from an agent; an answered request; a
+  assignee; a move to another stage, also one that the PM agent made; a
+  reply that is not from an agent; an answered request; a
   ticket moves into or out of the initiative; a change to the
   initiative; a report of a check that is not from the harness; a merge, a
   release, a deploy, or a rollback that Imbi saw for a ticket; a failed
@@ -1113,7 +1114,7 @@ itself.
   (`document.changed <id> v<version> <title>`). A change to the tags of
   a document only does not wake it. An initiative that is not active
   does not wake it. The first
-  change makes a wake due in 5 minutes. A reply, a check, a new
+  change makes a wake due in 5 minutes. A reply, a check, a move, a new
   prerequisite, or a merge, release, or deploy makes it due in 1 minute,
   because the ticket can be in the wrong stage. More changes before then
   only add their reason, up to 50.

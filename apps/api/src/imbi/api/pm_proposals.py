@@ -1426,7 +1426,7 @@ async def _make(
 
 def _actor(proposal: Row) -> tickets.Actor:
     """The service account of imbi-pm (PRD M5). Its changes do not wake
-    the PM agent."""
+    the PM agent, except a move to another stage."""
     return tickets.Actor(
         'system', proposal['proposed_by'], 'api', wakes_pm=False
     )

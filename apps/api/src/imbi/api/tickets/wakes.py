@@ -37,6 +37,7 @@ MOVES = frozenset(
     {
         'turn',
         'check.reported',
+        'custom_fields.changed',
         'dependency.added',
         'stage.observed',
         'stage.deploy_failed',
@@ -79,14 +80,24 @@ _WAKE: typing.LiteralString = (
 )
 
 
+def _stage(payload: typing.Mapping[str, object], side: str) -> object:
+    """The stage in one side of a ``custom_fields.changed`` event."""
+    fields = payload.get(side)
+    return fields.get('stage') if isinstance(fields, dict) else None
+
+
 def wakes(
     event_type: str,
     payload: typing.Mapping[str, object],
     actor: store.Actor,
 ) -> bool:
     """Whether a ticket event of this type wakes the PM agent. A change
-    that a proposal of the PM agent made does not. A turn of an agent
-    does not: agents write many, and they are not replies."""
+    that a proposal of the PM agent made does not, except a move to
+    another stage: what the new stage waits for can be there already,
+    and then no later change wakes it. A turn of an agent does not:
+    agents write many, and they are not replies."""
+    if event_type == 'custom_fields.changed':
+        return _stage(payload, 'from') != _stage(payload, 'to')
     if not actor.wakes_pm:
         return False
     if event_type == 'turn':
