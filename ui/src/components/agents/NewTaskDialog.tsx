@@ -339,17 +339,17 @@ export function NewTaskDialog({
   useEffect(() => {
     if (isOpen) reset()
   }, [isOpen, reset])
-  // Another type, priority, or labels can match other blueprints, so
-  // the fields that the last 422 said are missing can be wrong now. A
-  // pending create stays: a reset does not stop its request, and the
-  // Create button must stay disabled until it completes.
+  // Another type, priority, labels, or initiative can match other
+  // blueprints, so the fields that the last 422 said are missing can be
+  // wrong now. A pending create stays: a reset does not stop its request,
+  // and the Create button must stay disabled until it completes.
   const pending = useRef(false)
   useEffect(() => {
     pending.current = create.isPending
   })
   useEffect(() => {
     if (!pending.current) reset()
-  }, [labels, priority, reset, type])
+  }, [initiative, labels, priority, reset, type])
   const canSubmit =
     ready && roleErrors(roles).every((e) => !e) && !create.isPending
   // The required fields with no default, and each field that the API

@@ -214,6 +214,25 @@ class BlueprintFilterValidatorTestCase(unittest.TestCase):
         parsed = json.loads(dumped['filter'])
         self.assertEqual(parsed['project_type'], ['apis'])
 
+    def test_filter_serialization_of_the_initiative(self) -> None:
+        for keys in ([], ['SDLC']):
+            with self.subTest(keys=keys):
+                bp = models.Blueprint(
+                    name='test',
+                    type='Ticket',
+                    json_schema=self._schema(),
+                    filter=models.BlueprintFilter(
+                        label=['api'], initiative=keys
+                    ),
+                )
+                stored = json.loads(bp.model_dump()['filter'])
+                # An older version refuses the key, so it is there only
+                # when the filter uses it.
+                self.assertEqual(stored.get('initiative', []), keys)
+                self.assertEqual('initiative' in stored, bool(keys))
+                again = models.Blueprint.model_validate(bp.model_dump())
+                self.assertEqual(again.filter, bp.filter)
+
     def test_filter_none_serialization(self) -> None:
         """Test None filter serializes to None."""
         bp = models.Blueprint(

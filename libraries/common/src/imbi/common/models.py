@@ -460,7 +460,10 @@ class Blueprint(Node):
     ) -> str | None:
         if value is None:
             return None
-        return value.model_dump_json()
+        # Versions before the initiative filter refuse the key, so only a
+        # filter that uses it has it.
+        exclude = None if value.initiative else {'initiative'}
+        return value.model_dump_json(exclude=exclude)
 
     # A plain validator keeps the Schema AST out of OpenAPI. Its fields
     # are named ``anyOf`` and ``$ref``, and OpenAPI tools (fastmcp) read
