@@ -1960,9 +1960,9 @@ describe('TrajectoryTab folds across tasks', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Collapse turns' }),
     )
-    expect(setItem).toHaveBeenCalledExactlyOnceWith(
-      'imbi.trajectory.folds',
-      '["turns"]',
-    )
+    // The auth store can write its own key at any time.
+    expect(
+      setItem.mock.calls.filter(([key]) => key === 'imbi.trajectory.folds'),
+    ).toEqual([['imbi.trajectory.folds', '["turns"]']])
   })
 })
