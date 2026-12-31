@@ -11474,6 +11474,7 @@ export interface paths {
          * List Initiative Proposals
          * @description Return the proposals of the PM agent for the initiative: its
          *     decision log, the pending ones first and then newest first.
+         *     ``order=newest`` gives newest first only.
          *     ``outcome`` and ``action`` can repeat. ``q`` searches the summary,
          *     and the title, projects, ticket, reason and refusal of each action.
          *     ``may_decide`` says whether the caller can decide a pending
@@ -53561,6 +53562,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string | null;
+                order?: "pending" | "newest";
                 status?: ("pending" | "applied" | "rejected") | null;
                 outcome?: ("pending" | "applying" | "applied" | "partly_applied" | "refused" | "failed" | "rejected" | "recommended")[] | null;
                 action?: ("create_ticket" | "create_analysis_ticket" | "change_ticket" | "move_ticket" | "ask_person" | "close_ticket" | "rank_ticket" | "answer_request" | "state_conflict" | "recommend_level")[] | null;

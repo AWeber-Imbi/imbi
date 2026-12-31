@@ -4784,11 +4784,16 @@ export const getInitiativeNumbers = (
     signal,
   )
 
-/** A page of the decision log of the PM agent, newest first. */
+/** A page of the decision log of the PM agent: pending first, unless
+ * ``order`` is ``newest``. */
 export const listInitiativeProposals = async (
   orgSlug: string,
   key: string,
-  params: ProposalFilters & { cursor?: string; limit?: number },
+  params: ProposalFilters & {
+    cursor?: string
+    limit?: number
+    order?: 'newest'
+  },
   signal?: AbortSignal,
 ): Promise<{ nextCursor?: string; proposals: InitiativeProposal[] }> => {
   const { data, headers } = await apiClient.getWithHeaders<

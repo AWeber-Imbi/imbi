@@ -871,15 +871,16 @@ async def list_for(
     before: tuple[bool, datetime.datetime, uuid.UUID, datetime.datetime]
     | None,
     filters: Filters,
+    newest: bool = False,
 ) -> list[Row]:
     """Return the proposals of the initiative: the pending ones first,
-    then newest first."""
+    then newest first. With ``newest``, newest first only."""
+    first: typing.LiteralString = 'FALSE' if newest else _LISTED_FIRST
     where, params = _where(filters)
     params['as_of'] = None
     if before:
         where.append(
-            '(' + _LISTED_FIRST + ', created_at, id)'
-            ' < (%(pending)s, %(at)s, %(id)s)'
+            '(' + first + ', created_at, id) < (%(pending)s, %(at)s, %(id)s)'
         )
         params |= dict(
             zip(('pending', 'at', 'id', 'as_of'), before, strict=True)
@@ -890,7 +891,7 @@ async def list_for(
     ):
         await cursor.execute(
             _filtered(
-                'SELECT *, ' + _LISTED_FIRST + ' AS listed_first,'
+                'SELECT *, ' + first + ' AS listed_first,'
                 ' coalesce(%(as_of)s::timestamptz, now()) AS as_of',
                 where,
             )

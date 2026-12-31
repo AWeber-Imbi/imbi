@@ -718,6 +718,7 @@ class DecisionLogTests(PMProposalTestCase):
                     self.path(f'LEADS/proposals/{old}/reject')
                 )
         self.assertEqual(seen, [old, second, first])
+        self.assertEqual(await self.ids(order='newest'), [second, first, old])
         response = await self.client.get(self.path(f'LEADS/proposals/{old}'))
         self.assertEqual(response.json()['status'], 'rejected')
         response = await self.client.get(

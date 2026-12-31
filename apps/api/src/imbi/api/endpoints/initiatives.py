@@ -2240,9 +2240,11 @@ async def list_initiative_proposals(
     filters: ProposalFilters,
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
+    order: typing.Literal['pending', 'newest'] = 'pending',
 ) -> list[InitiativeProposal]:
     """Return the proposals of the PM agent for the initiative: its
     decision log, the pending ones first and then newest first.
+    ``order=newest`` gives newest first only.
     ``outcome`` and ``action`` can repeat. ``q`` searches the summary,
     and the title, projects, ticket, reason and refusal of each action.
     ``may_decide`` says whether the caller can decide a pending
@@ -2255,7 +2257,13 @@ async def list_initiative_proposals(
     """
     row = await _initiative(db, org_id, key)
     found = await pm_proposals.list_for(
-        db, org_id, row['id'], limit + 1, _proposal_cursor(cursor), filters
+        db,
+        org_id,
+        row['id'],
+        limit + 1,
+        _proposal_cursor(cursor),
+        filters,
+        newest=order == 'newest',
     )
     page = found[:limit]
     following = None

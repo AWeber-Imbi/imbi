@@ -36,7 +36,12 @@ export function InitiativePM({
   // ponytail: the newest page of proposals; the Decisions tab has the rest.
   const proposals = useQuery({
     queryFn: ({ signal }) =>
-      listInitiativeProposals(orgSlug, initiative.key, {}, signal),
+      listInitiativeProposals(
+        orgSlug,
+        initiative.key,
+        { order: 'newest' },
+        signal,
+      ),
     queryKey: queryKeys.initiatives(orgSlug, initiative.key, 'pm-proposals'),
     refetchInterval: pollInterval(runs.data),
   })
