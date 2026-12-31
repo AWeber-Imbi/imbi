@@ -35,6 +35,8 @@ class RealtimeTests(unittest.TestCase):
             permissions={'initiative:read'},
             principal_name='a@example.com',
         )
+        # ``Hub.allowed`` checks a copy.
+        self.auth.model_copy.return_value = self.auth
         self.authenticate = mock.AsyncMock(
             return_value=(mock.Mock(), self.auth)
         )
