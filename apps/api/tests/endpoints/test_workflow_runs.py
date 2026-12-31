@@ -2610,6 +2610,7 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
                 'team': None,
                 'custom_fields': {},
                 'project_types': [],
+                'initiative': None,
             },
         )
 

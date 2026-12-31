@@ -441,6 +441,7 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
                         'team': None,
                         'custom_fields': None,
                         'project_types': [],
+                        'initiative': None,
                     },
                 }
             ],

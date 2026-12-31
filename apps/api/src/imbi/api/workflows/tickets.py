@@ -47,9 +47,9 @@ async def attributes(
     """Return ``title``, ``url``, ``project``, ``agent`` (the agent
     slug), ``cost_usd``, ``type``, ``priority``, ``due_date``,
     ``labels``, ``roles``, ``team`` (the team slug), ``custom_fields``,
-    and ``project_types`` (the type slugs of the first project) of a
-    task. Without ``db``, ``url``, ``agent``, ``team``, and
-    ``project_types`` are ``None``."""
+    ``project_types`` (the type slugs of the first project), and
+    ``initiative`` (the key) of a task. Without ``db``, ``url``,
+    ``agent``, ``team``, and ``project_types`` are ``None``."""
     found = (
         await db.execute(
             _SLUGS_QUERY,
@@ -65,6 +65,7 @@ async def attributes(
         else []
     )
     row = found[0] if found else {}
+    initiative: dict[str, typing.Any] = task.get('initiative') or {}
     org_slug = graph.parse_agtype(row.get('org_slug'))
     return {
         'title': task['title'],
@@ -84,6 +85,7 @@ async def attributes(
             if found
             else None
         ),
+        'initiative': initiative.get('key'),
     }
 
 

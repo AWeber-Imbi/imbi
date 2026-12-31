@@ -31811,6 +31811,8 @@ export interface components {
             } | null;
             /** Project Types */
             project_types?: string[] | null;
+            /** Initiative */
+            initiative?: string | null;
             /** Task Id */
             task_id: string;
             /** Status */
@@ -35157,6 +35159,8 @@ export interface components {
             } | null;
             /** Project Types */
             project_types?: string[] | null;
+            /** Initiative */
+            initiative?: string | null;
             /** Task Id */
             task_id?: string | null;
             /** Status */
@@ -35208,6 +35212,8 @@ export interface components {
             } | null;
             /** Project Types */
             project_types?: string[] | null;
+            /** Initiative */
+            initiative?: string | null;
             /** Task Id */
             task_id: string;
             /** Status */
@@ -35319,6 +35325,8 @@ export interface components {
             } | null;
             /** Labels */
             labels?: string[] | null;
+            /** Initiative */
+            initiative?: string | null;
             /**
              * Changed
              * @default false
