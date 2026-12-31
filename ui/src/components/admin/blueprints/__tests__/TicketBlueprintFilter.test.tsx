@@ -7,6 +7,7 @@ const ticketBlueprint = {
   enabled: true,
   filter: {
     environment: [],
+    initiative: ['OTHER'],
     label: ['billing'],
     priority: ['urgent'],
     project_type: [],
@@ -25,6 +26,12 @@ const ticketBlueprint = {
 vi.mock('@/api/endpoints', () => ({
   getBlueprint: vi.fn(() => Promise.resolve(ticketBlueprint)),
   listEnvironments: vi.fn(() => Promise.resolve([])),
+  listInitiatives: vi.fn(() =>
+    Promise.resolve([
+      { key: 'SDLC', name: 'SDLC flow', status: 'active' },
+      { key: 'OLD', name: 'Old', status: 'done' },
+    ]),
+  ),
   listProjectTypes: vi.fn(() => Promise.resolve([])),
   listTicketLabels: vi.fn(() => Promise.resolve([])),
 }))
@@ -40,6 +47,9 @@ vi.mock('@/contexts/OrganizationContext', () => ({
 vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ isDarkMode: false }),
 }))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useHasPermission', () => ({ useHasPermission: () => true }))
 
 const { BlueprintDetail } = await import('../BlueprintDetail')
 const { BlueprintFilterEditor } = await import('../BlueprintFilterEditor')
@@ -62,12 +72,14 @@ function editorProps(isTicket: boolean) {
     ptIsError: false,
     ptLoading: false,
     selectedEnvironments: new Set<string>(),
+    selectedInitiatives: new Set<string>(),
     selectedPriorities: new Set<string>(),
     selectedProjectTypes: new Set<string>(),
     selectedTicketTypes: new Set<string>(),
     setFilterEnabled: vi.fn(),
     setLabels: vi.fn(),
     setSelectedEnvironments: vi.fn(),
+    setSelectedInitiatives: vi.fn(),
     setSelectedPriorities: vi.fn(),
     setSelectedProjectTypes: vi.fn(),
     setSelectedTicketTypes: vi.fn(),
@@ -106,6 +118,7 @@ describe('BlueprintFilterEditor', () => {
     expect(props.setSelectedTicketTypes).toHaveBeenCalledWith(new Set())
     expect(props.setSelectedPriorities).toHaveBeenCalledWith(new Set())
     expect(props.setLabels).toHaveBeenCalledWith([])
+    expect(props.setSelectedInitiatives).toHaveBeenCalledWith(new Set())
   })
 })
 
@@ -126,11 +139,17 @@ describe('BlueprintForm', () => {
     expect(await screen.findByText('billing')).toBeInTheDocument()
     expect(screen.getByLabelText('Bug')).toBeChecked()
     fireEvent.click(screen.getByLabelText('Task'))
+    // A key of another organization stays, and a done initiative is not
+    // offered.
+    expect(screen.getByLabelText('OTHER')).toBeChecked()
+    expect(screen.queryByLabelText('Old (OLD)')).toBeNull()
+    fireEvent.click(await screen.findByLabelText('SDLC flow (SDLC)'))
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     expect(onSave).toHaveBeenCalledTimes(1)
     expect(onSave.mock.calls[0][0].filter).toEqual({
       environment: [],
+      initiative: ['OTHER', 'SDLC'],
       label: ['billing'],
       priority: ['urgent'],
       project_type: [],
@@ -156,6 +175,8 @@ describe('BlueprintDetail', () => {
     expect(screen.getByText('urgent')).toBeInTheDocument()
     expect(screen.getByText('Labels')).toBeInTheDocument()
     expect(screen.getByText('billing')).toBeInTheDocument()
+    expect(screen.getByText('Initiatives')).toBeInTheDocument()
+    expect(screen.getByText('OTHER')).toBeInTheDocument()
   })
 })
 

@@ -8436,8 +8436,8 @@ export interface paths {
         /**
          * Get Ticket Schema
          * @description Return the custom fields of a ticket with this type, priority,
-         *     and labels: one section for each ``Ticket`` blueprint that matches,
-         *     by blueprint priority. A later blueprint overrides an earlier one
+         *     labels, and initiative: one section for each ``Ticket`` blueprint that
+         *     matches, by blueprint priority. A later blueprint overrides an earlier one
          *     for the same field. ``filterable`` has the custom fields of every
          *     ``Ticket`` blueprint that the ticket list can filter on.
          *
@@ -18660,6 +18660,11 @@ export interface components {
              * @default []
              */
             label: string[];
+            /**
+             * Initiative
+             * @default []
+             */
+            initiative: string[];
         };
         /**
          * BlueprintSection
@@ -49641,6 +49646,8 @@ export interface operations {
                 type?: "bug" | "task" | "feature";
                 priority?: "low" | "normal" | "high" | "urgent";
                 label?: string[] | null;
+                /** @description The key of the initiative. */
+                initiative?: string | null;
             };
             header?: never;
             path: {

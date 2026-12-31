@@ -430,7 +430,7 @@ You need `ticket:create`.
 
 A [blueprint](blueprints.md#ticket-blueprints) of type `Ticket` adds
 custom fields to the tickets that its filter matches: by type, priority,
-and labels.
+labels, and initiative.
 
 - The **New ticket** dialog asks for each required field with no
   default.
@@ -444,9 +444,9 @@ and labels.
 - A [summary field](blueprints.md#summary-fields) shows its value as a
   chip on the rows of the **Tickets** page and of the **To do** list,
   for example **Stage: review**.
-- When the type or the labels change, other blueprints can match. Imbi
-  keeps the values of fields that no longer match, and does not show
-  them. Imbi never deletes a value.
+- When the type, the labels, or the initiative change, other blueprints
+  can match. Imbi keeps the values of fields that no longer match, and
+  does not show them. Imbi never deletes a value.
 
 Imbi checks every create, for every trigger. A required field with a
 default gets the default. When a required field has no value, or a value
@@ -475,7 +475,7 @@ A `PATCH` checks only the fields that it sends; `null` clears one field.
 To get the fields of a ticket before you create it:
 
 ```http
-GET /organizations/{org}/tickets/schema?type=bug&priority=high&label=api
+GET /organizations/{org}/tickets/schema?type=bug&priority=high&label=api&initiative=SDLC
 ```
 
 The response also has `filterable`: the fields of every `Ticket`
@@ -496,7 +496,7 @@ Each automatic caller must send the required fields:
 | Schedule | Add `custom_fields` to the body of the `api` target. A failed run keeps the `422` body |
 | Webhook | Add `custom_fields` to the handler config, as CEL expressions. See [Webhooks](#webhooks). The gateway logs the `422` |
 | Workflow | Set `custom_fields` on the agent step. See [Agent task](workflows.md#agent-task) |
-| Child ticket | An agent's child ticket is a `task` of `normal` priority with no labels. It gets the values of the parent for the fields that its matching blueprints declare. The values that the agent sends replace them, and the defaults fill the remaining fields. A required field gets its value from one of these three sources |
+| Child ticket | An agent's child ticket is a `task` of `normal` priority with no labels, in the initiative of its parent. It gets the values of the parent for the fields that its matching blueprints declare. The values that the agent sends replace them, and the defaults fill the remaining fields. A required field gets its value from one of these three sources |
 
 A change of a custom field, and a ticket made with custom fields, can
 start a workflow: see [Ticket fields

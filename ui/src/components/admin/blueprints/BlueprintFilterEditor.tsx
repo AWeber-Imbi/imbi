@@ -2,6 +2,7 @@ import { Filter } from 'lucide-react'
 
 import { PRIORITIES, priorityLabel } from '@/components/agents/priority'
 import { LabelInput, TICKET_TYPES } from '@/components/agents/ticketAttributes'
+import { useInitiatives } from '@/components/initiatives/initiativeData'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import type { Environment, ProjectType } from '@/types'
@@ -20,12 +21,14 @@ interface BlueprintFilterEditorProps {
   ptIsError: boolean
   ptLoading: boolean
   selectedEnvironments: Set<string>
+  selectedInitiatives: Set<string>
   selectedPriorities: Set<string>
   selectedProjectTypes: Set<string>
   selectedTicketTypes: Set<string>
   setFilterEnabled: (value: boolean) => void
   setLabels: (value: string[]) => void
   setSelectedEnvironments: (value: Set<string>) => void
+  setSelectedInitiatives: (value: Set<string>) => void
   setSelectedPriorities: (value: Set<string>) => void
   setSelectedProjectTypes: (value: Set<string>) => void
   setSelectedTicketTypes: (value: Set<string>) => void
@@ -49,16 +52,29 @@ export function BlueprintFilterEditor({
   ptIsError,
   ptLoading,
   selectedEnvironments,
+  selectedInitiatives,
   selectedPriorities,
   selectedProjectTypes,
   selectedTicketTypes,
   setFilterEnabled,
   setLabels,
   setSelectedEnvironments,
+  setSelectedInitiatives,
   setSelectedPriorities,
   setSelectedProjectTypes,
   setSelectedTicketTypes,
 }: BlueprintFilterEditorProps) {
+  const { data: initiatives = [] } = useInitiatives(orgSlug, isTicket)
+  // A blueprint is global: a key can be of another organization.
+  const known = new Set(initiatives.map((i) => i.key))
+  const initiativeOptions = [
+    ...initiatives
+      .filter((i) => i.status === 'active' || selectedInitiatives.has(i.key))
+      .map((i) => ({ label: `${i.name} (${i.key})`, value: i.key })),
+    ...[...selectedInitiatives]
+      .filter((key) => !known.has(key))
+      .map((key) => ({ label: key, value: key })),
+  ]
   return (
     <div className="border-border bg-card rounded-lg border p-6">
       <div className="mb-4 flex items-center justify-between">
@@ -81,6 +97,7 @@ export function BlueprintFilterEditor({
                 setSelectedTicketTypes(new Set())
                 setSelectedPriorities(new Set())
                 setLabels([])
+                setSelectedInitiatives(new Set())
               }
             }}
           />
@@ -131,6 +148,16 @@ export function BlueprintFilterEditor({
               value={labels}
             />
           </div>
+          {initiativeOptions.length > 0 && (
+            <CheckboxGroup
+              disabled={isLoading}
+              idPrefix="filter-initiative"
+              label="Initiatives"
+              onChange={setSelectedInitiatives}
+              options={initiativeOptions}
+              selected={selectedInitiatives}
+            />
+          )}
         </div>
       ) : filterEnabled ? (
         <div className="space-y-5">

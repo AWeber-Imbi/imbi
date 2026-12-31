@@ -64,6 +64,7 @@ export const BLUEPRINT_FILTER_KEYS = [
   'ticket_type',
   'priority',
   'label',
+  'initiative',
 ] as const satisfies readonly (keyof BlueprintFilter)[]
 
 /**

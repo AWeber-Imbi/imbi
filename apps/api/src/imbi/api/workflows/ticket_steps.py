@@ -439,7 +439,11 @@ async def _plan(
         values[STAGE_FIELD] = params.stage
     if values:
         matches = await custom_fields.matched(
-            db, params.type or task['type'], task['priority'], labels
+            db,
+            params.type or task['type'],
+            task['priority'],
+            labels,
+            custom_fields.initiative_key(task),
         )
         changes['custom_fields'] = custom_fields.validate(
             matches,

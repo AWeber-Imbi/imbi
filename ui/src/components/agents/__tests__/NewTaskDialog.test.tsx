@@ -16,6 +16,7 @@ vi.mock('@/api/endpoints', () => ({
   getProjectsSlim: vi.fn(),
   getTicketSchema: vi.fn(),
   listAgents: vi.fn(),
+  listInitiatives: vi.fn(() => Promise.resolve([])),
   listOrganizationMembers: vi.fn(),
   listTeams: vi.fn(() => Promise.resolve([])),
   listTicketLabels: vi.fn(() => Promise.resolve([])),
@@ -184,6 +185,30 @@ describe('NewTaskDialog', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Owner group')).toBeInTheDocument()
     expect(screen.getByText('Required')).toBeInTheDocument()
+  })
+
+  it('drops the missing fields when the initiative changes', async () => {
+    vi.mocked(endpoints.listInitiatives).mockResolvedValue([
+      { key: 'SDLC', name: 'Delivery', status: 'active' },
+    ] as unknown as Awaited<ReturnType<typeof endpoints.listInitiatives>>)
+    vi.mocked(endpoints.createTicket).mockRejectedValue(
+      new ApiError(422, 'Unprocessable Entity', {
+        detail: {
+          error: 'custom_fields_invalid',
+          invalid: [],
+          message: 'The ticket is missing required custom fields',
+          missing: [{ field: 'owner_group', title: 'Owner group' }],
+        },
+      }),
+    )
+    render(<NewTaskDialog agent={agent('mender')} isOpen onClose={vi.fn()} />)
+    describeWork('Sync the schemas')
+    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }))
+    expect(await screen.findByText('Owner group')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /^Initiative/ }))
+    fireEvent.click(screen.getByRole('combobox', { name: 'Initiative' }))
+    fireEvent.click(await screen.findByText('Delivery (SDLC)'))
+    await waitFor(() => expect(screen.queryByText('Owner group')).toBeNull())
   })
 
   it('keeps a pending create when the priority changes', async () => {
