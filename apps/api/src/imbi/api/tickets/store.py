@@ -540,7 +540,7 @@ latest AS (
 #: bad, so it must not roll it back.
 CHECK_OF_PROMOTION: typing.LiteralString = """
 l.at > p.created_at
-AND l.payload->>'timed_out' IS NULL
+AND l.payload->>'timed_out' IS DISTINCT FROM 'true'
 AND (coalesce(l.payload->>'sha', '') = ''
      OR (p.sha <> ''
          AND (starts_with(lower(p.sha), lower(l.payload->>'sha'))
@@ -2973,13 +2973,20 @@ class TicketStore:
 
         Do this only after ClickHouse has every seq up to ``last_seq``.
         Return ``False`` and change nothing when the task is not closed,
-        is archived, or has events after ``last_seq``.
+        is archived, or has events after ``last_seq``. Also when a check
+        is ``pending``: :meth:`expire_checks` reads it from Postgres.
         """
         async with self._pool.connection() as conn, conn.transaction():
             cursor = await conn.execute(
-                'SELECT 1 FROM tickets.tickets WHERE id = %s'
-                " AND status = 'closed' AND log_archived_at IS NULL"
-                ' AND last_seq = %s FOR UPDATE',
+                'SELECT 1 FROM tickets.tickets AS t WHERE t.id = %s'
+                " AND t.status = 'closed' AND t.log_archived_at IS NULL"
+                ' AND t.last_seq = %s AND NOT EXISTS (SELECT 1 FROM ('
+                " SELECT DISTINCT ON (e.payload->>'name')"
+                " e.payload->>'verdict' AS verdict"
+                ' FROM tickets.events AS e WHERE e.ticket_id = t.id'
+                " AND e.type = 'check.reported'"
+                " ORDER BY e.payload->>'name', e.seq DESC) AS c"
+                " WHERE c.verdict = 'pending') FOR UPDATE",
                 (task_id, last_seq),
             )
             if await cursor.fetchone() is None:

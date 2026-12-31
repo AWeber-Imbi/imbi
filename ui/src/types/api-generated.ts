@@ -9246,7 +9246,8 @@ export interface paths {
          *     check that fails after Imbi promoted the work sends the ticket back
          *     (ADR 0039). A ``pending`` check holds the promotions until its result
          *     comes. With no result after ``timeout_minutes``, Imbi reports it as
-         *     failed. The ticket can be closed: a deploy that closed it can
+         *     failed. That holds the promotions, but it does not send the ticket
+         *     back. The ticket can be closed: a deploy that closed it can
          *     still fail its checks. Imbi watches a ticket that its deploy closed
          *     for 24 hours. After that time, or on a ticket that Imbi did not
          *     close, Imbi records the check, but the check does not send the ticket
@@ -25668,6 +25669,8 @@ export interface components {
             sha?: string | null;
             /** Environment */
             environment?: string | null;
+            /** Timed Out */
+            timed_out?: unknown;
             /**
              * At
              * Format: date-time

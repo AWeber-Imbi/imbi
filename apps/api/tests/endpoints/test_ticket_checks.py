@@ -148,6 +148,28 @@ class CheckTests(test_agent_task_harness.HarnessTestCase):
             {'name': 'latency', 'verdict': 'fail', 'timed_out': True},
         )
 
+    async def test_a_pending_check_keeps_the_log(self) -> None:
+        """The archive sweep deletes the events that the expiry reads."""
+        await self.report({'name': 'smoke', 'verdict': 'pending'})
+        async with self.store._pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'closed',"
+                " outcome = 'done_acted', closed_at = now()"
+                " WHERE organization_id = %s AND short_id = 'T-1'",
+                (self.org,),
+            )
+        task = await self.store.get(self.org, 'T-1')
+        assert task is not None
+        self.assertFalse(
+            await self.store.archive(task['id'], task['last_seq'])
+        )
+        await self.age(61)
+        await self.store.expire_checks()
+        self.assertIs((await self.checks())[-1]['timed_out'], True)
+        task = await self.store.get(self.org, 'T-1')
+        assert task is not None
+        self.assertTrue(await self.store.archive(task['id'], task['last_seq']))
+
     async def test_a_check_with_a_result_does_not_expire(self) -> None:
         await self.report({'name': 'smoke', 'verdict': 'pending'})
         await self.report({'name': 'smoke', 'verdict': 'warn'})

@@ -183,6 +183,9 @@ prerequisites. Somebody already acted on each comment that is older than
   `ask_person`. Do not ask when a comment is not about a problem.
 - The work of the stage is clearly done and its holder did not report
   it: move the ticket to the next stage.
+- You must ask with `ask_person`, but an agent holds the ticket: propose
+  nothing now. A failed check still holds its promotions, and you wake
+  again when the ticket goes to a person: ask then.
 
 Read `proposals` before you propose. An action that is `pending` waits for
 a person: do not propose it again. One that is `rejected` or `cleared`, a

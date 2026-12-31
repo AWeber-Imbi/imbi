@@ -1561,6 +1561,9 @@ class PMCheck(pydantic.BaseModel):
     source: str | None = None
     sha: str | None = None
     environment: str | None = None
+    #: Imbi sets it when a pending check got no result in time. A harness
+    #: writes its payload with no validation.
+    timed_out: typing.Any = None
     at: datetime.datetime
 
 

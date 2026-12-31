@@ -923,14 +923,17 @@ holds its chain, Imbi tries again at the next round.
 
 1. Open the workflow that watches the health of a deploy, for example
    **Deploy health watch**.
-2. Before the watch starts, add a **Report check** step with the verdict
-   `pending`, and a `timeout_minutes` that is longer than the watch. After
-   the step that gives the verdict, add a **Report check** step
-   (`report_check`). Set `ticket` to the ticket of the deployment, for
-   example `{{ trigger.task_id }}`, `name` to the name of the check,
-   `verdict` to the verdict of the watch, and `sha` and `environment` to
-   the commit and the environment of the deployment. Give `value`,
-   `baseline`, and `source` so that the note tells the builder what failed.
+2. Add two **Report check** steps (`report_check`): one before the watch
+   starts, and one after the step that gives the verdict. In both, set
+   `ticket` to the ticket of the deployment, for example
+   `{{ trigger.task_id }}`, `name` to the name of the check, and `sha` and
+   `environment` to the commit and the environment of the deployment. The
+   result replaces the pending check only when the two names are the same.
+   - In the first step, set `verdict` to `pending`, and `timeout_minutes`
+     to longer than the watch.
+   - In the second step, set `verdict` to the verdict of the watch. Give
+     `value`, `baseline`, and `source` so that the note tells the builder
+     what failed.
 3. Give the service account of the workflow `ticket:check`.
 4. In the process of the initiative, on the stage that promotes to that
    environment, set **When a check fails** to **Hold the next promotion** or
