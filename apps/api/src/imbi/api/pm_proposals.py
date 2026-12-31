@@ -129,6 +129,9 @@ class NewTicket(pydantic.BaseModel):
     #: The short ids of tickets, or ``#n`` for action n of the proposal,
     #: with commas between them.
     prerequisites: str = ''
+    #: The stage of the process that the ticket starts in. None: the
+    #: first one. :func:`.stages.check_pm_move` has the limits.
+    stage: str | None = pydantic.Field(default=None, max_length=50)
     #: The spec that the ticket serves: the id of a document of the
     #: initiative, its version, and the part of it.
     document: str | None = None
@@ -136,7 +139,7 @@ class NewTicket(pydantic.BaseModel):
     part: str | None = None
     reason: str = pydantic.Field(min_length=1, max_length=4000)
 
-    @pydantic.field_validator('assignee', 'document', 'part')
+    @pydantic.field_validator('assignee', 'stage', 'document', 'part')
     @classmethod
     def _blank(cls, value: str | None) -> str | None:
         return (value or '').strip() or None
@@ -425,7 +428,7 @@ def _refusal(
     ):
         return CAP_REACHED
     if isinstance(new, NewTicket):
-        return _take_room(new, initiative)
+        return _stage_refusal(new, initiative) or _take_room(new, initiative)
     return None
 
 
@@ -475,6 +478,24 @@ def _flow_refusal(new: TicketMove | PersonQuestion, task: Row) -> str | None:
     return None
 
 
+def _stage_refusal(new: NewTicket, initiative: Row) -> str | None:
+    """Why a new ticket cannot start in its stage. The store checks it
+    again when it makes the ticket."""
+    if new.stage is None:
+        return None
+    if new.action == 'create_analysis_ticket':
+        return 'An analysis ticket follows no process: it has no stage'
+    # With no process, a blueprint can have a field with this name.
+    process: list[Row] = initiative['process']
+    if (at := stages.index(process, new.stage)) < 0:
+        return f'The process has no stage {new.stage!r}'
+    try:
+        stages.check_pm_move(process, -1, at, ())
+    except (stages.GateOpen, stages.StageRefused) as e:
+        return str(e)
+    return None
+
+
 def _take_room(new: NewTicket, initiative: Row) -> str | None:
     """Take the place of a new ticket in the cadence and in the ticket
     limit, or return why there is none."""
@@ -512,6 +533,7 @@ _INITIATIVE: typing.LiteralString = (
     ' i.spending_cap, i.pm_cost, (SELECT coalesce(sum(t.cost_total), 0)'
     ' FROM tickets.tickets AS t WHERE t.organization_id = i.organization_id'
     ' AND t.initiative_id = i.id) AS cost_total,'
+    " CASE WHEN i.record_only THEN '[]'::jsonb ELSE i.stages END AS process,"
     # A stage of the process that an agent holds or approves.
     ' NOT i.record_only AND EXISTS (SELECT 1 FROM'
     " jsonb_array_elements(i.stages) AS s WHERE s->'holder'->>'agent'"
@@ -1393,6 +1415,7 @@ async def _make(
                 for short_id in _requires(new, made)
             ],
             project_ids=projects,
+            custom_fields={stages.FIELD: new.stage} if new.stage else {},
             initiative=initiative['key'],
             team=await _team(db, org_slug, org_id, projects),
         )

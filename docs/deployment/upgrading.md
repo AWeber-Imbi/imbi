@@ -98,6 +98,13 @@ These releases need only the new image: 2.92.0, 2.82.0, 2.76.0, 2.39.1, 2.37.0,
    that path. The `Origin` of the browser must be the public URL
    (`IMBI_API_URL`) or be in `cors_allowed_origins`. Without the socket,
    the pages still work and show that live updates are paused.
+6. The PM agent can start a new ticket in a later stage of its process, with
+   `stage` in `create_ticket`. Deploy imbi-api before imbi-pm: an older
+   imbi-api refuses the field, and records why. `imbi-api setup-prompts` does
+   not change the `imbi-pm/plan` prompt that exists. Add a version from
+   `libraries/common/src/imbi/common/prompts/defaults/imbi-pm-plan.md` in
+   the prompt CMS, and move the `stable` label to it, or the model does not
+   know the field.
 
 ## 2.93.0
 

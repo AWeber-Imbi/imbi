@@ -75,6 +75,7 @@ const FIELDS = [
   ['assignee', 'Assignee'],
   ['projects', 'Projects'],
   ['prerequisites', 'Prerequisites'],
+  ['stage', 'Stage'],
   ['after', 'After'],
   ['level', 'Level'],
   ['other', 'Other initiative'],

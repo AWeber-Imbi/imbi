@@ -187,6 +187,102 @@ class MoveTests(PMMoveTestCase):
         self.assertEqual(await self.stage(short_id), 'testing')
 
 
+class StartTests(PMMoveTestCase):
+    """The stage that a new ticket of the PM agent starts in."""
+
+    async def start(self, **fields: object) -> Row:
+        proposal = await self.propose(
+            {
+                'action': 'create_ticket',
+                'title': 'Add the button',
+                'description': 'The design is in another ticket.',
+                'reason': 'The design needs a change in this repository.',
+            }
+            | fields
+        )
+        return proposal['actions'][0]
+
+    async def test_the_first_stage_is_the_default(self) -> None:
+        for stage in (None, ' '):
+            action = await self.start(stage=stage, title=f'Part {stage!r}')
+            self.assertEqual(action['state'], 'applied', action)
+            self.assertEqual(
+                await self.stage(action['ticket']), 'implementing'
+            )
+
+    async def test_a_later_stage(self) -> None:
+        action = await self.start(stage='review')
+        self.assertEqual(action['state'], 'applied', action)
+        self.assertEqual(await self.stage(action['ticket']), 'review')
+        # It never was in the stage before, so no workflow starts there.
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT e.payload->'to'->>'stage' FROM tickets.events AS e"
+                ' JOIN tickets.tickets AS t ON t.id = e.ticket_id'
+                ' WHERE t.organization_id = %s AND t.short_id = %s'
+                " AND e.type = 'custom_fields.changed' ORDER BY e.seq",
+                (self.org, action['ticket']),
+            )
+            self.assertEqual(await cursor.fetchall(), [('review',)])
+
+    async def test_not_past_a_gate(self) -> None:
+        # It uses no place of the limit, so the next one fits.
+        response = await self.patch('LEADS', ticket_limit=1)
+        self.assertEqual(response.status_code, 200, response.text)
+        ticket = {
+            'action': 'create_ticket',
+            'description': 'The design is in another ticket.',
+            'reason': 'The design needs a change in this repository.',
+        }
+        proposal = await self.propose(
+            {**ticket, 'title': 'Part 1', 'stage': 'production'},
+            {**ticket, 'title': 'Part 2'},
+        )
+        first, second = proposal['actions']
+        self.assertEqual(first['state'], 'refused', first)
+        self.assertIn('approver', first['reason'])
+        self.assertEqual(second['state'], 'applied', second)
+        self.assertEqual(await self.pm_tickets(), 1)
+
+    async def test_a_process_that_goes_away_makes_no_ticket(self) -> None:
+        make = self.store.create
+
+        async def create(
+            task: tickets.NewTask, *args: typing.Any
+        ) -> typing.Any:
+            if task.origin_kind == store.PM_ORIGIN:
+                # After Imbi read the process, before it makes the ticket.
+                async with self.pool.connection() as conn:
+                    await conn.execute(
+                        "UPDATE tickets.initiatives SET stages = '[]'"
+                        ' WHERE organization_id = %s',
+                        (self.org,),
+                    )
+            return await make(task, *args)
+
+        with mock.patch.object(self.store, 'create', create):
+            action = await self.start(stage='review')
+        self.assertEqual(action['state'], 'failed', action)
+        self.assertIn('no process', action['reason'])
+        self.assertEqual(await self.pm_tickets(), 0)
+
+    async def test_a_stage_that_is_not_there(self) -> None:
+        action = await self.start(stage='nowhere')
+        self.assertEqual(action['state'], 'refused', action)
+        self.assertIn('nowhere', action['reason'])
+        await self.process([])
+        action = await self.start(stage='review')
+        self.assertEqual(action['state'], 'refused', action)
+        self.assertEqual(await self.pm_tickets(), 0)
+
+    async def test_an_analysis_ticket_has_no_stage(self) -> None:
+        action = await self.start(
+            action='create_analysis_ticket', assignee='scout', stage='review'
+        )
+        self.assertEqual(action['state'], 'refused', action)
+        self.assertIn('no process', action['reason'])
+
+
 class FactTests(PMMoveTestCase):
     async def test_a_wake_shows_the_stages_and_the_signals(self) -> None:
         short_id = await self.person_ticket()

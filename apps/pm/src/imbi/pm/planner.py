@@ -113,7 +113,12 @@ OUTPUT_FIELDS: list[dict[str, typing.Any]] = [
                 'from_stage',
                 'For move_ticket: the stage that the ticket is in now',
             ),
-            _field('stage', 'For move_ticket: the stage to move it to'),
+            _field(
+                'stage',
+                'For move_ticket: the stage to move it to, required. For '
+                'create_ticket: the stage to start in, or empty for the '
+                'first stage',
+            ),
             _field('question', 'For ask_person: the question'),
             _field('request', 'For answer_request: the id of the question'),
             _field('answer', 'For answer_request: the answer'),
