@@ -50,7 +50,6 @@ import { StageLine } from '@/components/initiatives/StageLine'
 import { TicketInitiativeField } from '@/components/initiatives/TicketInitiativeField'
 import { BlueprintFields } from '@/components/ProjectAttributesSection'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DatePicker } from '@/components/ui/date-picker'
 import { isFieldEditable } from '@/components/ui/inline-edit/field-policy'
@@ -132,6 +131,7 @@ import {
   TypePicker,
   usePeople,
 } from './ticketAttributes'
+import { TicketPanel } from './TicketPanel'
 import { TicketReopen } from './TicketReopen'
 import { TicketSlackChannel } from './TicketSlackChannel'
 import {
@@ -658,8 +658,7 @@ function OverviewTab({
   )
   return (
     <div className="flex flex-col gap-4 px-6 py-5">
-      <Card className="p-5">
-        <h3 className="text-overline text-tertiary mb-4 uppercase">Details</h3>
+      <TicketPanel title="Details">
         <dl className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-x-8 gap-y-5">
           {rows.map((row) => (
             <div className="flex min-w-0 flex-col gap-1" key={row.name}>
@@ -672,12 +671,13 @@ function OverviewTab({
             </div>
           ))}
         </dl>
-        {update.error && (
-          <p className="text-danger mt-3 text-xs" role="alert">
-            {errorMessage(update.error)}
-          </p>
-        )}
-      </Card>
+      </TicketPanel>
+      {/* Outside the panel: other panels save with `update` too. */}
+      {update.error && (
+        <p className="text-danger text-xs" role="alert">
+          {errorMessage(update.error)}
+        </p>
+      )}
       <TicketCustomFields editable={editable} orgSlug={orgSlug} task={task} />
       <TicketPeopleAndLabels
         editable={editable}
@@ -686,10 +686,9 @@ function OverviewTab({
         pending={update.isPending}
         task={task}
       />
-      <Card className="overflow-hidden p-0">
-        <div className="border-tertiary flex items-center justify-between border-b px-5 py-3">
-          <h3 className="text-overline text-tertiary uppercase">Description</h3>
-          <div className="flex items-center gap-1.5">
+      <TicketPanel
+        actions={
+          <>
             {canEditText && !editing && (
               <EditButton label="Edit description" onClick={setEditing} />
             )}
@@ -701,30 +700,30 @@ function OverviewTab({
             >
               {raw ? 'View rendered' : 'View raw'}
             </Button>
+          </>
+        }
+        clip
+        title="Description"
+      >
+        {editing ? (
+          <TicketDescriptionEditor
+            onClose={() => setEditing(false)}
+            orgSlug={orgSlug}
+            task={task}
+          />
+        ) : raw ? (
+          <pre className="text-primary font-mono text-sm wrap-break-word whitespace-pre-wrap">
+            {task.description}
+          </pre>
+        ) : (
+          <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+            <RichMarkdown>{task.description}</RichMarkdown>
           </div>
-        </div>
-        <div className="p-5">
-          {editing ? (
-            <TicketDescriptionEditor
-              onClose={() => setEditing(false)}
-              orgSlug={orgSlug}
-              task={task}
-            />
-          ) : raw ? (
-            <pre className="text-primary font-mono text-sm wrap-break-word whitespace-pre-wrap">
-              {task.description}
-            </pre>
-          ) : (
-            <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-              <RichMarkdown>{task.description}</RichMarkdown>
-            </div>
-          )}
-        </div>
-      </Card>
+        )}
+      </TicketPanel>
       <TicketMarkdownFields editable={editable} orgSlug={orgSlug} task={task} />
       {todos && todos.length > 0 && (
-        <Card className="p-5">
-          <h3 className="text-overline text-tertiary mb-3 uppercase">Todos</h3>
+        <TicketPanel title="Todos">
           <ItemGroup className="gap-1" role="list">
             {todos.map((todo, i) => (
               <ListRow className="flex items-center gap-2 text-sm" key={i}>
@@ -741,22 +740,22 @@ function OverviewTab({
               </ListRow>
             ))}
           </ItemGroup>
-        </Card>
+        </TicketPanel>
       )}
       {report && (
-        <Card className="overflow-hidden p-0">
-          <div className="border-tertiary flex items-center justify-between border-b px-5 py-3">
-            <h3 className="text-overline text-tertiary uppercase">
-              Agent report
-            </h3>
+        <TicketPanel
+          actions={
             <time className="text-tertiary text-xs" dateTime={report.at}>
               {new Date(report.at).toLocaleString()}
             </time>
-          </div>
-          <div className="document-markdown max-w-3xl p-5 text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+          }
+          clip
+          title="Agent report"
+        >
+          <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
             <RichMarkdown deferImages>{report.body}</RichMarkdown>
           </div>
-        </Card>
+        </TicketPanel>
       )}
     </div>
   )
@@ -1322,10 +1321,7 @@ function TicketCustomFields({
   if (!sections.some((s) => Object.keys(s.properties).length)) return null
   const pending = update.isPending && Object.keys(update.variables ?? {})[0]
   return (
-    <Card className="p-5">
-      <h3 className="text-overline text-tertiary mb-2 uppercase">
-        Custom fields
-      </h3>
+    <TicketPanel title="Custom fields">
       <BlueprintFields
         patch={(path, value) =>
           update
@@ -1340,7 +1336,7 @@ function TicketCustomFields({
         sections={sections}
         valueOf={valueOf}
       />
-    </Card>
+    </TicketPanel>
   )
 }
 
@@ -1364,31 +1360,30 @@ function TicketMarkdownCard({
   const value = task.custom_fields?.[fieldKey]
   const text = value == null ? '' : String(value)
   return (
-    <Card className="overflow-hidden p-0">
-      <div className="border-tertiary flex items-center justify-between border-b px-5 py-3">
-        <h3 className="text-overline text-tertiary uppercase">{label}</h3>
-        {editable && !editing && (
-          <EditButton label={`Edit ${label}`} onClick={setEditing} />
-        )}
-      </div>
-      <div className="p-5">
-        {editing ? (
-          <TicketCustomFieldEditor
-            fieldKey={fieldKey}
-            label={label}
-            onClose={() => setEditing(false)}
-            orgSlug={orgSlug}
-            task={task}
-          />
-        ) : text.trim() ? (
-          <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-            <RichMarkdown deferImages>{text}</RichMarkdown>
-          </div>
-        ) : (
-          <p className="text-tertiary text-sm italic">Not set</p>
-        )}
-      </div>
-    </Card>
+    <TicketPanel
+      actions={
+        editable &&
+        !editing && <EditButton label={`Edit ${label}`} onClick={setEditing} />
+      }
+      clip
+      title={label}
+    >
+      {editing ? (
+        <TicketCustomFieldEditor
+          fieldKey={fieldKey}
+          label={label}
+          onClose={() => setEditing(false)}
+          orgSlug={orgSlug}
+          task={task}
+        />
+      ) : text.trim() ? (
+        <div className="document-markdown max-w-3xl text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+          <RichMarkdown deferImages>{text}</RichMarkdown>
+        </div>
+      ) : (
+        <p className="text-tertiary text-sm italic">Not set</p>
+      )}
+    </TicketPanel>
   )
 }
 
@@ -1442,105 +1437,109 @@ function TicketPeopleAndLabels({
   )
   const roleList = Object.entries(task.roles)
   return (
-    <Card className="flex flex-col gap-5 p-5">
-      <div className="flex flex-col gap-2">
-        <h3 className="text-overline text-tertiary uppercase">Labels</h3>
-        {editable ? (
-          <LabelInput
-            disabled={pending}
-            onChange={(labels) => onUpdate({ labels })}
-            orgSlug={orgSlug}
-            value={task.labels}
-          />
-        ) : null}
-        {task.labels.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {task.labels.map((l) => (
-              <LabelLink key={l} label={l} orgSlug={orgSlug} />
-            ))}
-          </div>
-        ) : (
-          !editable && <span className="text-tertiary text-sm">None</span>
-        )}
-      </div>
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2">
-          <h3 className="text-overline text-tertiary uppercase">Roles</h3>
-          {editable && roles === null && (
-            <Button
-              className="ml-auto h-7 px-2 text-xs"
-              onClick={() => setRoles(roleRows(task.roles))}
-              size="sm"
-              variant="ghost"
-            >
-              Edit
-            </Button>
+    <TicketPanel title="Labels and roles">
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-2">
+          <h4 className="text-overline text-tertiary uppercase">Labels</h4>
+          {editable ? (
+            <LabelInput
+              disabled={pending}
+              onChange={(labels) => onUpdate({ labels })}
+              orgSlug={orgSlug}
+              value={task.labels}
+            />
+          ) : null}
+          {task.labels.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {task.labels.map((l) => (
+                <LabelLink key={l} label={l} orgSlug={orgSlug} />
+              ))}
+            </div>
+          ) : (
+            !editable && <span className="text-tertiary text-sm">None</span>
           )}
         </div>
-        {roles !== null ? (
-          <>
-            <RolesEditor
-              disabled={pending}
-              loadError={peopleError}
-              onChange={setRoles}
-              people={people}
-              rows={roles}
-            />
-            <div className="flex gap-2">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <h4 className="text-overline text-tertiary uppercase">Roles</h4>
+            {editable && roles === null && (
               <Button
-                disabled={pending || roleErrors(roles).some((e) => !!e)}
-                // The rows stay until the save succeeds, to retry.
-                onClick={() =>
-                  onUpdate({ roles: rolesOf(roles) }, () => setRoles(null))
-                }
+                className="ml-auto h-7 px-2 text-xs"
+                onClick={() => setRoles(roleRows(task.roles))}
                 size="sm"
+                variant="ghost"
               >
-                Save roles
+                Edit
               </Button>
-              <Button
-                onClick={() => setRoles(null)}
-                size="sm"
-                variant="outline"
-              >
-                Cancel
-              </Button>
-            </div>
-          </>
-        ) : roleList.length ? (
-          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2">
-            {roleList.map(([role, email]) => (
-              <div className="contents" key={role}>
-                <dt className="text-secondary font-mono text-[13px]">{role}</dt>
-                <dd>
-                  <UserIdentity email={email} size="small" />
-                </dd>
+            )}
+          </div>
+          {roles !== null ? (
+            <>
+              <RolesEditor
+                disabled={pending}
+                loadError={peopleError}
+                onChange={setRoles}
+                people={people}
+                rows={roles}
+              />
+              <div className="flex gap-2">
+                <Button
+                  disabled={pending || roleErrors(roles).some((e) => !!e)}
+                  // The rows stay until the save succeeds, to retry.
+                  onClick={() =>
+                    onUpdate({ roles: rolesOf(roles) }, () => setRoles(null))
+                  }
+                  size="sm"
+                >
+                  Save roles
+                </Button>
+                <Button
+                  onClick={() => setRoles(null)}
+                  size="sm"
+                  variant="outline"
+                >
+                  Cancel
+                </Button>
               </div>
-            ))}
-          </dl>
-        ) : (
-          <span className="text-tertiary text-sm">
-            None. Workflows can hand the ticket to the person in a role.
-          </span>
+            </>
+          ) : roleList.length ? (
+            <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2">
+              {roleList.map(([role, email]) => (
+                <div className="contents" key={role}>
+                  <dt className="text-secondary font-mono text-[13px]">
+                    {role}
+                  </dt>
+                  <dd>
+                    <UserIdentity email={email} size="small" />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <span className="text-tertiary text-sm">
+              None. Workflows can hand the ticket to the person in a role.
+            </span>
+          )}
+        </div>
+        {editable && BACKLOG.has(task.status) && (
+          <div className="flex items-center gap-2">
+            <h4 className="text-overline text-tertiary uppercase">Backlog</h4>
+            <span className="text-tertiary text-xs">
+              {task.backlog_rank == null ? 'Not ranked' : 'Ranked'}. Drag rows
+              in the Queued group to reorder.
+            </span>
+            <Button
+              className="ml-auto h-7 px-2 text-xs"
+              disabled={top.isPending}
+              onClick={() => top.mutate(undefined)}
+              size="sm"
+              variant="outline"
+            >
+              Move to top
+            </Button>
+          </div>
         )}
       </div>
-      {editable && BACKLOG.has(task.status) && (
-        <div className="flex items-center gap-2">
-          <h3 className="text-overline text-tertiary uppercase">Backlog</h3>
-          <span className="text-tertiary text-xs">
-            {task.backlog_rank == null ? 'Not ranked' : 'Ranked'}. Drag rows in
-            the Queued group to reorder.
-          </span>
-          <Button
-            className="ml-auto h-7 px-2 text-xs"
-            disabled={top.isPending}
-            onClick={() => top.mutate(undefined)}
-            size="sm"
-            variant="outline"
-          >
-            Move to top
-          </Button>
-        </div>
-      )}
-    </Card>
+    </TicketPanel>
   )
 }
