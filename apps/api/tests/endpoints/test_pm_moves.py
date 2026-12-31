@@ -364,6 +364,24 @@ class FactTests(PMMoveTestCase):
         self.assertEqual(row[0], [f'check.reported {short_id}'])
         self.assertLess(row[1], datetime.timedelta(minutes=2))
 
+    async def test_its_own_move_wakes_it_soon(self) -> None:
+        # The checks that the new stage waits for can be there already.
+        short_id = await self.person_ticket()
+        await self.put(short_id, 'testing')
+        await self.clear_wakes()
+        action = await self.move(short_id, 'testing', 'implementing')
+        self.assertEqual(action['state'], 'applied', action)
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT reasons, due_at - now() FROM tickets.initiative_wakes'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+            row = await cursor.fetchone()
+        assert row is not None
+        self.assertIn(f'custom_fields.changed {short_id}', row[0])
+        self.assertLess(row[1], datetime.timedelta(minutes=2))
+
     async def in_wake(self, short_id: str) -> tuple[Row, Row]:
         found = await self.wake()
         return found, next(
@@ -585,6 +603,24 @@ class RuleTests(unittest.TestCase):
             self.assertIs(
                 wakes.wakes('check.reported', {}, actor), expected, channel
             )
+
+    def test_only_a_change_of_the_stage_wakes_it(self) -> None:
+        pm = store.Actor('system', 'sa-pm', 'api', wakes_pm=False)
+        for before, after, expected in (
+            ({'stage': 'a'}, {'stage': 'b'}, True),
+            ({}, {'stage': 'a'}, True),
+            ({'stage': 'a', 'x': 1}, {'stage': 'a', 'x': 2}, False),
+        ):
+            for actor in (pm, store.IMBI):
+                self.assertIs(
+                    wakes.wakes(
+                        'custom_fields.changed',
+                        {'from': before, 'to': after},
+                        actor,
+                    ),
+                    expected,
+                    (before, after),
+                )
 
     def test_a_pending_check_does_not_wake_it(self) -> None:
         for verdict, expected in (('pending', False), ('pass', True)):
