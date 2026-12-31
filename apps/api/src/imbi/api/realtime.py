@@ -41,6 +41,9 @@ POLICY_VIOLATION = 1008
 PING_SECONDS = 25
 PRESENCE_TTL = 30
 PRESENCE_REFRESH = 10
+#: A socket is checked again at least this often, because a
+#: ``permissions`` event can be lost.
+REAUTHORIZE_SECONDS = 60
 #: Limits of one socket.
 MAX_TOPICS = 50
 MAX_MESSAGE = 4096
@@ -239,18 +242,21 @@ class Hub:
         elif message['type'] != 'message':
             return
         elif channel == realtime.PERMISSIONS_CHANNEL:
-            for socket in self.sockets:
-                # A socket with no topics can be in a subscribe now, so
-                # check it too. One check that waits covers any number
-                # of events.
-                if not socket.stale:
-                    socket.stale = True
-                    self.spawn(self.reauthorize(socket))
+            self.reauthorize_all()
         else:
             data = message['data'].decode()
             topic = channel.removeprefix(realtime.CHANNEL_PREFIX)
             for socket in self.topics.get(topic, ()):
                 socket.send(data)
+
+    def reauthorize_all(self) -> None:
+        for socket in self.sockets:
+            # A socket with no topics can be in a subscribe now, so
+            # check it too. One check that waits covers any number of
+            # calls.
+            if not socket.stale:
+                socket.stale = True
+                self.spawn(self.reauthorize(socket))
 
     async def join(self, socket: Socket, topic: str) -> None:
         channel = realtime.channel(topic)
@@ -259,12 +265,12 @@ class Hub:
                 raise ConnectionError('No realtime subscriber')
             members = self.topics.setdefault(topic, set())
             members.add(socket)
+            # Before the awaits, so that a socket that fails still leaves.
+            socket.topics.add(topic)
             event = self.confirmed.get(channel)
             if event is None:
                 event = self.confirmed[channel] = asyncio.Event()
                 await self.pubsub.subscribe(channel)
-            # Before the wait, so that a socket that fails still leaves.
-            socket.topics.add(topic)
         await asyncio.wait_for(event.wait(), 5)
 
     async def leave(self, socket: Socket, topic: str) -> None:
@@ -285,9 +291,13 @@ class Hub:
 
     async def refresh(self) -> None:
         """Keep the members of this process, and remove those that
-        expired."""
+        expired. Also check the sockets again from time to time."""
+        checked = time.monotonic()
         while True:
             await asyncio.sleep(PRESENCE_REFRESH)
+            if time.monotonic() - checked >= REAUTHORIZE_SECONDS:
+                checked = time.monotonic()
+                self.reauthorize_all()
             await asyncio.gather(
                 *(
                     _presence(
@@ -551,8 +561,11 @@ async def endpoint(websocket: websockets.WebSocket) -> None:
 async def publishes_permissions(
     request: fastapi.Request,
 ) -> abc.AsyncIterator[None]:
-    """A router dependency: after a write that succeeds, each process
-    checks its subscriptions again."""
-    yield
-    if request.method not in ('GET', 'HEAD', 'OPTIONS'):
-        await realtime.publish_permissions()
+    """A router dependency: after a write, each process checks its
+    subscriptions again. Also after a failed write, because it can have
+    changed something before it failed."""
+    try:
+        yield
+    finally:
+        if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            await realtime.publish_permissions()

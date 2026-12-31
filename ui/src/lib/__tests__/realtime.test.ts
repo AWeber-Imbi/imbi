@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -56,40 +56,70 @@ describe('realtime', () => {
 
   const keys = () => invalidate.mock.calls.map((c) => c[0]?.queryKey)
 
-  it('subscribes once and refetches the resource of an event', () => {
+  // The refetch starts after the cancel of the reads in flight.
+  const flush = () => vi.advanceTimersByTimeAsync(0)
+
+  it('subscribes once and refetches the resource of an event', async () => {
     const first = subscribe(topic)
     const second = subscribe(topic)
     expect(current().sent).toEqual([{ topic, type: 'subscribe' }])
     current().receive({ resource: 'messages', topic, type: 'invalidate' })
-    expect(keys()).toEqual([['initiatives', 'acme', 'LEADS', 'pm-runs']])
+    await flush()
+    expect(keys()).toEqual([['initiatives', 'acme', 'LEADS']])
     first()
     expect(current().sent).toHaveLength(1)
     second()
     expect(current().sent[1]).toEqual({ topic, type: 'unsubscribe' })
   })
 
-  it('refetches and sends its presence again when subscribed', () => {
+  it('refetches and sends its presence again when subscribed', async () => {
     const leave = subscribe(topic)
     setPresence(topic, { typing: true })
     current().sent.length = 0
     current().receive({ topic, type: 'subscribed' })
-    expect(keys()).toEqual([['initiatives', 'acme', 'LEADS']])
+    await flush()
+    expect(keys()).toEqual([
+      ['initiatives', 'acme', 'LEADS'],
+      ['tickets', 'acme'],
+      ['ticket', 'acme'],
+    ])
     expect(current().sent).toEqual([
       { state: { typing: true }, topic, type: 'presence' },
     ])
     leave()
   })
 
-  it('polls while the socket is down, and connects again', () => {
+  it('does not take a read from before the event', async () => {
+    let answer = (_: string) => {}
+    const queryFn = vi
+      .fn(() => Promise.resolve('after'))
+      .mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    const queryKey = ['initiatives', 'acme', 'LEADS', 'proposals']
+    const observer = new QueryObserver(queryClient, { queryFn, queryKey })
+    const unwatch = observer.subscribe(() => {})
+    const leave = subscribe(topic)
+    current().receive({ resource: 'proposals', topic, type: 'invalidate' })
+    await flush()
+    answer('before')
+    await flush()
+    expect(queryClient.getQueryData(queryKey)).toBe('after')
+    unwatch()
+    leave()
+  })
+
+  it('polls while the socket is down, and connects again', async () => {
     const leave = subscribe(topic)
     current().receive({ type: 'ping' })
     current().onclose?.({ code: 1013 })
     vi.advanceTimersByTime(PAUSED_AFTER_MS)
     expect(useRealtimeStore.getState().paused).toBe(true)
     expect(FakeSocket.all.length).toBeGreaterThan(1)
-    vi.advanceTimersByTime(FALLBACK_MS)
+    await vi.advanceTimersByTimeAsync(FALLBACK_MS)
     expect(keys()).toContainEqual(['initiatives', 'acme', 'LEADS'])
+    current().onopen?.()
     current().receive({ type: 'ping' })
+    expect(useRealtimeStore.getState().paused).toBe(true)
+    current().receive({ topic, type: 'subscribed' })
     expect(useRealtimeStore.getState().paused).toBe(false)
     leave()
   })

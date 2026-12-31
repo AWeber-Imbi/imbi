@@ -30,6 +30,8 @@ Where the core differs from the text below:
   after the delete of an organization, after a logout, and after a
   reused refresh token revokes its token family. A socket closes if the
   check itself fails.
+- Each pod also checks each of its sockets every 60 seconds, so that a
+  lost `permissions` event has a bounded effect.
 - Without a public URL, the `Origin` of the handshake can also be the
   host of the request.
 - The contract test covers only the write routes of the PM agent of an
@@ -588,7 +590,7 @@ every `invalidate` event refetches them.
   pages stale until their next refetch.
 - A permission removed from a user takes effect on open subscriptions
   when the `permissions` event arrives. If that event is lost, it takes
-  effect at the next reconnect, at most one token lifetime later. Until
+  effect at the next periodic check, at most 60 seconds later. Until
   then the socket still receives the actors in `invalidate` events and
   the presence state for topics the user can no longer read. Refetches
   check permissions, so no resource data is exposed.

@@ -39,6 +39,7 @@ class RealtimeTests(unittest.TestCase):
         )
         self.member = mock.AsyncMock()
         for patch in (
+            mock.patch.object(realtime, 'PRESENCE_REFRESH', 0.1),
             mock.patch.object(realtime.Hub, 'authenticate', self.authenticate),
             mock.patch.object(
                 realtime.organizations, 'check_member', self.member
@@ -178,6 +179,16 @@ class RealtimeTests(unittest.TestCase):
             _read_until(socket, 'never')
         self.assertEqual(raised.exception.code, code)
 
+    def test_a_socket_is_checked_again_without_an_event(self) -> None:
+        with (
+            mock.patch.object(realtime, 'REAUTHORIZE_SECONDS', 0),
+            self.connect() as socket,
+        ):
+            _read_until(socket, 'ping')
+            # No ``permissions`` event: the event is lost.
+            self.authenticate.side_effect = fastapi.HTTPException(401)
+            self._assert_closed(socket, realtime.UNAUTHORIZED)
+
     def test_a_failed_reauthorization_closes_the_socket(self) -> None:
         for broken in (self.authenticate, self.member):
             with self.connect() as socket:
@@ -244,7 +255,8 @@ class ContractTests(unittest.TestCase):
             initiatives.pm_agent_router,
         ):
             for route in router.routes:
-                assert isinstance(route, fastapi.routing.APIRoute)
+                if not isinstance(route, fastapi.routing.APIRoute):
+                    self.fail(f'{route!r} is not an API route')
                 if route.methods <= {'GET', 'HEAD'}:
                     continue
                 if router is initiatives.pm_agent_router or (

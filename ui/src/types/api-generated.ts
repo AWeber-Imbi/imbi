@@ -53673,8 +53673,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                key: string;
                 org_slug: string;
+                key: string;
             };
             cookie?: never;
         };
@@ -53868,9 +53868,9 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                org_slug: string;
                 key: string;
                 proposal_id: string;
-                org_slug: string;
             };
             cookie?: never;
         };
@@ -54318,8 +54318,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                claim_id: string;
                 org_slug: string;
+                claim_id: string;
             };
             cookie?: never;
         };

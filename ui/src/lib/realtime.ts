@@ -23,18 +23,21 @@ interface TopicType {
 const initiative = (org: string, key: string, ...rest: string[]) =>
   queryKeys.initiatives(org, key, ...rest)
 
+// An applied proposal changes the initiative and its tickets.
+const changedByProposal = (org: string, key: string) => [
+  initiative(org, key),
+  queryKeys.tickets(org),
+  queryKeys.ticket(org),
+]
+
 /** The invalidation bridge: topic type, then resource. */
 const BRIDGE: Record<string, TopicType> = {
   initiative: {
-    all: (org, key) => [initiative(org, key)],
+    all: changedByProposal,
     resources: {
-      messages: (org, key) => [initiative(org, key, 'pm-runs')],
-      // An applied proposal changes the initiative and its tickets.
-      proposals: (org, key) => [
-        initiative(org, key),
-        queryKeys.tickets(org),
-        queryKeys.ticket(org),
-      ],
+      // The initiative itself shows a failure of the PM agent.
+      messages: (org, key) => [initiative(org, key)],
+      proposals: changedByProposal,
     },
   },
 }
@@ -57,6 +60,8 @@ const UNAUTHORIZED = 4401
 const topics = new Map<string, number>()
 /** The presence state that this tab sends on each topic. */
 const states = new Map<string, unknown>()
+/** The topics that the server did not answer since the socket opened. */
+const pending = new Set<string>()
 
 let socket: null | WebSocket = null
 let options: null | {
@@ -75,8 +80,13 @@ function refetch(topic: string, resource?: string) {
   const [type, ...params] = topic.split(':')
   const entry = BRIDGE[type]
   const keys = resource ? entry?.resources[resource] : entry?.all
+  const client = options?.queryClient
+  // A first read that is in flight is from before the change, and an
+  // invalidation alone would take its result. Cancel it first.
   for (const queryKey of keys?.(...params) ?? [])
-    void options?.queryClient.invalidateQueries({ queryKey })
+    void client
+      ?.cancelQueries({ queryKey })
+      .then(() => client.invalidateQueries({ queryKey }))
 }
 
 function send(message: object) {
@@ -102,6 +112,7 @@ export function subscribe(topic: string) {
     if (left) return void topics.set(topic, left)
     topics.delete(topic)
     states.delete(topic)
+    pending.delete(topic)
     send({ topic, type: 'unsubscribe' })
     useRealtimeStore.setState((s) => {
       const { [topic]: _, ...presence } = s.presence
@@ -127,6 +138,7 @@ function dropSocket() {
 function lost(code: number) {
   if (!socket) return
   dropSocket()
+  pending.clear()
   window.clearTimeout(silent)
   useRealtimeStore.setState({ presence: {} })
   pause ??= window.setTimeout(
@@ -162,6 +174,7 @@ function onMessage(data: string) {
     if (states.has(topic))
       send({ state: states.get(topic), topic, type: 'presence' })
   }
+  return message
 }
 
 function open() {
@@ -173,13 +186,19 @@ function open() {
   ws.onmessage = (event) => {
     // The first message shows that the server took the socket.
     attempts = 0
+    alive()
+    const { topic, type } = onMessage(event.data as string)
+    // Poll until each topic has an answer, so that no change is missed.
+    if (type === 'subscribed' || type === 'error') pending.delete(topic)
+    if (pending.size) return
     stopFallback()
     useRealtimeStore.setState({ paused: false })
-    alive()
-    onMessage(event.data as string)
   }
   ws.onopen = () => {
-    for (const topic of topics.keys()) send({ topic, type: 'subscribe' })
+    for (const topic of topics.keys()) {
+      pending.add(topic)
+      send({ topic, type: 'subscribe' })
+    }
   }
   ws.onclose = (event) => lost(event.code)
 }
@@ -209,6 +228,7 @@ export function connect(next: NonNullable<typeof options>) {
     document.removeEventListener('visibilitychange', onVisible)
     options = null
     dropSocket()
+    pending.clear()
     stopFallback()
     for (const timer of [silent, retry]) window.clearTimeout(timer)
     attempts = 0

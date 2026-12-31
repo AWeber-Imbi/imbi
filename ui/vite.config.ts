@@ -236,6 +236,16 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/api': {
           changeOrigin: true,
+          // imbi-api checks the Origin of a WebSocket. changeOrigin sends
+          // the host of the target, so send its origin too. Only for a
+          // page of this server.
+          configure: (proxy) => {
+            proxy.on('proxyReqWs', (proxyReq, req) => {
+              const { host, origin } = req.headers
+              if (origin && URL.parse(origin)?.host === host)
+                proxyReq.setHeader('origin', new URL(target).origin)
+            })
+          },
           rewrite: (path) => path.replace(/^\/api/, ''),
           target,
           // The /realtime WebSocket.
