@@ -303,6 +303,20 @@ describe('ConfigurationTab unacknowledged writes', () => {
     expect(input).toHaveValue('new-staging')
   })
 
+  it('restores the last saved value when a newer save fails', async () => {
+    vi.mocked(setConfigurationValue)
+      .mockResolvedValueOnce(undefined as never)
+      .mockRejectedValueOnce(new ApiError(500, 'no'))
+    renderTab()
+    const input = await screen.findByDisplayValue('old-staging')
+    stubValues({ staging: () => Promise.reject(new ApiError(403, 'no')) })
+    await edit(input, 'first')
+    expect(await screen.findByText('Staging saved')).toBeInTheDocument()
+    await edit(input, 'second')
+    await waitFor(() => expect(input).toHaveValue('first'))
+    expect(screen.queryByText('Staging saved')).not.toBeInTheDocument()
+  })
+
   it('keeps a newer pending value when an older save fails', async () => {
     const fail: (() => void)[] = []
     vi.mocked(setConfigurationValue).mockImplementation(

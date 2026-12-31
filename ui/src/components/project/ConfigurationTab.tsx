@@ -150,13 +150,12 @@ interface EnvRowProps {
   value: string | undefined
 }
 
-interface LocalWrite {
+interface LocalWrite extends WriteValue {
   env: string
-  id: number
   key: string
-  savedAt?: number
+  // The last saved value, restored if this newer write fails.
+  saved?: WriteValue
   source: string | undefined
-  value: string
 }
 
 interface ParamListProps {
@@ -171,6 +170,13 @@ interface PerEnvKey {
   data_type: DataType
   last_modified: null | string
   secret: boolean
+}
+
+interface WriteValue {
+  id: number
+  // Absent while the request is in flight.
+  savedAt?: number
+  value: string
 }
 
 export function ConfigurationTab({
@@ -434,22 +440,37 @@ export function ConfigurationTab({
     const ref = writeRef(env, key)
     const id = ++lastWriteId.current
     latestWrite.current[ref] = id
-    setWrites((prev) => ({
-      ...prev,
-      [ref]: { env, id, key, source: activeSource, value },
-    }))
+    setWrites((prev) => {
+      const old = prev[ref]
+      const saved =
+        old?.savedAt === undefined
+          ? old?.saved
+          : { id: old.id, savedAt: old.savedAt, value: old.value }
+      return {
+        ...prev,
+        [ref]: { env, id, key, saved, source: activeSource, value },
+      }
+    })
     return { id, ref }
   }
 
   // Records the result of a request. ``savedAt`` is absent if it failed.
-  const settleWrite = (ref: string, id: number, savedAt?: number) => {
-    if (latestWrite.current[ref] !== id) return
-    if (savedAt !== undefined) flashWrite(ref)
+  const settleWrite = (ref: string, { id, savedAt, value }: WriteValue) => {
+    if (savedAt !== undefined && latestWrite.current[ref] === id) {
+      flashWrite(`${ref}#${id}`)
+    }
     setWrites((prev) => {
-      if (prev[ref]?.id !== id) return prev
+      const write = prev[ref]
+      if (!write) return prev
       const next = { ...prev }
-      if (savedAt === undefined) delete next[ref]
-      else next[ref] = { ...next[ref], savedAt }
+      if (write.id === id) {
+        if (savedAt !== undefined) next[ref] = { ...write, savedAt }
+        else if (write.saved)
+          next[ref] = { ...write, ...write.saved, saved: undefined }
+        else delete next[ref]
+      } else if (savedAt !== undefined && (write.saved?.id ?? 0) < id) {
+        next[ref] = { ...write, saved: { id, savedAt, value } }
+      }
       return next
     })
   }
@@ -582,7 +603,7 @@ export function ConfigurationTab({
         { environment, source },
       ),
     onError: (err, vars) => {
-      settleWrite(vars.ref, vars.id)
+      settleWrite(vars.ref, { id: vars.id, value: vars.value })
       toast.error(extractApiErrorDetail(err) ?? 'Failed to save value')
     },
     onSuccess: (_, vars) => {
@@ -609,7 +630,9 @@ export function ConfigurationTab({
             vars.environment,
           ],
         }),
-      ]).then(() => settleWrite(vars.ref, vars.id, savedAt))
+      ]).then(() =>
+        settleWrite(vars.ref, { id: vars.id, savedAt, value: vars.value }),
+      )
       // A save adds a version, and a blur save can land while the
       // history dialog is open.
       void queryClient.invalidateQueries({
@@ -744,6 +767,7 @@ export function ConfigurationTab({
       toast.error('Set a value for at least one environment')
       return
     }
+    const lastIdBefore = lastWriteId.current
     try {
       await Promise.all(
         targets.map((env) =>
@@ -767,8 +791,12 @@ export function ConfigurationTab({
         queryKey: ['config-keys', orgSlug, projectId],
       })
       targets.forEach((env) => {
-        const { id, ref } = startWrite(env, key, draft.values[env])
-        settleWrite(ref, id, savedAt)
+        // An edit made while the create ran is newer. Keep it.
+        if ((latestWrite.current[writeRef(env, key)] ?? 0) > lastIdBefore)
+          return
+        const value = draft.values[env]
+        const { id, ref } = startWrite(env, key, value)
+        settleWrite(ref, { id, savedAt, value })
       })
       // An existing key of the same name has cached values.
       void queryClient.invalidateQueries({
@@ -927,11 +955,12 @@ export function ConfigurationTab({
               valuesByEnv={shownValuesByEnv}
               writeStatus={(env) => {
                 const ref = writeRef(env, selected.key)
-                const write = writes[ref]
-                const saving = write && write.savedAt === undefined
+                // The flash is per request, so a newer write hides it.
                 return {
-                  flash: !saving && Boolean(flashedWrites[ref]),
-                  written: Boolean(write),
+                  flash: Boolean(
+                    flashedWrites[`${ref}#${latestWrite.current[ref]}`],
+                  ),
+                  written: Boolean(writes[ref]),
                 }
               }}
             />
