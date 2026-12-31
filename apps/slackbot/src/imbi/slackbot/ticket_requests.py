@@ -26,7 +26,9 @@ An entry with ``handoff`` set and no ``recipient`` tells a team, in
 ``slack_channel``, that a ticket waits for a person and nobody has it.
 An entry with ``proposal`` set is a proposal of the PM agent that waits
 for a person. ``short_id`` and ``ticket_title`` are the key and the name
-of its initiative. The form accepts or rejects the whole proposal.
+of its initiative. The form accepts or rejects the whole proposal. A
+proposal that the message cannot show in full gets no form, only a
+notice that links to it.
 
 """
 
@@ -569,7 +571,7 @@ def form_spec(entry: Entry) -> forms.FormSpec:
     return forms.FormSpec.model_validate(
         {
             'title': f'{entry["short_id"]} needs input'[:24],
-            'intro': _intro(entry, options),
+            'intro': blocks.cut(_intro(entry, options), _MAX_INTRO),
             'fields': fields,
             'submit_label': 'Send',
             'mode': 'inline',
@@ -664,17 +666,16 @@ def _check(entry: Entry, response: httpx.Response) -> None:
 async def _post_form(
     slack: SlackClient, runtime: forms.Runtime, entry: Entry, channel: str
 ) -> None:
+    if entry.get('proposal') and not _shows_all(entry):
+        await _post_no_form(slack, entry, channel)
+        return
     try:
         spec = form_spec(entry)
     except pydantic.ValidationError as err:
         LOGGER.info('No form for %s: %s', entry['request_id'], err)
         # Do not repeat the question: slackwright refused it, for
         # example because it asks for a secret.
-        what = 'proposal' if entry.get('proposal') else 'ticket'
-        text = (
-            f'{_heading(entry)}\n\nThis {what} needs input. Answer it in Imbi.'
-        )
-        await render.post_markdown(slack, channel, None, text)
+        await _post_no_form(slack, entry, channel)
         return
     record = await runtime.post(
         slack,
@@ -691,6 +692,14 @@ async def _post_form(
         # resolved entry again, so that a consumer closes this message
         # with the retries of the stream.
         await _add_close(entry, resolved)
+
+
+async def _post_no_form(
+    slack: SlackClient, entry: Entry, channel: str
+) -> None:
+    what = 'proposal' if entry.get('proposal') else 'ticket'
+    text = f'{_heading(entry)}\n\nThis {what} needs input. Answer it in Imbi.'
+    await render.post_markdown(slack, channel, None, text)
 
 
 async def _resolved(entry: Entry) -> bytes | None:
@@ -878,10 +887,13 @@ def _intro(entry: Entry, options: list[str]) -> str:
         )
     if options and not _choosable(options):
         parts.append('Options:\n' + '\n'.join(f'- {o}' for o in options))
-    intro = render.neutralize_broadcasts('\n\n'.join(parts))
-    if len(intro) > _MAX_INTRO:
-        intro = intro[: _MAX_INTRO - 1] + '…'
-    return intro
+    return render.neutralize_broadcasts('\n\n'.join(parts))
+
+
+def _shows_all(entry: Entry) -> bool:
+    """Return ``True`` when the form of a proposal has room for each
+    action that Accept applies."""
+    return len(_intro(entry, [])) <= _MAX_INTRO
 
 
 def _choosable(options: list[str]) -> bool:
