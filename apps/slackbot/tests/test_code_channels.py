@@ -110,14 +110,12 @@ class ValkeyTestCase(helpers.TestCase):
 class NameTests(helpers.TestCase):
     def test_channel_name(self) -> None:
         self.assertEqual(
-            code_channels.channel_name('T-1234', 'Fix the Login (again)!'),
-            't-1234-fix-the-login-again',
+            code_channels.channel_name('T-1234', 'Fix the  Login\n(again)!'),
+            'T-1234: Fix the Login (again)!',
         )
-
-    def test_long_name_is_cut(self) -> None:
-        name = code_channels.channel_name('T-1', 'word ' * 40)
-        self.assertLessEqual(len(name), 80)
-        self.assertFalse(name.endswith('-'))
+        name = code_channels.channel_name('T-1', 'word ' * 60)
+        self.assertLessEqual(len(name), 200)
+        self.assertFalse(name.endswith(' '))
 
 
 class PostTests(ValkeyTestCase):
@@ -352,7 +350,7 @@ class CreateTests(ValkeyTestCase):
             (
                 'agents.conversations.create',
                 {
-                    'name': 't-7-fix-it',
+                    'name': 'T-7: Fix it',
                     'session_id': 'org-1:T-7',
                     'is_private': True,
                 },

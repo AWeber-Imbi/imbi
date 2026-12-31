@@ -41,9 +41,8 @@ GROUP = 'imbi-slackbot-code-channels'
 #: A connect that imbi-api refused for sure: nothing was connected.
 #: ``None`` is an invite that failed before the connect.
 _REFUSED = frozenset({None, 403, 404, 409, 422})
-#: The longest channel name that Slack takes.
-_NAME_LENGTH = 80
-_NOT_NAME = re.compile(r'[^a-z0-9]+')
+#: The longest display name of a code channel that Slack takes.
+_NAME_LENGTH = 200
 #: The channels that are (``True``) or are not Slack code channels. A
 #: channel never changes kind.
 _kinds: dict[str, bool] = {}
@@ -88,10 +87,9 @@ class CreateError(Exception):
 
 
 def channel_name(short_id: str, title: str) -> str:
-    """``t-1234-fix-the-login``: the short id and the title, as Slack
-    takes a channel name."""
-    name = _NOT_NAME.sub('-', f'{short_id} {title}'.lower()).strip('-')
-    return name[:_NAME_LENGTH].rstrip('-')
+    """``T-1234: Fix the login``: the display name of the code channel
+    of a ticket."""
+    return ' '.join(f'{short_id}: {title}'.split())[:_NAME_LENGTH].rstrip()
 
 
 async def create(
