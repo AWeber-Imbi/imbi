@@ -34055,6 +34055,18 @@ export interface components {
             initiative: string;
             /** Initiative Name */
             initiative_name: string;
+            /**
+             * Stage
+             * @default decide
+             * @constant
+             */
+            stage: "decide";
+            /** Waited Hours */
+            waited_hours: number;
+            /** Target Hours */
+            target_hours: number;
+            /** Score */
+            score: number;
         };
         /**
          * TodoPullRequest

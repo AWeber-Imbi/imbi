@@ -952,6 +952,17 @@ class NoticeTests(PMProposalTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()['proposals']
 
+    async def test_a_waiting_proposal_is_timed_like_an_answer(self) -> None:
+        await self.turn(propose_only=True)
+        await self.propose(_ticket())
+        (proposal,) = await self.todo()
+        self.assertEqual(proposal['stage'], 'decide')
+        self.assertGreater(proposal['target_hours'], 0)
+        self.assertAlmostEqual(
+            proposal['score'],
+            proposal['waited_hours'] / proposal['target_hours'],
+        )
+
     async def test_a_waiting_proposal_is_sent(self) -> None:
         await self.turn(propose_only=True)
         proposal = await self.propose(

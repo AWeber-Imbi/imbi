@@ -3,12 +3,29 @@ import { ApiError } from '@/api/client'
 import { errorMessage } from '@/components/agents/taskQueries'
 import { labelOf } from '@/components/initiatives/initiativeData'
 import { plural } from '@/lib/plural'
-import type { TicketListItem, TicketTodo, TicketTodoItem } from '@/types'
+import type {
+  TicketListItem,
+  TicketTodo,
+  TicketTodoItem,
+  TodoProposal,
+} from '@/types'
 
-export type Stage = TicketTodoItem['stage']
+/** The action of a row: of a ticket, or ``decide`` of a PM proposal. */
+export type Stage = NonNullable<TodoRow['stage']>
+
+/** One row of To do. */
+export type TodoRow = TicketTodoItem | TodoProposal
+
+/** What the wait of a row is measured by. A proposal has no priority. */
+type Timed = {
+  priority?: string
+  target_hours?: null | number
+  waited_hours: number
+}
 
 export const STAGES: Record<Stage, { color: string; label: string }> = {
   answer: { color: 'var(--color-status-implementing-dot)', label: 'Answer' },
+  decide: { color: 'var(--color-status-review-dot)', label: 'Decide' },
   go_no_go: { color: 'var(--color-status-feedback-dot)', label: 'Go / no-go' },
   held: { color: 'var(--color-status-failed-dot)', label: 'Held' },
   merge: { color: 'var(--text-color-amber-text-mid)', label: 'Merge · you' },
@@ -23,6 +40,7 @@ export const STAGES: Record<Stage, { color: string; label: string }> = {
  */
 export const STAGE_ORDER: Stage[] = [
   'answer',
+  'decide',
   'review',
   'verify',
   'merge',
@@ -118,11 +136,15 @@ export function handoffLine(
 }
 
 /** Waited at or past the target of its action. */
-export function isLate(t: TicketTodoItem): boolean {
+export function isLate(t: Timed): boolean {
   return t.target_hours != null && t.waited_hours >= t.target_hours
 }
 
-export function isUrgent(t: TicketTodoItem): boolean {
+export function isProposal(row: TodoRow): row is TodoProposal {
+  return row.stage === 'decide'
+}
+
+export function isUrgent(t: Timed): boolean {
   return t.priority === 'urgent'
 }
 
@@ -132,8 +154,21 @@ export function logWidth(hours: number): number {
   return Math.min(64, Math.round(w))
 }
 
+/**
+ * Tickets (in server order, none held) with the proposals mixed in by
+ * score, most first. On a tie the ticket comes first.
+ */
+export function mixRows(
+  tickets: TicketTodoItem[],
+  proposals: TodoProposal[],
+): TodoRow[] {
+  return [...tickets, ...proposals].sort(
+    (a, b) => (b.score ?? 0) - (a.score ?? 0),
+  )
+}
+
 /** "urgent", "3× its target", "within target", or "" (held). */
-export function overLabel(t: TicketTodoItem): string {
+export function overLabel(t: Timed): string {
   if (isUrgent(t)) return 'urgent'
   if (t.target_hours == null) return ''
   return isLate(t)
@@ -181,7 +216,7 @@ export function targetsLine(targets: TicketTodo['targets']): string {
       ? plural(h / 24, { one: '# day', other: '# days' })
       : plural(h, { one: '# hour', other: '# hours' })
   return [
-    `answer ${span(targets.answer)}`,
+    `answer / decide ${span(targets.answer)}`,
     `review ${span(targets.review)}`,
     `ship ${span(targets.ship)}`,
     `go / no-go ${span(targets.go_no_go)}`,

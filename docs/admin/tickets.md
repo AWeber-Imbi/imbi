@@ -1265,7 +1265,8 @@ itself.
   one. After the decision, in Slack or in Imbi, the message shows who
   decided, and the accepted actions that Imbi could not apply. The
   proposal is also in the **To do** list on Home of that person, when
-  they have the permission to decide it.
+  they have the permission to decide it. It is in order with the tickets,
+  with the action **Decide** and the target of an answer.
 - **The tickets:** the owner is the person in the `product-owner` role of
   the initiative, else the person who made the initiative. The service
   account of imbi-pm makes them, not a person. Imbi makes one ticket for
@@ -1497,6 +1498,7 @@ GET /organizations/{org}/tickets/next
 ### To do targets
 
 A target is the hours that a ticket can wait on a person before it is late.
+A proposal of the PM agent that waits on a person uses the answer target.
 The level of the ticket's initiative multiplies the target: High halves it,
 Low doubles it, and Medium does not change it. Set the targets and the
 factors in **Settings** > **Order of work**, or in `stage_targets` of the

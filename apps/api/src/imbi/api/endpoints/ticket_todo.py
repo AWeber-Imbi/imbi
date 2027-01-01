@@ -35,7 +35,9 @@ The level of the initiative of a ticket changes its target (PRD D11).
 ``held`` has no target and follows the other actions, oldest first.
 
 The proposals of the PM agent that wait for the decision of the caller
-are in a list of their own, oldest first (ADR 0040).
+are in a list of their own, oldest first (ADR 0040). Each has a score on
+the same scale as a ticket, with the ``answer`` target, so a client can
+mix the two lists.
 """
 
 from __future__ import annotations
@@ -179,6 +181,13 @@ class TodoProposal(initiatives_api.InitiativeProposal):
     #: The key of the initiative.
     initiative: str
     initiative_name: str
+    #: The action of the row, as for a ticket.
+    stage: typing.Literal['decide'] = 'decide'
+    waited_hours: float
+    #: The ``answer`` target, changed by the level of the initiative.
+    target_hours: float
+    #: The sort key, comparable with the ``score`` of a ticket.
+    score: float
 
 
 class TodoResponse(pydantic.BaseModel):
@@ -431,25 +440,55 @@ def _order(ticket: TodoTicket) -> tuple[int, float, datetime.datetime]:
 
 async def _proposals(
     db: graph.Graph, org_id: str, auth: permissions.AuthContext
-) -> list[TodoProposal]:
+) -> list[dict[str, typing.Any]]:
     """The proposals that wait for the caller: they are the person to
     ask, and they can decide."""
     if auth.user is None or not tickets_api.holds(auth, 'initiative:read'):
         return []
     email = auth.user.email.lower()
     return [
-        TodoProposal.model_validate(
-            row
-            | {
-                'initiative': row['initiative']['key'],
-                'initiative_name': row['initiative']['name'],
-                'may_decide': True,
-            }
-        )
+        row
         for row in await pm_proposals.pending(db, org_id)
         if pm_notices.decider(row['initiative']).lower() == email
         and initiatives_api.refused_decider(auth, row['initiative']) is None
     ]
+
+
+def _timing(
+    since: datetime.datetime,
+    target: float | None,
+    level: str | None,
+    targets: models.StageTargets,
+    now: datetime.datetime,
+) -> tuple[float, float | None]:
+    """The hours waited, and ``target`` changed by the initiative level."""
+    waited = max((now - since).total_seconds() / 3600, 0.0)
+    if target is not None and level:
+        target *= getattr(targets.by_level, level)
+    return waited, target
+
+
+def _todo_proposal(
+    row: dict[str, typing.Any],
+    targets: models.StageTargets,
+    now: datetime.datetime,
+) -> TodoProposal:
+    """A pending proposal, timed like an ``answer`` ticket."""
+    initiative = row['initiative']
+    waited, target = _timing(
+        row['created_at'], targets.answer, initiative['level'], targets, now
+    )
+    return TodoProposal.model_validate(
+        row
+        | {
+            'initiative': initiative['key'],
+            'initiative_name': initiative['name'],
+            'may_decide': True,
+            'waited_hours': waited,
+            'target_hours': target,
+            'score': waited / typing.cast('float', target),
+        }
+    )
 
 
 @ticket_todo_router.get('/todo', response_model=TodoResponse)
@@ -552,11 +591,14 @@ async def list_ticket_todo(
         if classified is None:
             continue
         stage, since = classified
-        waited = max((now - since).total_seconds() / 3600, 0.0)
-        target = target_by_stage[stage]
         initiative: dict[str, typing.Any] = row['initiative'] or {}
-        if target is not None and initiative and show:
-            target *= getattr(targets.by_level, initiative['level'])
+        waited, target = _timing(
+            since,
+            target_by_stage[stage],
+            initiative.get('level') if show else None,
+            targets,
+            now,
+        )
         score = None
         if target is not None:
             score = (_URGENT if row['priority'] == 'urgent' else 0) + (
@@ -647,7 +689,11 @@ async def list_ticket_todo(
     if not show:
         found = [tickets_api.hide_initiative(t) for t in found]
         shown.by_level = None
-    return TodoResponse(targets=shown, tickets=found, proposals=proposals)
+    return TodoResponse(
+        targets=shown,
+        tickets=found,
+        proposals=[_todo_proposal(row, targets, now) for row in proposals],
+    )
 
 
 @ticket_todo_router.get('/next', response_model=WorkNextResponse)
